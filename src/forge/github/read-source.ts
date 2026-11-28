@@ -1,8 +1,9 @@
 import type { PullRequestInfo, Source } from '../types.ts';
-import { changedFilesOf, createGithubHttp, jsonOf, ReadOnlyViolation } from './http.ts';
+import { changedFilesOf, createGithubHttp, filesOf, jsonOf, ReadOnlyViolation } from './http.ts';
 
 export { ReadOnlyViolation };
 
+const MAX_FILE_PAGES = 30;                              // GitHub lists at most 3000 files of a pull request, 100 to a page
 const MAX_CONTENT_CHARS = 2_000_000;
 const BINARY_SCAN_BYTES = 8000;
 
@@ -39,7 +40,20 @@ export function createGithubReadSource(opts: { token: string; fetch: typeof fetc
       const url = `${repoUrl(pr)}/compare/${encodeURIComponent(pr.baseSha)}...${encodeURIComponent(pr.headSha)}?per_page=1`;
       const res = await send('GET', url, 'application/vnd.github+json');
       if (!res.ok) throw new Error(`github_${res.status}`);
-      return changedFilesOf(await jsonOf(res));
+      const body = await jsonOf(res);
+      try {
+        return changedFilesOf(body);
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'too_many_files') throw error;
+      }
+      // The compare stops at 300 files; the pull request's own list goes to 3000. It follows the live head,
+      // not pr.headSha, which is safe: a run whose head moved is neither published nor counted by the gate.
+      try {
+        return filesOf(await http.paged(`${repoUrl(pr)}/pulls/${pr.ref.number}/files`, MAX_FILE_PAGES));
+      } catch (error) {
+        if (error instanceof Error && error.message === 'github_too_many_pages') throw new Error('too_many_files');
+        throw error;
+      }
     },
 
     async getFileContent(pr, path, sha) {

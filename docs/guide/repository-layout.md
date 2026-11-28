@@ -1,29 +1,52 @@
 ---
 title: Repository layout
-description: What each path in the repository holds.
+description: What each folder and top-level file of the Visto AI repository holds, from the review engine to the UI, the evals and the docs.
 ---
 
-| Path | What |
+A map of the repository, for finding your way before a change. The service's code is under `src/`, the web UI under `ui/`, and the rules the model is given under `contract/`.
+
+## The service
+
+| Path | What it holds |
 |---|---|
-| `src/engine` | The review engine: context, model call, checks on the answer, rendering |
-| `src/engine/scorer` | The optional decision-model scorer and its client |
-| `src/engine/score` | Blocks, the rules that score without the model, and the floors from `.visto-ai.yml` |
-| `src/forge` | The boundary to git services. `forge/github` holds the GitHub sources, the webhook reader and the writer that posts |
-| `src/eval` | The `replay` and `compare` commands, and the commands' entry point (`cli.ts`) |
-| `src/eval/history` | The `import-history` command and the history file it writes; `seed.ts`, the `seed-memory` command's writes |
-| `src/eval/lessons` | The evals' lessons: the operator's export of a deployment's findings (`export.ts`, the only file of the eval besides the CLI and the seed that reaches a database), the nights over it (`nights.ts`), the kept answers of the judge (`answers.ts`), the lessons file (`lessons-file.ts`) and the dated, labelled replay cases (`cases.ts`) |
-| `src/eval/backtest` | The `backtest`, `score-noise`, `memory-count` and `score-compare` commands: labels, the three numbers, the noise and the moves between runs, and memory as of each case (`memory.ts`) |
-| `src/memory` | The rules memory shares between the service and the eval: the one that makes signals from comments (`signals.ts`), the one that chooses what a review is shown of them (`select.ts`), the one that chooses its lessons (`lessons.ts`), the judge of a reply and what makes a lesson (`judge.ts`), the night's rules that the service and the eval both run (`night.ts`), the rule of a revert and the records it makes (`reverts.ts`), and the one reader of a time (`time.ts`) |
-| `src/db` | The Postgres client, migrations, the queue's statements, the recorded runs, memory's records, the learning work's rows, and the judge's verdicts and calls |
-| `src/shell` | Receiving a webhook, the queue of review jobs, running a review, publishing it, following up its threads, the daily limit and the model's health; the notices, routes, feedback and health of extension modules; the health of MCP servers; the learning pass (`learning.ts`), the nightly judge of lessons (`judge.ts`), memory from the database (`memory.ts`) and its health (`memory-health.ts`) |
-| `src/approval` | Automatic approval: which threads are closed for it (`threads.ts`), the decision from what is stored and what the pull request is now (`rule.ts`), the audit sample's draw (`audit.ts`), every sentence it writes (`text.ts`), and the withdrawal job (`withdraw.ts`) |
-| `src/extensions` | The contract of an extension module, its loader and its time limit |
-| `src/mcp` | The MCP client: an event-stream reader, one JSON-RPC exchange over Streamable HTTP, and a session that lists and calls tools |
-| `src/ui` | The UI's part of the service: the built files read once and served with their headers (`files.ts`, `headers.ts`), sign-in through GitHub, sessions and the token for changes (`auth.ts`), passwords and one-time passwords (`passwords.ts`), password sign-in and changing one's own (`password-auth.ts`), making, re-roling, resetting and removing accounts (`accounts.ts`), the JSON reads (`api.ts`), the shapes of their answers (`api-types.ts`, the one file the frontend reads, as types), and the route that joins them (`route.ts`); beside them the command `npm run accounts` (`accounts-cli.ts`), which makes the first admin and is the way back in |
-| `ui` | The web UI, a package of its own with its own lock file: React, Vite and Tailwind CSS, its components, pages and tests. `npm --prefix ui run build` writes `ui/dist`, which the service serves |
-| `examples` | An example extension module |
-| `src/service.ts`, `src/main.ts` | Starting and stopping the service |
-| `src/config` | Loading and validating configuration |
-| `contract` | The rules the model is given |
-| `docs/guide/extension-contract.md` | The contract an extension module is written against |
-| `docs/superpowers` | The design and the implementation plans |
+| `src/main.ts`, `src/service.ts` | Starting and stopping the service: reading the config, the instance lock, migrations, the settings sync, the job lanes and the HTTP listener. |
+| `src/config` | Loading and validating the configuration, and the part of it the UI can edit. |
+| `src/engine` | The review engine: building the context, the model call, the checks on the answer, and rendering the review. |
+| `src/engine/score` | Blocks, the rules that score without the model, and the floors from `.visto-ai.yml`. |
+| `src/engine/scorer` | The optional second scorer and its client. |
+| `src/forge` | The boundary to git services. `src/forge/github` holds the GitHub sources, the webhook reader, the writer that posts, and `npm run app:create`. |
+| `src/shell` | Around the engine: receiving a webhook, the queue of review jobs, running, publishing and following up a review, the daily spend limit and the model's health, alerts, the learning pass and the nightly lessons judge, and the health of extension modules, MCP servers and memory. |
+| `src/gate` | The merge gate: which pull requests are gated, the check it writes, and the `/done` and skip commands. |
+| `src/approval` | Automatic approval: which threads are closed for it, the decision, the audit sample's draw, its texts, and the withdrawal job. |
+| `src/memory` | The memory rules the service and the evals share: signals from comments, what a review is shown, lessons and their judge, reverts, and reading a time. |
+| `src/extensions` | The contract of an extension module, its loader and its time limit. |
+| `src/mcp` | The MCP client: an event-stream reader, JSON-RPC over Streamable HTTP, and a session that lists and calls tools. |
+| `src/db` | The Postgres client, the migrations and every table's statements. |
+| `src/ui` | The UI's server side: serving the built files, sign-in through GitHub and by password, sessions, accounts, the JSON API and its answer types (`api-types.ts`, the one file the frontend reads). `npm run accounts` (`accounts-cli.ts`) makes the first admin and is the way back in. |
+
+## The evals
+
+| Path | What it holds |
+|---|---|
+| `src/eval` | The `replay` and `compare` commands, the plain control, and the entry point of every `eval:*` script (`cli.ts`). |
+| `src/eval/history` | `import-history` and the history file it writes; `seed.ts`, the writes of `seed-memory`. |
+| `src/eval/backtest` | `backtest`, `score-noise`, `memory-count` and `score-compare`: labels, Safety, Benefit and Focus, noise, and memory as of each case. |
+| `src/eval/lessons` | The evals' lessons: `export-findings` (with `seed-memory` and the CLI, the only eval code that reaches a database), the nights over an export, the judge's kept answers, the lessons file, and `lesson-cases`. |
+| `src/eval/judge` | `judge`: matching findings to reference comments, and recall, precision and F1. |
+| `src/eval/aacr` | `import-aacr`: turning AACR-Bench into a case file and a history file. |
+| `src/eval/live` | The same measure on stored data, for the UI's Repositories page. |
+
+## Everything else
+
+| Path | What it holds |
+|---|---|
+| `ui` | The web UI, a package of its own with its own lock file: React, Vite and Tailwind CSS, its components, pages and tests. `npm --prefix ui run build` writes `ui/dist`, which the service serves. |
+| `contract` | The rules the model is given: the review contract and its twin for the second scorer. |
+| `examples` | An example extension module. |
+| `test` | The test setup that blocks the network, and checks of the repository's boundaries and of this guide. |
+| `docs/guide` | This guide. [Extension contract](extension-contract.md) states the contract an extension module is written against. |
+| `docs/benchmarks` | Benchmark write-ups, one per run (see [Benchmark](benchmark.md)). |
+| `docs/superpowers` | Design notes and implementation plans. |
+| `.github` | CI, the conventional-commit check and the release workflow. |
+| `config.example.yml`, `env.example` | The documented configuration and environment to copy (see [Configuration](configuration.md)). |
+| `compose.yaml`, `Dockerfile` | Running the service and Postgres with Docker Compose, and building the image (see [Running the service](running-the-service.md)). |

@@ -212,10 +212,11 @@ test("the README's links resolve", () => {
   assert.deepEqual(checkLinks('README.md', '.'), []);
 });
 
-test('the README links every page', () => {
+test('the README links every page on the website', () => {
   const readme = readFileSync('README.md', 'utf8');
   for (const page of readdirSync('docs/guide').filter((f) => f.endsWith('.md'))) {
-    assert.ok(readme.includes(`docs/guide/${page}`), page);
+    const slug = page === 'index.md' ? '' : `${page.slice(0, -3)}/`;
+    assert.ok(readme.includes(`](https://visto-ai.com/docs/${slug})`) || readme.includes(`](https://visto-ai.com/docs/${slug}#`), page);
   }
 });
 

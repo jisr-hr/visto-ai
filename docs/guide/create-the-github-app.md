@@ -1,30 +1,103 @@
 ---
 title: Create the GitHub App
-description: "`npm run app:create` creates the GitHub App from a manifest, so that its permissions and events are not set by hand."
+description: Create the GitHub App that Visto AI acts through, with one command or by hand, and connect it to your deployment.
 ---
 
-`npm run app:create` creates the GitHub App from a manifest, so that its permissions and events are not set by hand. **The flow was not tried against GitHub.** What follows is what its code does.
+Visto AI reads pull requests and posts reviews through a GitHub App that you own. Each deployment has its own app, so your code, your keys and your installation stay yours. You can create the app with one command, which sets every permission and event from a manifest, or by hand in GitHub's settings.
+
+## Create it with one command
+
+`npm run app:create` registers the app from the manifest shipped in the repository ([app-manifest.json](../../src/forge/github/app-manifest.json)). Run it from a checkout of the repository, on the machine whose browser you will use. It needs Node 26 and nothing else: it uses only Node's own modules, so you do not need `npm ci`.
 
 ```bash
-npm run app:create -- --webhook-url https://reviews.example.test/webhooks/github --out .env.visto-app --name "Visto AI Acme"
-# for an organisation's repositories:
-npm run app:create -- --webhook-url https://reviews.example.test/webhooks/github --out .env.visto-app --name "Visto AI Acme" --org acme
+npm run app:create -- --webhook-url https://reviews.example.com/webhooks/github --out .env.visto-app --name "Visto AI Acme"
+
+# For an organisation's repositories:
+npm run app:create -- --webhook-url https://reviews.example.com/webhooks/github --out .env.visto-app --name "Visto AI Acme" --org acme
 ```
 
-- **Where it runs.** On the machine whose browser you will use, in a checkout of this repository, with Node 26 and nothing installed: it uses nothing but Node's own modules, so `npm ci` is not needed.
-- **The arguments.** `--webhook-url` is the service's public address with the path `/webhooks/github`. It must be an `https` address; the command does not check the path. `--out` is the file that gets the app's secrets. `--name` is the app's name, and must be given: 1 to 34 characters, each a letter, a digit, a space, a hyphen, a dot or an underscore, and not all spaces. `--org` is the login of an organisation. Anything else, or a missing `--webhook-url`, `--out` or `--name`, prints the usage line and exits with 2, before anything is created.
-- **The app is private** (the manifest says `"public": false`); GitHub lets only the account that owns a private app install it. For an organisation's repositories, create it with `--org`; without it the app belongs to the account signed in to GitHub in your browser.
-- **The file is reserved first.** Once it has checked the arguments, the command creates `--out` before anything else, empty and readable by you only, and keeps it open: the secrets are later written through that open file, not by opening its path again. Leave the file where it is until the command ends, and put no other file at its path. If it is deleted or replaced meanwhile, the command writes the secrets nowhere a name leads to, and ends with `write_failed`. If it was only moved, the command ends with `write_failed` and says no key is in anyone's hands, although the moved file holds the secrets. When the command is stopped, or fails before it has written the secrets, it removes whatever the path names by then. The file must not exist and its folder must; otherwise the command says so and does nothing. Run through npm, a relative `--out` lands in the repository's root: name a file that `.gitignore` covers (it covers `.env*`, so `.env.visto-app` is covered). Do not commit it.
-- **The page.** The command listens on `127.0.0.1` only, on a port the system picks, and prints one address: `http://127.0.0.1:<port>/<token>`, with a random token. It serves the form only at that address, and answers only a request addressed to `127.0.0.1` or `localhost` on that port, so only a browser on the same machine reaches it. The page holds one form; its button posts the manifest to GitHub (to your account's page for new apps, or the organisation's), with a random `state`.
-- **What the manifest asks for.** Permissions: `pull_requests` write (to post a review and to reply in its threads), `contents` write (to read the files of a pull request, and to resolve a thread a later review cleared; it is also the permission that lets an app push code, which the service has no code to do), `issues` write (to answer a `/review` comment), `checks` write (to write the merge gate's check), `statuses` read (to read the commit statuses that `requiredChecks` name), the organisation permission `members` read (to ask whether a commenter is in the team that may skip), `administration` read (to read whether a base branch's protection dismisses stale approvals, for automatic approval) and `metadata` read (which GitHub always asks for). Events: `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment` and `pull_request_review_thread` (to start a review, to read a command, to record what people do on pull requests, and to hear that a review was dismissed), and `check_run` (to hear a re-run of the gate's check). An app made from the manifest holds `checks`, `statuses` and `members` with the gate off too, and `administration` with automatic approval off, and is subscribed to `check_run` (see [The merge gate](merge-gate.md) for what that subscription costs). The webhook is active and goes to the address you gave. The app's name is the one `--name` gives. The command asks for it because, by GitHub's documented rule, an app's name must be unique on GitHub and cannot be the name of an account other than the app's owner's, and the shipped manifest's own name, `visto-ai`, is the name of this project's account; this rule was not tried. Nothing else in the manifest can be changed from the command line.
-- **What you do in the browser.** Open the printed address, press the button, and confirm the app on GitHub. GitHub sends the browser back to the command's own page on `127.0.0.1`. The command accepts one way back, with the `state` it made and a code, and answers any other with an error.
-- **The exchange.** The command sends the code to GitHub (`POST /app-manifests/<code>/conversions`). Each try is given 20 seconds; a try that runs out of time counts as GitHub not being reached. If GitHub cannot be reached or answers with a 5xx, the command waits two seconds and tries once more. An answer whose private key or webhook secret is not made of the characters a key or a secret is made of is refused (`github_bad_response`), and nothing is written.
-- **What it writes.** Two lines in `--out`: `APP_PRIVATE_KEY=` with the key on one line and `\n` for each line break, and `WEBHOOK_SECRET=`. They are the two variables of [env.example](../../env.example): copy them into `.env`, then delete `--out`, so that the secrets are not kept in a second file. If GitHub gives no webhook secret, only the first line is written, and the command says to set a secret by hand in the app's settings and use the same value as `WEBHOOK_SECRET`.
-- **What it prints.** The address to open; then, once done, the app's name and owner, its id (the value for `app.id` in the config), its slug, the address to install it (`<the app's address>/installations/new`), and the path of the file. What GitHub sent is printed with every character outside printable ASCII replaced by `?`. With `--org`, when the app's owner is not that organisation (letter case aside), one more line says which account owns it and that it is not the organisation asked for: you may have chosen another account on GitHub's page. It never prints the key, the secret or the code. It exits with 0.
-- **When it fails after GitHub created the app.** It prints `failed:` and a short code (`github_<status>`, `github_network`, `github_bad_response` or `write_failed`), removes the reserved file and exits with 1. An app may then exist with no private key in anyone's hands: the command prints the settings page (`https://github.com/settings/apps`, or `https://github.com/organizations/<org>/settings/apps`). Generate a key and a webhook secret there, or delete the app and run the command again. Before GitHub is involved, a failure to listen prints `failed: listen_failed`, and any other failure of the command itself `failed: internal_error`; both remove the reserved file and exit with 1.
-- **When you stop it** (Ctrl-C, a termination signal, or closing the terminal). The reserved file is removed, unless the secrets were already written, and nothing is written after the stop. If GitHub had already sent the browser back, so that the app may exist, the command says that it stopped before the key was written and where the app's settings are. The exit code is 130.
-- **What is left to do by hand.** Put the app's id in the config as `app.id`. Put the two lines in `.env`. If the app should not hold write access to contents, lower `Contents` to read-only in the app's settings before you install it (this was not tried): the app then replies in a thread it cleared and leaves it open, and the service says so at each start (see [Leaving dry run](leave-dry-run.md)). Then install the app on the repositories it should review (the printed address). The service reads the app's permissions once, at start, so restart it after changing them.
-- **For the UI** (see [The UI](the-ui.md)). The manifest names no callback URL, and the command keeps neither the client id nor the client secret that GitHub's answer holds by its documentation. On the app's settings page, set the **Callback URL** to `<ui.publicUrl>/api/auth/callback`, generate a **client secret** and put it in the variable `app.clientSecret` names, and copy the **Client ID** into `app.clientId`. A client secret can be generated again at any time.
-- **What the service checks at start.** The service reads the app's permissions and events from GitHub and logs `feature_off` for each thing a feature lacks (see [Leaving dry run](leave-dry-run.md)). The manifest asks for everything these checks look for, the gate's and automatic approval's included.
+| Option | What it is |
+|---|---|
+| `--webhook-url` | The service's public `https` address, with the path `/webhooks/github`. |
+| `--out` | The file that receives the app's secrets. It must not exist yet, and its folder must. Through npm, a relative path lands in the repository's root; `.gitignore` covers `.env*`, so `.env.visto-app` is never committed. |
+| `--name` | The app's name: 1 to 34 letters, digits, spaces, hyphens, dots or underscores. GitHub requires app names to be unique, so include your organisation's name. |
+| `--org` | Optional. The login of the organisation that will own the app. Without it, the app belongs to the account signed in to GitHub in your browser. |
 
-To create the app in GitHub's own form instead, give it these: permissions `pull_requests` write, `contents` write (read is enough if threads are not to be resolved), `issues` write and `metadata` read; the events `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment` and `pull_request_review_thread`; and, for the merge gate, `Checks` write, `Commit statuses` read (only when `requiredChecks` are named), the organisation permission `Members` read (only when a skip team is named) and the event `Check run`; for automatic approval, `Administration` read; for the UI, the callback URL `<ui.publicUrl>/api/auth/callback`, a client secret, and the organisation permission `Members` read when `ui.team` is named; a webhook that goes to the service's address with the path `/webhooks/github`, with a secret of your own; and a private key. In dry run only the read permissions are used. An app that exists already is given the gate's permissions and the event by hand, as [The merge gate](merge-gate.md) says, and automatic approval's as [Automatic approval](automatic-approval.md) says.
+A missing or invalid option prints the usage line and exits with code 2 before anything is created.
+
+### What happens
+
+1. The command reserves the `--out` file, empty and readable only by you.
+2. It starts a small page on `127.0.0.1`, on a port the system picks, and prints its address with a random token: `http://127.0.0.1:<port>/<token>`. Only a browser on the same machine can reach it.
+3. You open the address and press the button. The page sends the manifest to GitHub, and you confirm the app there.
+4. GitHub sends the browser back to the command, which exchanges the one-time code for the app's credentials.
+5. The command writes two lines to `--out` and prints the app's name, owner, id, slug and install link. It never prints the key or the secret.
+
+Then finish the setup:
+
+1. Copy the two lines from `--out` into your deployment's `.env`, then delete the file so the secrets are not kept twice:
+   - `APP_PRIVATE_KEY=`, the private key on one line, with `\n` for each line break.
+   - `WEBHOOK_SECRET=`, the secret GitHub signs every delivery with.
+2. Put the printed id in `config.local.yml` as `app.id`.
+3. Open the install link (`<the app's address>/installations/new`) and install the app on the repositories you want reviewed.
+
+The app is private: only the account that owns it can install it. That is why an organisation's app must be created with `--org`.
+
+### What the app is given
+
+| Permission | Access | Why |
+|---|---|---|
+| Pull requests | Write | Post reviews and reply in their threads. |
+| Contents | Write | Read the files of a pull request, and resolve a thread that a later review cleared. Visto AI never pushes code. |
+| Issues | Write | Answer a `/review` comment. |
+| Checks | Write | Write the [merge gate](merge-gate.md)'s check. |
+| Commit statuses | Read | Read the commit statuses that the gate's `requiredChecks` name. |
+| Members (organisation) | Read | Check whether a commenter is in the gate's skip team, or in a UI sign-in team. |
+| Administration | Read | Check that a base branch dismisses stale approvals, for [automatic approval](automatic-approval.md). |
+| Metadata | Read | Required by GitHub for every app. |
+
+Events: `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment` and `pull_request_review_thread`, to start reviews, read commands and learn from what people do; and `check_run`, to hear when someone re-runs the gate's check.
+
+The manifest asks for everything every feature needs, so you can switch features on later without changing the app. If you prefer the app not to hold write access to contents, lower **Contents** to read-only in the app's settings before you install it. The app then leaves a thread it cleared open instead of resolving it, and the service notes this at each start.
+
+### If something goes wrong
+
+| Output | What it means |
+|---|---|
+| `the file ... exists or cannot be created` | `--out` already exists, or its folder does not. Nothing was done. |
+| `failed: github_<status>`, `github_network`, `github_bad_response` | GitHub refused the exchange, could not be reached, or sent credentials that do not look like a key and a secret. On a network error or a 5xx answer, the command tries once more after two seconds. |
+| `failed: write_failed` | The secrets could not be written, for example because `--out` was moved or deleted while the command ran. |
+| `failed: listen_failed`, `internal_error` | The local page could not start, or the command failed before GitHub was involved. |
+
+After any failure, the reserved file is removed and the command exits with code 1. If GitHub had already created the app, it may exist with no private key in anyone's hands: the command prints the app settings page (`https://github.com/settings/apps`, or `https://github.com/organizations/<org>/settings/apps`). Generate a private key and a webhook secret there, or delete the app and run the command again.
+
+Stopping the command (Ctrl-C, closing the terminal) removes the reserved file unless the secrets were already written, and exits with code 130. With `--org`, if the app ends up owned by another account (you picked a different one on GitHub's page), the command says so.
+
+## Create the app by hand
+
+To register the app in GitHub's own form (**Settings → Developer settings → GitHub Apps → New GitHub App**, or the same under your organisation's settings), set:
+
+- **Webhook**: active, URL `https://<your service>/webhooks/github`, and a secret of your own. Put the same secret in `.env` as `WEBHOOK_SECRET`.
+- **Permissions**, always: Pull requests write, Contents write (read is enough if threads should not be resolved), Issues write, Metadata read.
+- **Events**, always: Pull request, Issue comment, Pull request review, Pull request review comment, Pull request review thread.
+- **For the merge gate**: Checks write, the event Check run, Commit statuses read (only when `requiredChecks` are named), and the organisation permission Members read (only when a skip team is named).
+- **For automatic approval**: Administration read.
+- **Where it can be installed**: only on this account.
+
+Then generate a **private key**, put it in `.env` as `APP_PRIVATE_KEY` (on one line, with `\n` for each line break), put the app's id in the config as `app.id`, and install the app on your repositories.
+
+In dry run only the read permissions are used. To add the gate's or automatic approval's permissions to an existing app later, change them in the app's settings, accept them on each installation, and restart the service, as [The merge gate](merge-gate.md) and [Automatic approval](automatic-approval.md) describe.
+
+## Sign in to the UI with GitHub
+
+The manifest names no callback URL, and the command does not keep the app's OAuth client credentials. To let people sign in to [the UI](the-ui.md) with GitHub, open the app's settings page and:
+
+1. Set the **Callback URL** to `<ui.publicUrl>/api/auth/callback`.
+2. Copy the **Client ID** into the config as `app.clientId`.
+3. Generate a **client secret**, put it in `.env` (for example as `APP_CLIENT_SECRET`), and name that variable in `app.clientSecret`.
+
+When `ui.team` names a team, the app also needs the organisation permission Members read, which the manifest already asks for.
+
+## What the service checks at start
+
+The service reads the app's permissions and events from GitHub once, at start, and logs `feature_off` for each switched-on feature that lacks something. Restart the service after you change the app's permissions. See [Leave dry run](leave-dry-run.md) for the full list of checks.

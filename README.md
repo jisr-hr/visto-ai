@@ -5,7 +5,7 @@
 <h1 align="center">Visto AI</h1>
 
 <p align="center">
-  <strong>An open-source, self-hosted AI reviewer for pull requests that tells you which changes still need a human.</strong>
+  <strong>The self-hosted AI code reviewer that tells you which changes still need a human.</strong>
 </p>
 
 <p align="center">
@@ -16,40 +16,88 @@
 </p>
 
 <p align="center">
+  <a href="https://visto-ai.com">Website</a> ·
+  <a href="https://visto-ai.com/docs">Documentation</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#documentation">Documentation</a> ·
   <a href="#contributing">Contributing</a>
 </p>
 
 ---
 
-## Why Visto AI
+AI now writes a large share of the code that reaches review, and teams increasingly hand the review to AI as well. What gets lost is the decision that matters most: **which of these changes still needs a person?**
 
-Code used to be written by people and reviewed by people. Now AI writes much of it, and people hand the review to AI as well. Nobody is left deciding which changes still need a person.
+Visto AI reviews every pull request on your GitHub repositories and answers two questions:
 
-Visto AI reviews every pull request and answers two questions:
+1. **What is wrong with this change?** Bugs, security holes, performance and maintainability problems worth fixing. A finding that can block a merge must come with a concrete failure scenario. No style nits.
+2. **Which parts need a human, and why?** Every changed block gets a score from 0% to 100% for how much it needs a person's judgement. Blocks at or above your threshold are listed for a reviewer, with the exact lines and the reason.
 
-1. **What is wrong with this change?** Bugs, security, performance and maintainability problems worth fixing. A finding that can block a merge (`[blocker]` or `[major]`) must come with a concrete failure scenario the reviewer can demonstrate. Everything else is `[minor]`. No style comments.
-2. **Which parts need a human reviewer, and why?** Every changed block of code gets a score from 0% to 100%. Blocks at or above a threshold (70% by default) are listed for a person, with the lines to read and the reason.
+Reviewers read only what is risky. Low-risk pull requests can be approved automatically and merge without waiting. And it all runs on your servers, with the model you choose.
 
-The goal is to cut what people must review, and to show the numbers that justify it.
+## What a review looks like
+
+Visto AI posts its review as an ordinary GitHub pull request review. Findings land as comments on the lines they are about, and the review body says where a person is needed:
+
+> ## Summary
+>
+> Lets admins issue partial refunds from the order page, and adds tests for the new limits.
+>
+> ## Human review
+>
+> A person should read these parts. Each is at or above 70%.
+>
+> **`src/billing/refunds.ts`**
+> - lines 41-58, 86% `business_rule` — Refunds over the order total are now allowed for admins
+>
+> ## Findings
+>
+> - **\[major]** `src/billing/refunds.ts:52` — A refund of exactly the remaining balance is refused: the check uses < where the rule allows <=, so an order can never be fully refunded in parts.
+>
+> ## Overall
+>
+> 0 blocker, 1 major, 0 minor. Human review: needed (highest score 86%).
+
+The test file and the refactor in the same pull request scored low, so the reviewer is sent to eighteen lines instead of the whole diff.
 
 ## Features
 
-- **Findings you can act on.** Blocker and major findings carry a failure scenario; tests, docs, generated, vendored and lock files are scored but never get findings.
-- **A human-review score for every block.** A file with ten changes, one of them a decision, sends the reviewer to that one change, not the whole file. See [The score](docs/guide/the-score.md).
-- **Reviews that follow the pull request.** A new review on every push (after 180 quiet seconds, so a burst of pushes gives one review), incremental reviews of later heads, `/review` on demand, and follow-ups in the threads of its own earlier reviews. Scores hold across reviews.
-- **Automatic approval** *(opt-in, per repository)*. Approves when every file is reviewed, nothing scores at or above the threshold, no major or blocker finding is open, and the base branch dismisses stale approvals. A new commit withdraws it, and an audit sample (5% by default) is sent to a person anyway.
-- **A merge gate** *(opt-in)*. A required check that blocks a merge while a major or blocker finding is unanswered, with `/done`, a skip by one team, and `shadow` and `bypass` modes for rollout.
-- **Inline notes** *(opt-in)*. A short comment in the diff on each block listed for a person.
-- **Memory and lessons** *(opt-in)*. Learns where people stepped in on earlier pull requests, from replies that show a finding was wrong, and from reverts, and feeds that back to later reviews. Learning is by retrieval; no model is ever fine-tuned.
-- **A web UI.** Overview, activity, every review, repositories, memory and settings, with password or GitHub sign-in and admin and viewer roles.
-- **Extensible.** Bring your ticket system, chat tool or docs through [extension modules](docs/guide/extension-modules.md) and [MCP servers](docs/guide/mcp-tools.md).
-- **Your model, your bill.** Works with [OpenRouter](https://openrouter.ai) out of the box and with any OpenAI-compatible chat-completions endpoint, with fallbacks, a second scorer and a daily spend limit.
-- **Self-hosted.** One `docker compose up` with the app and Postgres. Code leaves your server only for the model endpoints, MCP servers and extensions you configure. The project runs no hosted service.
-- **Measured before trusted.** Replay findings and scores offline against past pull requests, with no side effects.
+- **Findings you can act on.** `[blocker]` and `[major]` findings must describe how the code fails. Everything else is `[minor]`. Tests, docs, generated, vendored and lock files are scored but never get findings.
+- **A human-review score for every block.** A file with ten changes, one of them a real decision, sends the reviewer to that one change. Teams can mark paths that always need a person in a [`.visto-ai.yml`](https://visto-ai.com/docs/visto-ai-yml/) file. See [The score](https://visto-ai.com/docs/the-score/).
+- **Reviews that follow the pull request.** A review on every push (after 180 quiet seconds, so a burst of pushes gives one review), incremental reviews of later commits, `/review` on demand, and follow-ups in its own earlier threads. Scores stay stable across reviews.
+- **Automatic approval** *(opt-in, per repository)*. Approves when every file is reviewed, nothing reaches the threshold, no serious finding is open and the base branch dismisses stale approvals. A new commit withdraws it, and an audit sample (5% by default) still goes to a person.
+- **A merge gate** *(opt-in)*. A required check that blocks the merge while a major or blocker finding is unanswered, with `/done`, a skip for one team, and `shadow` and `bypass` modes for a safe rollout.
+- **Inline notes** *(opt-in)*. A short comment in the diff on each block that needs a person.
+- **Memory and lessons** *(opt-in)*. Learns where people stepped in on earlier pull requests, from replies that show a finding was wrong, and from reverts, and feeds that back into later reviews. Learning works by retrieval: no model is fine-tuned, and nothing is shared between repositories.
+- **A web UI.** Overview, activity, every review with its scores, repositories, memory and settings, with password or GitHub sign-in and admin and viewer roles.
+- **Extensible.** Bring context from your ticket system, chat or docs through [extension modules](https://visto-ai.com/docs/extension-modules/), and give the model read-only tools through [MCP servers](https://visto-ai.com/docs/mcp-tools/).
+- **Your model, your bill.** Works with [OpenRouter](https://openrouter.ai) out of the box and with any OpenAI-compatible endpoint, with fallback models, an optional [second scorer](https://visto-ai.com/docs/second-scorer/) and a daily spend limit.
+- **Self-hosted.** One container plus Postgres. Your code leaves your server only for the model endpoints, MCP servers and extensions you configure. The project runs no hosted service and collects nothing.
+- **Measured before trusted.** [Replay](https://visto-ai.com/docs/replay/) and [backtest](https://visto-ai.com/docs/backtest/) the reviewer on pull requests you already merged, with no side effects, before you let it near your merges.
+
+## Quick start
+
+You need a server with Docker, a GitHub account that can create a GitHub App, and a model API key. The prebuilt image is on Docker Hub as [`vistoaichecker/visto-ai`](https://hub.docker.com/r/vistoaichecker/visto-ai) for `linux/amd64` and `linux/arm64`, so you do not need to clone the repository:
+
+```bash
+mkdir visto-ai && cd visto-ai
+curl -fsSLO https://raw.githubusercontent.com/visto-ai/visto-ai/main/compose.yaml
+curl -fsSL https://raw.githubusercontent.com/visto-ai/visto-ai/main/config.example.yml -o config.local.yml
+curl -fsSL https://raw.githubusercontent.com/visto-ai/visto-ai/main/env.example -o .env
+```
+
+Then:
+
+1. **Create the GitHub App.** `npm run app:create` registers it from a manifest with every permission set (it runs from a checkout with Node 26 and needs nothing installed), or you can [create it by hand](https://visto-ai.com/docs/create-the-github-app/#create-the-app-by-hand).
+2. **Fill in `.env` and `config.local.yml`**: your database password, model key, the app's id and keys, and the model to use.
+3. **Start it**:
+
+   ```bash
+   docker compose up -d --wait
+   ```
+
+4. **Watch it in dry run.** The example config starts with `dryRun: true`: every pull request is reviewed and recorded, and **nothing is posted to GitHub** until you set `dryRun: false`.
+
+The [Quick start guide](https://visto-ai.com/docs/quick-start/) walks through every step, including the web UI and putting the service behind HTTPS. If you already run Postgres, you can [use plain `docker run`](https://visto-ai.com/docs/quick-start/#run-it-with-docker-run-instead) without Compose. To build from source, clone the repository and run `docker compose up -d --build --wait`.
 
 ## How it works
 
@@ -64,7 +112,7 @@ flowchart LR
     P --> G[Merge gate /<br/>automatic approval]
 ```
 
-The engine is one function that reads a pull request and returns a structured review; it never writes anywhere, which is what lets the evaluation tools call it directly. Everything that comes from the pull request is wrapped as untrusted data before it reaches the model, secret files are never sent, and the model must answer through a single tool call so the result is data, not prose. The service renders the review itself. Read the full flow in [How a review runs](docs/guide/how-a-review-runs.md).
+The review engine is one function that reads a pull request and returns a structured review. It never writes anywhere, which is what lets the evaluation tools run it on past pull requests safely. Everything that comes from the pull request is wrapped as untrusted data before it reaches the model, secret files are never sent, and the model must answer through a single tool call, so its answer is checked data rather than free prose. The service renders and posts the review itself. Read the full path in [How a review runs](https://visto-ai.com/docs/how-a-review-runs/).
 
 **What the score means**
 
@@ -76,120 +124,51 @@ The engine is one function that reads a pull request and returns a structured re
 | 70–89% | A decision | A changed business rule, data model, public contract or permission check; a new dependency; a weakened test |
 | 90–100% | A decision that is costly to get wrong | Authentication, tenant isolation, an irreversible data migration, billing |
 
-## Quick start
-
-You need Docker, a GitHub account that can create a GitHub App, and a model API key (OpenRouter or any OpenAI-compatible endpoint).
-
-**1. Get the code and the config files**
-
-```bash
-git clone https://github.com/visto-ai/visto-ai.git
-cd visto-ai
-cp env.example .env
-cp config.example.yml config.local.yml
-```
-
-**2. Create the GitHub App.** This opens a page in your browser and writes the app's private key and webhook secret to a file (Node 26, nothing to install):
-
-```bash
-npm run app:create -- --webhook-url https://reviews.example.test/webhooks/github --out .env.visto-app --name "Visto AI"
-```
-
-Add `--org <your-org>` for an organisation's repositories. Copy the two lines it writes into `.env`, then delete the file. Put the printed app id in `config.local.yml` as `app.id`, and install the app on your repositories with the printed link. To create the app by hand, see [Create the GitHub App](docs/guide/create-the-github-app.md).
-
-**3. Fill in your secrets and config.** In `.env`, set your own `POSTGRES_PASSWORD`, `DATABASE_URL` and model key. In `config.local.yml`, uncomment the `app` and `database` blocks and pick your model.
-
-**4. Start it**
-
-```bash
-docker compose up -d --build --wait
-```
-
-The service listens on port `8080` and receives webhooks at `/webhooks/github`; put it behind HTTPS at the address you gave the app. A prebuilt image is also published as [`vistoaichecker/visto-ai`](https://hub.docker.com/r/vistoaichecker/visto-ai) for `linux/amd64` and `linux/arm64`.
-
-**5. Watch it in dry run.** The example config starts with `dryRun: true`: every review is run and recorded, and **nothing is posted to GitHub**. Check what it would have said, then [leave dry run](docs/guide/leave-dry-run.md) by setting `dryRun: false` (or from the UI's Settings).
-
-**6. Optional: open the UI.** Set `ui.publicUrl` in the config, restart, and create the first admin:
-
-```bash
-docker compose exec app npm run accounts -- make --config /config/config.yml --name <name> --role admin
-```
-
-Then sign in at `<publicUrl>/ui/`. See [The UI](docs/guide/the-ui.md) for GitHub sign-in and roles.
-
-To try the service on one machine without GitHub, send it a signed sample webhook:
-
-```bash
-set -a && . ./.env && set +a
-npm run dev:send-webhook -- --url http://localhost:8080/webhooks/github --secret-env WEBHOOK_SECRET --kind review
-```
+The threshold is 70% by default and can be set per repository.
 
 ## Configuration
 
-Visto AI is configured in three places:
-
-| Where | What |
-|---|---|
-| `config.local.yml` | The deployment: model, limits, dry run, learning, repositories and their features. [config.example.yml](config.example.yml) documents every key, and an unknown key is an error. |
-| `.env` | Secrets. The config never holds a secret; it names the variable that does, as `{ env: VARIABLE }`. See [env.example](env.example). |
-| `.visto-ai.yml` | Committed by a team at the root of its repository to list paths that always need a human reviewer. It can only add protection. |
-
-```yaml
-# .visto-ai.yml
-human_review:
-  - db/migrate/
-  - "app/**/policy.rb"
-```
-
-Once the service has started, admins can change most settings in the UI; a setting changed in the file wins at the next start. Every review costs money: `limits.spendPerDay` (50 by default, in US dollars with OpenRouter) stops new reviews for the rest of the UTC day once it is reached. See [Configuration](docs/guide/configuration.md) and [Running the service](docs/guide/running-the-service.md).
+The deployment is one YAML file, `config.local.yml`, documented key by key in [config.example.yml](config.example.yml); an unknown key is an error. Secrets stay in `.env` and the config names them as `{ env: VARIABLE }`. Teams can commit a [`.visto-ai.yml`](https://visto-ai.com/docs/visto-ai-yml/) to list paths that always need a human. Once the service runs, admins can change most settings in the web UI. See [Configuration](https://visto-ai.com/docs/configuration/).
 
 ## Commands in a pull request
 
 | Comment | What it does |
 |---|---|
 | `/review` | Reviews the pull request now, or re-checks the last review's head. |
-| `/done` | With the merge gate on: says the pull request is ready, and asks for the review of its head that the check waits for. |
+| `/done` | With the merge gate on: says the pull request is ready, and asks for the review the check waits for. |
 | `/ai-review-skip <reason>` | With the merge gate on: a member of the skip team lets the current commit through, with a reason. |
 
 ## Documentation
 
-The full guide lives in [docs/guide](docs/guide) and will be published at https://visto-ai.com/docs.
+The full guide is at **[visto-ai.com/docs](https://visto-ai.com/docs)**, and its source is in [docs/guide](docs/guide).
 
 | Start here | Concepts | Features |
 |---|---|---|
-| [Introduction](docs/guide/index.md) | [The score](docs/guide/the-score.md) | [Automatic approval](docs/guide/automatic-approval.md) |
-| [Quick start](docs/guide/quick-start.md) | [How a review runs](docs/guide/how-a-review-runs.md) | [The merge gate](docs/guide/merge-gate.md) |
-| [Create the GitHub App](docs/guide/create-the-github-app.md) | [Scores across reviews](docs/guide/scores-across-reviews.md) | [Inline notes](docs/guide/inline-notes.md) |
-| [Leave dry run](docs/guide/leave-dry-run.md) | | [Memory](docs/guide/memory.md) |
-| | | [Lessons and reverts](docs/guide/lessons-and-reverts.md) |
-| | | [A second scorer](docs/guide/second-scorer.md) |
-| | | [The UI](docs/guide/the-ui.md) |
+| [Introduction](https://visto-ai.com/docs/) | [The score](https://visto-ai.com/docs/the-score/) | [Automatic approval](https://visto-ai.com/docs/automatic-approval/) |
+| [Quick start](https://visto-ai.com/docs/quick-start/) | [How a review runs](https://visto-ai.com/docs/how-a-review-runs/) | [The merge gate](https://visto-ai.com/docs/merge-gate/) |
+| [Create the GitHub App](https://visto-ai.com/docs/create-the-github-app/) | [Scores across reviews](https://visto-ai.com/docs/scores-across-reviews/) | [Inline notes](https://visto-ai.com/docs/inline-notes/) |
+| [Leave dry run](https://visto-ai.com/docs/leave-dry-run/) | | [Memory](https://visto-ai.com/docs/memory/) |
+| | | [Lessons and reverts](https://visto-ai.com/docs/lessons-and-reverts/) |
+| | | [A second scorer](https://visto-ai.com/docs/second-scorer/) |
+| | | [The UI](https://visto-ai.com/docs/the-ui/) |
 
 | Extend | Reference | Measure |
 |---|---|---|
-| [Extension modules](docs/guide/extension-modules.md) | [Configuration](docs/guide/configuration.md) | [Replay](docs/guide/replay.md) |
-| [The extension contract](docs/guide/extension-contract.md) | [.visto-ai.yml](docs/guide/visto-ai-yml.md) | [Backtest](docs/guide/backtest.md) |
-| [MCP tools](docs/guide/mcp-tools.md) | [Running the service](docs/guide/running-the-service.md) | [Benchmark](docs/guide/benchmark.md) |
-| | [Development](docs/guide/development.md) | |
-| | [Repository layout](docs/guide/repository-layout.md) | |
+| [Extension modules](https://visto-ai.com/docs/extension-modules/) | [Configuration](https://visto-ai.com/docs/configuration/) | [Replay](https://visto-ai.com/docs/replay/) |
+| [The extension contract](https://visto-ai.com/docs/extension-contract/) | [.visto-ai.yml](https://visto-ai.com/docs/visto-ai-yml/) | [Backtest](https://visto-ai.com/docs/backtest/) |
+| [MCP tools](https://visto-ai.com/docs/mcp-tools/) | [Running the service](https://visto-ai.com/docs/running-the-service/) | [Benchmark](https://visto-ai.com/docs/benchmark/) |
+| | [Development](https://visto-ai.com/docs/development/) | |
+| | [Repository layout](https://visto-ai.com/docs/repository-layout/) | |
 
 The rules the review model follows are in [contract/review-contract.md](contract/review-contract.md). Benchmark write-ups are in [docs/benchmarks](docs/benchmarks).
 
-## Measuring it on your own history
+## Releases
 
-Before you trust the reviewer with your merges, run it against pull requests you already merged. The eval commands call the same engine as the service and post nothing:
-
-- **[Replay](docs/guide/replay.md)** reruns the findings on past pull requests and compares them with what reviewers actually said.
-- **[Backtest](docs/guide/backtest.md)** measures the score against where people actually commented.
-- **[Benchmark](docs/guide/benchmark.md)** runs the reviewer on a public benchmark.
-
-## Status
-
-Visto AI is in active development and released as `0.x`. Every feature above is part of the current release. A release is cut each time `dev` is merged into `main`, versioned from the commit messages and published with notes on the [releases page](https://github.com/visto-ai/visto-ai/releases) and as a Docker image. Until `1.0`, a breaking change bumps the minor version, so read the release notes before you upgrade.
+Visto AI follows [semantic versioning](https://semver.org) and is released as `0.x`. Each release is published on the [releases page](https://github.com/visto-ai/visto-ai/releases) with notes built from the commit messages, and as a Docker image tagged with its version and `latest`. Pin a version in production. Until `1.0`, a breaking change bumps the minor version, so read the release notes before you upgrade.
 
 ## Development
 
-Requires Node 26 or later. TypeScript runs directly; there is no build step for the service.
+Requires Node 26 or later. TypeScript runs directly; the service has no build step.
 
 ```bash
 npm ci
@@ -206,11 +185,11 @@ npm --prefix ui test
 npm --prefix ui run build
 ```
 
-See [Development](docs/guide/development.md) and [Repository layout](docs/guide/repository-layout.md).
+See [Development](https://visto-ai.com/docs/development/) and [Repository layout](https://visto-ai.com/docs/repository-layout/).
 
 ## Contributing
 
-Contributions are welcome: bug reports, documentation fixes, and code.
+Contributions are welcome: bug reports, documentation fixes and code.
 
 - **Open an issue** before a large change, so we can agree on the approach first.
 - **Branch from `dev` and open your pull request against `dev`.** `main` holds releases only.

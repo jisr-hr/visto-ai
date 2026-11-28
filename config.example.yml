@@ -66,7 +66,7 @@ dryRun: true
 # 100 replies a run and at most 20 of them from accounts with no access, counted in limits.spendPerDay.
 # A reply by a person with access that shows a finding was wrong may become a lesson: one sentence the model
 # writes, shown as data to later reviews of that repository for 90 days.
-# Until the UI exists a record is switched off only in the database: see "Memory" in docs/guide/memory.md.
+# An admin switches a record off in the UI's Memory screen: see "Switch records off" in docs/guide/memory.md.
 learning: false
 
 # Optional second scorer: a decision model that scores the changed blocks in place of the review model.

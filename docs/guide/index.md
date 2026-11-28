@@ -1,78 +1,52 @@
 ---
 title: Introduction
-description: An open-source, self-hosted AI reviewer for pull requests.
+description: Visto AI is an open-source, self-hosted AI reviewer for GitHub pull requests that scores which parts of each change still need a human.
 ---
 
-An open-source, self-hosted AI reviewer for pull requests. It looks for the problems a careful reviewer would comment on, holds the ones that can block a merge to a defect it can demonstrate, and scores which parts of a change still need a human reviewer.
+Visto AI is an open-source, self-hosted AI reviewer for GitHub pull requests. It looks for the problems a careful reviewer would comment on, holds any finding that can block a merge to a failure it can demonstrate, and scores which parts of each change still need a person to read them.
 
-> **Status: active development.** Visto AI is released as `0.x`, and every feature in this guide is part of the current release. See [Status](../../README.md#status).
+## Why Visto AI
 
-## Why
+AI now writes a large share of the code that reaches review, and teams increasingly hand the review to AI as well. What gets lost is the decision that matters most: which of these changes still needs a person?
 
-Code used to be written by people and reviewed by people. Now AI writes much of it, and people hand the review to AI as well. Nobody is left deciding which changes still need a person.
+Visto AI answers two questions on every pull request:
 
-Visto AI reviews a pull request and answers two questions:
+1. **What is wrong with this change?** Bugs, security, performance and maintainability problems worth fixing. A `[blocker]` or `[major]` finding must come with a concrete failure scenario; everything else is `[minor]`. No style comments.
+2. **Which parts need a human reviewer, and why?** Every changed block gets a score from 0% to 100%. Blocks at or above a threshold (70% by default) are listed for a person, with the lines to read and the reason.
 
-1. **What is wrong with this change?** Bugs, security, performance and maintainability problems worth fixing. A blocker or major finding is one the reviewer can demonstrate, with a concrete failure scenario; the rest are minor. No style comments.
-2. **Which parts of the change need a human reviewer, and why?** Every changed block of code gets a score from 0% to 100%. Blocks at or above a threshold (70% by default) are listed for a person, with the lines to read. If nothing reaches the threshold, and the team has switched this on, the bot approves the pull request when the other conditions of [Automatic approval](automatic-approval.md) hold too.
+The result: reviewers spend their attention on the few changes that carry real decisions, low-risk pull requests can be approved without waiting, and you can show the numbers that justify both.
 
-The aim is to reduce what people must review, and to be able to show the numbers that justify it.
+## What it does
 
-## What it is designed to do
+- **Findings.** Tagged `[blocker]`, `[major]` or `[minor]`. Only a blocker or a major, which must be demonstrated, can hold a merge. Test, documentation, generated, vendored and lock files are scored but never get findings. Which files these are is decided by path ([focus.ts](../../src/engine/context/focus.ts)).
+- **A human-review score** for every changed block, with a reason for each block that needs a person. Teams can list paths that always need one in [`.visto-ai.yml`](visto-ai-yml.md). See [The score](the-score.md).
+- **Reviews that follow the pull request**: on every push, incrementally after the first, on `/review`, with follow-ups in its own earlier threads and scores that stay stable across reviews. See [Scores across reviews](scores-across-reviews.md).
+- **Automatic approval** *(opt-in, per repository)*: the review is posted as an approval when every file is reviewed, nothing is at or above the threshold, no major or blocker finding is open, the pull request is not a draft or from a fork, and the base branch dismisses stale approvals. A new commit withdraws it, and an audit sample (5% by default) is still sent to a person. See [Automatic approval](automatic-approval.md).
+- **A merge gate** *(opt-in)*: a required check that blocks a merge while a major or blocker finding is unanswered. See [The merge gate](merge-gate.md).
+- **Learning by retrieval** *(opt-in)*: where people stepped in on earlier pull requests, lessons from replies that showed a finding was wrong, and reverts are stored and shown to later reviews of the same repository. No model is ever fine-tuned. See [Memory](memory.md).
+- **A web UI** with an overview, activity, every review, repositories, memory and settings. See [The UI](the-ui.md).
+- **Extensible** with your own [extension modules](extension-modules.md) and [MCP servers](mcp-tools.md).
+- **Self-hosted**: one container and Postgres, with your own GitHub App and your own model key. The project runs no hosted service.
+- **Your choice of model**: [OpenRouter](https://openrouter.ai) out of the box, or any OpenAI-compatible endpoint.
+- **Measured before trusted**: [replay](replay.md) findings and [backtest](backtest.md) scores against past pull requests, with no side effects.
 
-- **Findings**, tagged `[blocker]`, `[major]` or `[minor]`; only a blocker or major one, which must be demonstrated, can hold a merge. None is asked for, or kept, in a test, documentation, generated, vendored or lock file; such files are still scored. Which files these are is decided by path ([src/engine/context/focus.ts](../../src/engine/context/focus.ts)): a test helper with no test name outside a test directory, such as `src/testing/helpers.ts`, still takes findings.
-- **A human-review score** for every changed block, with a reason for each block that needs a person.
-- **Optional automatic approval**, per repository, off by default: the review is posted as an approval only when every file is reviewed, nothing is at or above the threshold, no major or blocker finding is open, the pull request is no draft and not from a fork, and the base branch's own rules dismiss stale approvals; a new commit withdraws it. A share of the pull requests it would approve, 5% unless the config says otherwise, is drawn for an audit sample and sent to a person anyway. Built; neither an approval nor an audit decided and posted by the service was tried against GitHub (see [Automatic approval](automatic-approval.md)).
-- **Optional merge gate**: a required check that blocks a merge while a major or blocker finding is unanswered. Built; tried once against a real GitHub App, in part (see [The merge gate](merge-gate.md)).
-- **Learning by retrieval**: what people do on pull requests is stored and retrieved into later reviews. The model is never fine-tuned. Built: memory for the score, lessons from replies to findings, and reverts, off unless switched on (see [Memory](memory.md)); what lessons do to findings and to the score, and what reverts do to the score, is not measured. The evals with lessons as of each case are built, in the findings replay and in the backtest, from a deployment's export (see [Measuring lessons](lessons-and-reverts.md#measuring-lessons)); what lessons do is measured only once a deployment's data is run through them.
-- **Self-hosted**: `docker compose up` on one machine, with the app and Postgres. You create your own GitHub App and connect it. The project runs no hosted service.
-- **Your choice of model**: built and tested against [OpenRouter](https://openrouter.ai) first. Any OpenAI-compatible endpoint can be configured.
-- **Measured before trusted**: findings and scores can be replayed offline against past pull requests, with no side effects.
+## Get started
 
-The full design, with every decision and its reason, is in [docs/superpowers/specs/2026-11-13-visto-ai-design.md](../superpowers/specs/2026-11-13-visto-ai-design.md).
+1. [Quick start](quick-start.md): run the prebuilt Docker image and connect it to GitHub, in dry run.
+2. [Create the GitHub App](create-the-github-app.md): the app Visto AI acts through.
+3. [Leave dry run](leave-dry-run.md): start posting reviews once you trust what you see.
 
-## Guide
+## Find your way
 
-### Start here
+| If you want to | Read |
+|---|---|
+| Understand the score and how a review is made | [The score](the-score.md), [How a review runs](how-a-review-runs.md), [Scores across reviews](scores-across-reviews.md) |
+| Let safe pull requests merge sooner | [Automatic approval](automatic-approval.md), [The merge gate](merge-gate.md), [Inline notes](inline-notes.md) |
+| Make it learn from your team | [Memory](memory.md), [Lessons and reverts](lessons-and-reverts.md) |
+| Use a dedicated model for the score | [A second scorer](second-scorer.md) |
+| Give it your tickets, docs or tools | [Extension modules](extension-modules.md), [The extension contract](extension-contract.md), [MCP tools](mcp-tools.md) |
+| Configure and operate it | [Configuration](configuration.md), [.visto-ai.yml](visto-ai-yml.md), [Running the service](running-the-service.md), [The UI](the-ui.md) |
+| Measure it on your own history | [Replay](replay.md), [Backtest](backtest.md), [Benchmark](benchmark.md) |
+| Contribute | [Development](development.md), [Repository layout](repository-layout.md) |
 
-- [Quick start](quick-start.md)
-- [Create the GitHub App](create-the-github-app.md)
-- [Leave dry run](leave-dry-run.md)
-
-### Concepts
-
-- [The score](the-score.md)
-- [How a review runs](how-a-review-runs.md)
-- [Scores across reviews](scores-across-reviews.md)
-
-### Features
-
-- [Automatic approval](automatic-approval.md)
-- [The merge gate](merge-gate.md)
-- [Inline notes](inline-notes.md)
-- [Memory](memory.md)
-- [Lessons and reverts](lessons-and-reverts.md)
-- [A second scorer](second-scorer.md)
-- [The UI](the-ui.md)
-
-### Extend
-
-- [Extension modules](extension-modules.md)
-- [The extension contract](extension-contract.md)
-- [MCP tools](mcp-tools.md)
-
-### Reference
-
-- [Configuration](configuration.md)
-- [.visto-ai.yml](visto-ai-yml.md)
-- [Running the service](running-the-service.md)
-- [Development](development.md)
-- [Repository layout](repository-layout.md)
-
-### Measure
-
-- [Replay](replay.md)
-- [Backtest](backtest.md)
-- [Benchmark](benchmark.md)
-
-The current state of the project is in [Status](../../README.md#status) on GitHub.
+Releases and their notes are on the [releases page](https://github.com/visto-ai/visto-ai/releases); the source is on [GitHub](https://github.com/visto-ai/visto-ai).

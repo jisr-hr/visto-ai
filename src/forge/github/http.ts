@@ -24,9 +24,14 @@ const isName = (name: string): boolean => NAME.test(name) && name !== '.' && nam
 /** The files of a compare response; 300 or more means GitHub may have cut the list. */
 export function changedFilesOf(body: unknown): ChangedFile[] {
   if (!isObject(body) || !Array.isArray(body.files)) throw new Error('github_bad_response');
-  const files: unknown[] = body.files;
-  if (!files.every((f) => isObject(f) && typeof f.filename === 'string')) throw new Error('github_bad_response');
+  const files = filesOf(body.files);
   if (files.length >= MAX_LISTED_FILES) throw new Error('too_many_files');
+  return files;
+}
+
+/** A list of file entries, as the compare and pull request files responses both give them. */
+export function filesOf(files: unknown[]): ChangedFile[] {
+  if (!files.every((f) => isObject(f) && typeof f.filename === 'string')) throw new Error('github_bad_response');
   return (files as CompareFile[]).map((f): ChangedFile => ({
     path: f.filename,
     previousPath: f.previous_filename ?? null,

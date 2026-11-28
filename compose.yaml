@@ -14,6 +14,9 @@ services:
       retries: 10
 
   app:
+    # The released image from Docker Hub. Pin a version (for example :0.6.0) in production.
+    # From a clone of the repository, `docker compose up -d --build` builds it from source instead.
+    image: vistoaichecker/visto-ai:latest
     build: .
     restart: unless-stopped
     depends_on:

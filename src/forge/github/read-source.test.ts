@@ -91,12 +91,32 @@ test('files keep the order the API gave', async () => {
   assert.deepEqual((await source().listFiles(pr)).map((f) => f.path), ['z', 'a', 'm']);
 });
 
-test('300 files is refused, 299 is not', async () => {
-  const mk = (n: number) => json({ files: Array.from({ length: n }, (_, i) => ({ filename: `f${i}`, status: 'added' })) });
-  queue(mk(300));
-  await assert.rejects(source().listFiles(pr), (e: Error) => e.message === 'too_many_files');
-  queue(mk(299));
+const many = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ filename: `f${from + i}`, status: 'added' }));
+
+test('299 files come from the compare alone', async () => {
+  queue(json({ files: many(299) }));
   assert.equal((await source().listFiles(pr)).length, 299);
+  assert.equal(calls.length, 1);
+});
+
+test('at 300 files the compare may be cut, so the pull request\'s own list is read page by page', async () => {
+  queue(json({ files: many(300) }), json(many(100)), json(many(100, 100)), json(many(100, 200)), json(many(69, 300)));
+  const files = await source().listFiles(pr);
+  assert.equal(files.length, 369);
+  assert.deepEqual(files[368], { path: 'f368', previousPath: null, status: 'added', additions: 0, deletions: 0, patch: null });
+  assert.deepEqual(calls.slice(1).map((c) => c.url),
+    [1, 2, 3, 4].map((p) => `https://api.github.com/repos/acme/shop/pulls/1/files?per_page=100&page=${p}`));
+});
+
+test('a full 30th page of the pull request\'s files may be cut too: too_many_files', async () => {
+  queue(json({ files: many(300) }), ...Array.from({ length: 30 }, (_, p) => json(many(100, p * 100))));
+  await assert.rejects(source().listFiles(pr), (e: Error) => e.message === 'too_many_files');
+  assert.equal(calls.length, 31);
+});
+
+test('a malformed file in the paged list is github_bad_response', async () => {
+  queue(json({ files: many(300) }), json([{ status: 'added' }]));
+  await assert.rejects(source().listFiles(pr), (e: Error) => e.message === 'github_bad_response');
 });
 
 test('content is fetched raw at the commit, with the path encoded', async () => {
