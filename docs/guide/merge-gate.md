@@ -76,7 +76,7 @@ Pull requests of the same repository against branches not in `branches` are revi
 
 ## Commands
 
-All commands are read from the first non-empty line of a comment, in any letter case. Only an owner, a member or a collaborator of the repository may use them. `/done` and `/ai-review-skip` are commands only in a repository whose gate is enabled; elsewhere they are ordinary comments.
+All commands are read from the first non-empty line of a comment, in any letter case. Only an owner, a member or a collaborator of the repository may use them. On a private repository (not an internal one), where only people with access can read, GitHub's NONE or CONTRIBUTOR for a person is read as collaborator: GitHub sends those for an organization member who keeps the membership private. `/done` and `/ai-review-skip` are commands only in a repository whose gate is enabled; elsewhere they are ordinary comments.
 
 ### `/done`
 

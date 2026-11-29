@@ -1,4 +1,4 @@
-import type { ForgeEvent, PullRequestAction, PullRequestFacts, PullRequestRef } from '../types.ts';
+import type { Association, ForgeEvent, PullRequestAction, PullRequestFacts, PullRequestRef } from '../types.ts';
 import { isObject } from './http.ts';
 import { authorOf, generalCommentOf, idOf, inlineCommentOf, reviewOf } from './objects.ts';
 import { revertedNumber } from '../../memory/reverts.ts';
@@ -51,6 +51,15 @@ function refOf(p: Record<string, unknown>, number: unknown): PullRequestRef {
   short(owner);
   short(repo);
   return { service: 'github', owner, repo, number: whole(number) };
+}
+
+// GitHub sends NONE or CONTRIBUTOR for an organization member who keeps the membership private. Only people with access read a
+// private repository (an internal one every member of the enterprise reads), so a person who writes there has access.
+// shortcut: on a public repository such a member still reads as none; ask GitHub for the member's permission if that matters there.
+function withAccess<T extends { authorIsBot: boolean; association: Association }>(p: Record<string, unknown>, x: T): T {
+  const repository = obj(p.repository);
+  const closed = repository.private === true && repository.visibility !== 'internal';
+  return x.association === 'none' && !x.authorIsBot && closed ? { ...x, association: 'collaborator' } : x;
 }
 
 function installationOf(p: Record<string, unknown>): string | null {
@@ -162,7 +171,7 @@ function build(name: string, p: Record<string, unknown>): ForgeEvent {
       const review = reviewOf(p.review);
       if (review === null) return unknownAction;
       short(review.id);
-      return { kind: 'review', ref, review: { ...review, at: iso(review.at) } };
+      return { kind: 'review', ref, review: withAccess(p, { ...review, at: iso(review.at) }) };
     }
     case 'pull_request_review_comment': {
       if (p.action !== 'created') return unknownAction;
@@ -173,7 +182,7 @@ function build(name: string, p: Record<string, unknown>): ForgeEvent {
       const comment = inlineCommentOf(raw);
       short(comment.id);
       short(comment.replyTo);
-      return { kind: 'inline_comment', ref, installation: installationOf(p), comment: { ...comment, at: iso(comment.at) } };
+      return { kind: 'inline_comment', ref, installation: installationOf(p), comment: withAccess(p, { ...comment, at: iso(comment.at) }) };
     }
     case 'issue_comment': {
       if (p.action !== 'created') return unknownAction;
@@ -182,7 +191,7 @@ function build(name: string, p: Record<string, unknown>): ForgeEvent {
       if (issue.pull_request === undefined || issue.pull_request === null) return { kind: 'ignored', reason: 'not_a_pull_request' };
       const comment = generalCommentOf(p.comment);
       short(comment.id);
-      return { kind: 'general_comment', ref, installation: installationOf(p), comment: { ...comment, at: iso(comment.at) } };
+      return { kind: 'general_comment', ref, installation: installationOf(p), comment: withAccess(p, { ...comment, at: iso(comment.at) }) };
     }
     case 'pull_request_review_thread': {
       if (p.action !== 'resolved' && p.action !== 'unresolved') return unknownAction;

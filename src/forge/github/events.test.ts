@@ -123,6 +123,26 @@ test('general comment', () => {
   assert.deepEqual(eventOf('issue_comment', issuePayload(undefined, 'deleted')), { kind: 'ignored', reason: 'unknown_action' });
 });
 
+test('a person who writes on a private repository has access, whatever association GitHub sends', () => {
+  // GitHub sends NONE or CONTRIBUTOR for an organization member who keeps the membership private.
+  const on = (repository: Record<string, unknown>) => <P extends object>(p: P) => ({ ...p, repository: { ...repo(), ...repository } });
+  const priv = on({ private: true, visibility: 'private' });
+  const association = (event: unknown): unknown => {
+    const e = event as { review?: { association: unknown }; comment?: { association: unknown } };
+    return (e.review ?? e.comment)?.association;
+  };
+  assert.equal(association(eventOf('pull_request_review_comment', priv(inlinePayload({ author_association: 'NONE' })))), 'collaborator');
+  assert.equal(association(eventOf('pull_request_review', priv(reviewPayload({ author_association: 'CONTRIBUTOR' })))), 'collaborator');
+  assert.equal(association(eventOf('issue_comment', priv({ ...issuePayload(), comment: { ...issuePayload().comment, author_association: 'NONE' } }))), 'collaborator');
+  // What GitHub does say is kept.
+  assert.equal(association(eventOf('pull_request_review', priv(reviewPayload()))), 'member');
+  // A bot is no person; anyone in the enterprise can write on an internal repository; anyone at all on a public one.
+  assert.equal(association(eventOf('pull_request_review_comment', priv(inlinePayload({ user: user('scan[bot]', 'Bot') })))), 'none');
+  assert.equal(association(eventOf('pull_request_review_comment', on({ private: true, visibility: 'internal' })(inlinePayload()))), 'none');
+  assert.equal(association(eventOf('pull_request_review_comment', on({ private: false, visibility: 'public' })(inlinePayload()))), 'none');
+  assert.equal(association(eventOf('pull_request_review_comment', inlinePayload())), 'none');
+});
+
 test('thread', () => {
   const want = (action: string, rootComment: string | null) => ({
     kind: 'thread', ref, installation: null, action, thread: 'PRRT_x', rootComment, actor: 'octo-dev', actorIsBot: false,

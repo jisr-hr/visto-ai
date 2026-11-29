@@ -25,7 +25,7 @@ A run that does not complete (a stop, the daily spend limit, a paused model, thr
 
 ### Who can make a lesson
 
-A person the git service reported, when they wrote, as owner, member or collaborator of the repository, the pull request's author included. A reply from an account with no access is judged and its verdict stored, but it makes no lesson. Bots' comments are not stored, so a bot never makes one.
+A person the git service reported, when they wrote, as owner, member or collaborator of the repository, the pull request's author included. On a private repository (not an internal one), where only people with access can read, GitHub's NONE or CONTRIBUTOR for a person is read as collaborator: GitHub sends those for an organization member who keeps the membership private. A reply from an account with no access is judged and its verdict stored, but it makes no lesson. Bots' comments are not stored, so a bot never makes one.
 
 ### What the judge sends, and what it costs
 

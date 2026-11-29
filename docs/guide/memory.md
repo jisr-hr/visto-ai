@@ -48,7 +48,7 @@ With a second scorer configured, the review model gives no block scores, so a re
 
 ### What is recorded
 
-A record is made from an inline comment on the code, written by a person the git service reported, at the time of writing, as owner, member or collaborator of the repository, who is not the pull request's author. Comments from bots, from the app itself and from accounts with no access never count, and a general comment on the pull request makes no record.
+A record is made from an inline comment on the code, written by a person the git service reported, at the time of writing, as owner, member or collaborator of the repository, who is not the pull request's author. On a private repository (not an internal one), where only people with access can read, GitHub's NONE or CONTRIBUTOR for a person is read as collaborator: GitHub sends those for an organization member who keeps the membership private. Comments from bots, from the app itself and from accounts with no access never count, and a general comment on the pull request makes no record.
 
 A comment counts when it starts a thread, or when it replies in a thread that a person started or in the thread of one of the app's inline notes. A reply in the thread of one of the app's findings, in a thread another bot started, or in a thread whose first comment the service does not hold, counts for nothing.
 
