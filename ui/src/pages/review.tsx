@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { useApp } from '../context.tsx';
 import { ago, codeSpans, count, money, plural, sentence, took } from '../format.ts';
 import { Link, navigate } from '../router.tsx';
-import { AskedBy, CARD, CARD_TITLE, MODES, MONO, SCORE, scoreTone } from './activity.tsx';
+import { AskedBy, CARD, CARD_TITLE, MODES, MONO, barTone, textTone } from './activity.tsx';
 
 const LARGEST_RUN = 2147483647;
 const RUN_DIGITS = /^[1-9][0-9]{0,9}$/;
@@ -257,7 +257,7 @@ function Header({ review, selector }: { review: OneReview; selector: ReactNode }
         {selector}
         {pull.url.startsWith('https://') ? (
           <Button asChild>
-            <a href={pull.url} rel="noreferrer">
+            <a href={pull.url} target="_blank" rel="noopener noreferrer">
               Open on GitHub
             </a>
           </Button>
@@ -340,17 +340,56 @@ function whyOf(file: ReviewFile): { muted: boolean; body: ReactNode } {
   };
 }
 
-function FileRow({ file, threshold }: { file: ReviewFile; threshold: number | null }): ReactElement {
+/** Where a file opens on GitHub: the pull request's diff at the file, and at its highest block's lines when a block decides it; null without an https address. */
+function diffUrlOf(file: ReviewFile, pullUrl: string): string | null {
+  if (!pullUrl.startsWith('https://')) return null;
+  const { highest } = file;
+  let lines = '';
+  if (highest !== null) {
+    const side = highest.side === 'LEFT' ? 'L' : 'R';
+    lines = highest.first === highest.last ? `${side}${highest.first}` : `${side}${highest.first}-${side}${highest.last}`;
+  }
+  return `${pullUrl}/files#${file.diff}${lines}`;
+}
+
+/** A score as a bar filled to it in its colour, the threshold marked on it, and the score beside it. */
+function ScoreBar({ score, threshold }: { score: number; threshold: number | null }): ReactElement {
+  const label = threshold === null ? `Score ${score}%` : `Score ${score}%, threshold ${threshold}%`;
+  return (
+    <div className="flex items-center gap-3">
+      <div role="img" aria-label={label} className="relative h-2 w-32 shrink-0 rounded-full bg-subtle">
+        <span
+          data-fill
+          className={`absolute inset-y-0 left-0 rounded-full ${barTone(score, threshold)}`}
+          style={{ width: `${score}%`, minWidth: '0.5rem' }}
+        />
+        {threshold === null ? null : (
+          <span data-threshold className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-muted" style={{ left: `${threshold}%` }} />
+        )}
+      </div>
+      <span className={`min-w-9 text-[13px] font-semibold tabular-nums ${textTone(score, threshold)}`}>{`${score}%`}</span>
+    </div>
+  );
+}
+
+function FileRow({ file, threshold, pullUrl }: { file: ReviewFile; threshold: number | null; pullUrl: string }): ReactElement {
   const sub = subLineOf(file);
   const why = whyOf(file);
+  const diff = diffUrlOf(file, pullUrl);
   let score: ReactNode;
   if (file.notReviewed !== null) score = <Badge tone="muted">Not reviewed</Badge>;
   else if (file.score === null) score = <span className="text-muted">None</span>;
-  else score = <span className={`${SCORE} ${scoreTone(file.score, threshold)}`}>{`${file.score}%`}</span>;
+  else score = <ScoreBar score={file.score} threshold={threshold} />;
   return (
     <TableRow>
       <TableCell className="align-top">
-        <span className={MONO}>{file.path}</span>
+        {diff === null ? (
+          <span className={MONO}>{file.path}</span>
+        ) : (
+          <a href={diff} target="_blank" rel="noopener noreferrer" className={`${MONO} text-text no-underline hover:text-accent-text hover:underline`}>
+            {file.path}
+          </a>
+        )}
         {sub === null ? null : <div className="mt-1 text-xs text-muted">{sub}</div>}
       </TableCell>
       <TableCell className="align-top">{score}</TableCell>
@@ -387,7 +426,7 @@ function ScoresCard({ review }: { review: OneReview }): ReactElement {
                 </TableCell>
               </TableRow>
             ) : (
-              review.files.map((file, i) => <FileRow key={`${file.path} ${i}`} file={file} threshold={review.threshold} />)
+              review.files.map((file, i) => <FileRow key={`${file.path} ${i}`} file={file} threshold={review.threshold} pullUrl={review.pullRequest.url} />)
             )}
           </TableBody>
         </Table>

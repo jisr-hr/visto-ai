@@ -96,7 +96,8 @@ export type ForgeEvent =
   | { kind: 'inline_comment'; ref: PullRequestRef; installation?: string | null; comment: HumanInlineComment }
   | { kind: 'general_comment'; ref: PullRequestRef; installation: string | null; comment: GeneralComment }
   | { kind: 'thread'; ref: PullRequestRef; installation?: string | null; action: 'resolved' | 'unresolved'; thread: string; rootComment: string | null; actor: string; actorIsBot: boolean }
-  | { kind: 'check_rerun'; ref: PullRequestRef; installation: string | null; app: string; check: string; headSha: string; actor: string }
+  // check: the re-run check's name; null when the app's whole check suite was re-run
+  | { kind: 'check_rerun'; ref: PullRequestRef; installation: string | null; app: string; check: string | null; headSha: string; actor: string }
   | { kind: 'review_dismissed'; ref: PullRequestRef; installation: string | null; review: string }
   | { kind: 'ignored'; reason: 'unknown_event' | 'unknown_action' | 'not_a_pull_request' | 'malformed' };
 export type WebhookReading =

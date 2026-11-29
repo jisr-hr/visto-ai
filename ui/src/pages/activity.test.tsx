@@ -134,7 +134,8 @@ function job(over: Partial<ActivityJob> & Pick<ActivityJob, 'job' | 'stage'>): A
 function review(over: Partial<RecentReview> & Pick<RecentReview, 'run'>): RecentReview {
   return {
     repository: 'acme/shop', number: 128, title: 'Round prices before tax', outcome: 'reviewed', failureCode: null, highest: 52, threshold: 70,
-    findings: { blocker: 0, major: 0, minor: 0 }, mode: 'full', dryRun: false, cost: 0.084, tookMs: 41000, at: at(-720), ...over,
+    findings: { blocker: 0, major: 0, minor: 0 }, mode: 'full', dryRun: false, cost: 0.084, tookMs: 41000, at: at(-720),
+    url: `https://github.example.test/${over.repository ?? 'acme/shop'}/pull/${over.number ?? 128}`, ...over,
   };
 }
 
@@ -169,6 +170,10 @@ const h2 = 'm-0 text-base font-semibold';
 const titleBox = 'flex min-w-[220px] flex-col gap-0.5';
 const titleLink = 'font-medium text-text no-underline hover:text-accent-text hover:underline';
 const subLine = 'text-[13px] text-muted';
+const subLink = 'text-muted no-underline hover:text-accent-text hover:underline';
+/** The title links of a table: its links less the repository-and-number ones to GitHub under each title. */
+const titleLinks = (table: HTMLElement): HTMLElement[] =>
+  within(table).queryAllByRole('link').filter((link) => !(link.getAttribute('aria-label') ?? '').endsWith(' on GitHub'));
 const mono = 'font-mono text-[12.5px]';
 const bar = 'h-1.5 overflow-hidden rounded-full bg-subtle';
 const fill = 'block h-full rounded-full bg-accent';
@@ -215,7 +220,7 @@ test('In review now shows each stage with its words, who asked, when it started 
   expect(within(now).getAllByRole('columnheader').map((head) => head.textContent)).toEqual(['Pull request', 'Stage', 'Asked by', 'Started', 'Progress']);
   expect(classes(within(now).getByRole('columnheader', { name: 'Progress' }))).toEqual(words(headCell, 'w-[200px]'));
   expect(within(now).getByRole('columnheader', { name: 'Stage' })).toHaveAttribute('scope', 'col');
-  expect(within(within(now).getByRole('table')).getAllByRole('link').map((link) => link.textContent)).toEqual([
+  expect(titleLinks(within(now).getByRole('table')).map((link) => link.textContent)).toEqual([
     'Cache the tax table per region', 'Retry failed webhooks with backoff', 'acme/web #204', 'Split the refund job', 'Rotate the build cache key',
     'Bump the logging library', 'Round prices before tax', 'Add a label for the cart total', 'Read invoices in pages of 100',
   ]);
@@ -238,13 +243,21 @@ test('In review now shows each stage with its words, who asked, when it started 
   // The title cell: the title linked to the pull request, over its repository, number and head.
   const link = screen.getByRole('link', { name: 'Cache the tax table per region' });
   expect(link).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/131');
-  expect(link).toHaveAttribute('rel', 'noreferrer');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   expect(classes(link)).toEqual(words(titleLink));
   expect(classes(link.parentElement)).toEqual(words(titleBox));
   const sub = link.nextElementSibling;
   expect(sub?.textContent).toBe('acme/shop #131 a41c09e2b7d3');
   expect(classes(sub)).toEqual(words(subLine));
   expect(classes(within(sub as HTMLElement).getByText('a41c09e2b7d3'))).toEqual(words(mono));
+  // The repository and number under it open the pull request on GitHub too, in a new tab.
+  const github = within(sub as HTMLElement).getByRole('link', { name: 'acme/shop #131 on GitHub' });
+  expect(github).toHaveTextContent(/^acme\/shop #131$/);
+  expect(github).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/131');
+  expect(github).toHaveAttribute('target', '_blank');
+  expect(github).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(classes(github)).toEqual(words(subLink));
   const untitled = screen.getByRole('link', { name: 'acme/web #204' });
   expect(untitled).toHaveAttribute('href', 'https://github.example.test/acme/web/pull/204');
   expect(untitled.nextElementSibling?.textContent).toBe('acme/web #204 17f0c3a9e5b2');
@@ -314,9 +327,10 @@ test('the title of what runs links only to an https address', async () => {
   open(fakeApi({ activity: () => Promise.resolve({ ...ACTIVITY, jobs }) }).api);
   const link = await screen.findByRole('link', { name: 'Cache the tax table per region' });
   expect(link).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/131');
-  expect(link).toHaveAttribute('rel', 'noreferrer');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   const table = within(region('In review now')).getByRole('table');
-  expect(within(table).getAllByRole('link').map((one) => one.textContent)).toEqual(['Cache the tax table per region']);
+  expect(within(table).getAllByRole('link').map((one) => one.textContent)).toEqual(['Cache the tax table per region', 'acme/shop #131']);
   expect(document.querySelector('[href^="javascript:"]')).toBeNull();
 
   // Any other address: the same text in its place, with no link.
@@ -573,6 +587,13 @@ test('recent reviews show each outcome, score, findings, mode, cost, time taken 
   expect(classes(link.parentElement)).toEqual(words(titleBox));
   expect(link.nextElementSibling?.textContent).toBe('acme/shop #128');
   expect(classes(link.nextElementSibling)).toEqual(words(subLine));
+  // The repository and number open the pull request on GitHub, in a new tab; the title stays in the application.
+  const github = screen.getByRole('link', { name: 'acme/shop #128 on GitHub' });
+  expect(link.nextElementSibling).toContainElement(github);
+  expect(github).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/128');
+  expect(github).toHaveAttribute('target', '_blank');
+  expect(github).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(classes(github)).toEqual(words(subLink));
   expect(screen.getByRole('link', { name: 'acme/web #203' })).toHaveAttribute('href', '/ui/reviews/8998');
   const user = userEvent.setup();
   await user.click(link);
@@ -607,7 +628,7 @@ test('the outcome, the repository and the search are sent to the server, and pag
     await settle();
   };
   const key = (value: string) => fireEvent.change(screen.getByLabelText('Search pull requests'), { target: { value } });
-  const shownJobs = () => within(within(region('In review now')).getByRole('table')).queryAllByRole('link').map((link) => link.textContent);
+  const shownJobs = () => titleLinks(within(region('In review now')).getByRole('table')).map((link) => link.textContent);
   expect(queries()).toEqual([{}]);
   expect(previous()).toBeDisabled();
   expect(next()).toBeEnabled();
@@ -746,7 +767,7 @@ test('the list says when nothing matches, and when it cannot be read', async () 
   const many = Array.from({ length: 25 }, (_, i) => review({ run: 9001 - i, number: 100 + i, title: `Pull request ${100 + i}` }));
   const full = open(fakeApi({ reviews: () => Promise.resolve({ ...REVIEWS, total: 412, reviews: many, next: 8977 }) }).api);
   expect(await screen.findByText('25 of 412 reviews in the last 30 days')).toBeInTheDocument();
-  expect(within(within(region('Recent reviews')).getByRole('table')).getAllByRole('link')).toHaveLength(25);
+  expect(titleLinks(within(region('Recent reviews')).getByRole('table'))).toHaveLength(25);
   expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
   full.unmount();
 

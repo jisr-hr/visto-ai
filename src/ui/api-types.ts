@@ -36,6 +36,7 @@ export interface RecentReview {
   run: number; repository: string; number: number; title: string | null; outcome: ReviewOutcome; failureCode: string | null;
   highest: number | null; threshold: number | null; findings: { blocker: number; major: number; minor: number };
   mode: 'full' | 'incremental' | 'recheck'; dryRun: boolean; cost: number; tookMs: number; at: string;
+  url: string;                       // the pull request on GitHub
 }
 export interface Reviews { now: string; windowDays: number; total: number; reviews: RecentReview[]; next: number | null }
 /** One file of a review, with the score that decides it (the One review design; calls 9, 10 and 14). */
@@ -50,6 +51,7 @@ export interface ReviewFile {
   highest: { side: 'LEFT' | 'RIGHT'; first: number; last: number } | null;   // the deciding block's lines; null when the file level decides
   kept: 'earlier_run' | 'other_pull_request' | null;                           // where the deciding block's score came from
   raisedFrom: number | null;         // the score the deciding block was given before a floor raised it; null when none did
+  diff: string;                      // the file's anchor in GitHub's diff of the pull request: `diff-` and the SHA-256 of its path
 }
 export type FindingKind = 'placed' | 'unplaced' | 'unchanged' | 'beyond_diff';
 export type ThreadState = 'none' | 'not_posted' | 'no_thread' | 'open' | 'resolved' | 'fixed' | 'answered';

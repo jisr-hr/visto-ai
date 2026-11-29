@@ -130,13 +130,15 @@ function filtersOf(query: URLSearchParams, since: string): ReviewFilters | null 
   };
 }
 
-function reviewOf(row: ReviewRow): RecentReview {
+function reviewOf(deps: ApiDeps, row: ReviewRow): RecentReview {
+  const ref: PullRequestRef = { service: 'github', owner: row.owner, repo: row.repo, number: row.number };
   const outcome = row.kind as ReviewOutcome;
   return {
     run: row.id, repository: `${row.owner}/${row.repo}`, number: row.number, title: row.title, outcome, failureCode: row.failure_code,
     highest: outcome === 'failed' || outcome === 'nothing_new' ? null : row.highest_score, threshold: row.threshold,
     findings: { blocker: row.blockers, major: row.majors, minor: row.minors },
     mode: row.mode, dryRun: row.dry_run, cost: row.cost, tookMs: row.finished_at.getTime() - row.started_at.getTime(), at: row.finished_at.toISOString(),
+    url: deps.pullRequestUrl(ref),
   };
 }
 
@@ -148,7 +150,7 @@ export async function reviews(deps: ApiDeps, query: URLSearchParams): Promise<Re
   const rows = await recentReviews(deps.db, filters, PAGE + 1);
   const total = await countReviews(deps.db, filters);
   return {
-    now, windowDays: WINDOW_DAYS, total, reviews: rows.slice(0, PAGE).map(reviewOf),
+    now, windowDays: WINDOW_DAYS, total, reviews: rows.slice(0, PAGE).map((row) => reviewOf(deps, row)),
     next: rows.length > PAGE ? rows[PAGE - 1]!.id : null,
   };
 }

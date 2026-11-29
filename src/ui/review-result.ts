@@ -1,5 +1,6 @@
 // Reading the stored result of a review field by field (the One review design; calls 6, 9, 10, 13, 14, 17 and 18). Pure: every function
 // takes the result as `unknown`, skips a value of another shape than the one read, and never throws.
+import { createHash } from 'node:crypto';
 import { isShortCode } from '../shell/codes.ts';
 import type { OneReview, ReviewDependency, ReviewFile, ReviewFinding } from './api-types.ts';
 
@@ -67,6 +68,9 @@ const blockOf = (value: Bag): ReadBlock => {
   };
 };
 
+/** A file's anchor in GitHub's diff of a pull request: `diff-` and the SHA-256 of its path in hex. */
+export const diffAnchor = (path: string): string => `diff-${createHash('sha256').update(path).digest('hex')}`;
+
 /** The rows of the files, the reviewed ones first by score, then the others by path. */
 export function filesOf(result: unknown): { files: ReviewFile[]; cut: number } {
   const reasons = new Map<string, string>();
@@ -86,7 +90,7 @@ export function filesOf(result: unknown): { files: ReviewFile[]; cut: number } {
       ? { score: scored.fileLevel.score, source: scored.fileLevel.source } : null;
     const row: ReviewFile = {
       path: scored.path, score: scored.finalScore, notReviewed: reasons.get(scored.path) ?? null, source: null, reason: '', category: null,
-      blocks: blocks.length, highest: null, kept: null, raisedFrom: null,
+      blocks: blocks.length, highest: null, kept: null, raisedFrom: null, diff: diffAnchor(scored.path),
     };
     if (level !== null && (deciding === null || level.score > (deciding.entry as ReadEntry).score)) {
       row.source = codeOrUnknown(level.source);
@@ -106,7 +110,10 @@ export function filesOf(result: unknown): { files: ReviewFile[]; cut: number } {
   }
   for (const [path, reason] of reasons) {
     if (!seen.has(path)) {
-      rows.push({ path, score: null, notReviewed: reason, source: null, reason: '', category: null, blocks: 0, highest: null, kept: null, raisedFrom: null });
+      rows.push({
+        path, score: null, notReviewed: reason, source: null, reason: '', category: null, blocks: 0, highest: null, kept: null, raisedFrom: null,
+        diff: diffAnchor(path),
+      });
     }
   }
   const reviewed = rows.filter((row) => row.notReviewed === null).sort((a, b) => ((b.score as number) - (a.score as number)) || byUnits(a.path, b.path));

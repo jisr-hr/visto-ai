@@ -56,7 +56,7 @@ The app is private: only the account that owns it can install it. That is why an
 | Administration | Read | Check that a base branch dismisses stale approvals, for [automatic approval](automatic-approval.md). |
 | Metadata | Read | Required by GitHub for every app. |
 
-Events: `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment` and `pull_request_review_thread`, to start reviews, read commands and learn from what people do; and `check_run`, to hear when someone re-runs the gate's check.
+Events: `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment` and `pull_request_review_thread`, to start reviews, read commands and learn from what people do; and `check_run`, to hear when someone re-runs the gate's check. A re-run of the app's whole check suite (`check_suite`, the **Re-run all checks** button) needs no subscription: GitHub sends it to any app with Checks write.
 
 The manifest asks for everything every feature needs, so you can switch features on later without changing the app. If you prefer the app not to hold write access to contents, lower **Contents** to read-only in the app's settings before you install it. The app then leaves a thread it cleared open instead of resolving it, and the service notes this at each start.
 

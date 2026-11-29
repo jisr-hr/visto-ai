@@ -180,7 +180,11 @@ test('the header shows the title, the pull request, its author, branches and hea
     const element = screen.getByText(text);
     expect(element).toHaveClass('font-mono', 'text-[12.5px]');
   }
-  expect(screen.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/128');
+  const github = screen.getByRole('link', { name: 'Open on GitHub' });
+  expect(github).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/128');
+  // GitHub opens in a new tab, so the dashboard stays open.
+  expect(github).toHaveAttribute('target', '_blank');
+  expect(github).toHaveAttribute('rel', 'noopener noreferrer');
   expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Activity/acme/shop #128');
   view.unmount();
 
@@ -323,7 +327,7 @@ test("why it approved or not is said with the paragraph's words and the merge ga
 
 const FILE: OneReview['files'][number] = {
   path: 'src/cart/price.ts', score: 74, notReviewed: null, source: null, reason: 'Changes the amount every order total is built from.',
-  category: null, blocks: 2, highest: { side: 'RIGHT', first: 38, last: 51 }, kept: null, raisedFrom: null,
+  category: null, blocks: 2, highest: { side: 'RIGHT', first: 38, last: 51 }, kept: null, raisedFrom: null, diff: 'diff-5a1e',
 };
 const FINDING: OneReview['findings'][number] = {
   kind: 'placed', severity: 'major', path: 'src/cart/price.ts', side: 'RIGHT', line: 42, body: 'Rounding each line before tax can move a total.',
@@ -363,12 +367,26 @@ test('scores by file show each score with its colour, its blocks and why', async
   const price = rowOf('src/cart/price.ts');
   expect(within(price).getByText('src/cart/price.ts')).toHaveClass('font-mono');
   expect(within(price).getByText('2 blocks, the highest at lines 38 to 51')).toBeInTheDocument();
-  expect(within(price).getByText('74%')).toHaveClass('bg-bad-bg', 'text-bad');
+  expect(within(price).getByText('74%')).toHaveClass('text-bad');
+  // The score as a bar: filled to the score in its colour, with the threshold marked on it.
+  const bar = within(price).getByRole('img', { name: 'Score 74%, threshold 70%' });
+  expect(bar.querySelector('[data-fill]')).toHaveClass('bg-bad');
+  expect(bar.querySelector('[data-fill]')).toHaveStyle({ width: '74%' });
+  expect(bar.querySelector('[data-threshold]')).toHaveStyle({ left: '70%' });
+  // The path opens the highest block in the pull request's diff on GitHub, in a new tab.
+  const path = within(price).getByRole('link', { name: 'src/cart/price.ts' });
+  expect(path).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/128/files#diff-5a1eR38-R51');
+  expect(path).toHaveAttribute('target', '_blank');
+  expect(path).toHaveAttribute('rel', 'noopener noreferrer');
   expect(within(price).getByText('Changes the amount every order total is built from.')).toBeInTheDocument();
-  expect(within(rowOf('src/cart/tax.ts')).getByText('58%')).toHaveClass('bg-info-bg');
+  expect(within(rowOf('src/cart/tax.ts')).getByText('58%')).toHaveClass('text-info');
+  expect(within(rowOf('src/cart/tax.ts')).getByRole('img').querySelector('[data-fill]')).toHaveClass('bg-info');
   expect(within(rowOf('src/cart/tax.ts')).getByText('1 block, kept from an earlier review')).toBeInTheDocument();
   const tests = rowOf('src/cart/price.test.ts');
-  expect(within(tests).getByText('12%')).toHaveClass('bg-ok-bg');
+  expect(within(tests).getByText('12%')).toHaveClass('text-ok');
+  expect(within(tests).getByRole('img').querySelector('[data-fill]')).toHaveClass('bg-ok');
+  // A file the file level decides has no lines: its link opens the file's diff.
+  expect(within(tests).getByRole('link', { name: 'src/cart/price.test.ts' })).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/128/files#diff-5a1e');
   expect(within(tests).getByText('Whole file')).toBeInTheDocument();
   expect(within(tests).getByText('Tests only.')).toBeInTheDocument();
   expect(within(rowOf('src/cart/whole.ts')).getByText('Scored as a whole file.')).toBeInTheDocument();
@@ -384,6 +402,22 @@ test('scores by file show each score with its colour, its blocks and why', async
   expect(rowOf('src/cart/none.ts').querySelector('.mt-1')).toBeNull();
   expect(within(rowOf('src/cart/many.ts')).getByText('3 blocks, the highest at old line 3, kept from an earlier review')).toBeInTheDocument();
   expect(within(rowOf('src/cart/single.ts')).getByText('1 block, at line 8')).toBeInTheDocument();
+  // An old line is on the left side of the diff; one line is one anchor.
+  expect(within(rowOf('src/cart/old.ts')).getByRole('link')).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/128/files#diff-5a1eL40');
+  expect(within(rowOf('src/cart/single.ts')).getByRole('link')).toHaveAttribute('href', 'https://github.example.test/acme/shop/pull/128/files#diff-5a1eR8');
+});
+
+test('a file path links to GitHub only when the pull request has an https address, and the bar has no mark without a threshold', async () => {
+  vi.useFakeTimers();
+  const { api } = fakeApi({
+    review: () => Promise.resolve({ ...REVIEW, threshold: null, files: [FILE], pullRequest: { ...REVIEW.pullRequest, url: 'http://github.example.test/acme/shop/pull/128' } }),
+  });
+  open(api);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const price = rowOf('src/cart/price.ts');
+  expect(within(price).queryByRole('link')).toBeNull();
+  const bar = within(price).getByRole('img', { name: 'Score 74%' });
+  expect(bar.querySelector('[data-threshold]')).toBeNull();
 });
 
 test('files not reviewed say why and what they counted as', async () => {

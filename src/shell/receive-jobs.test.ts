@@ -372,6 +372,16 @@ test('a re-run of the app\'s own check stores a gate job for the commit, and ano
     } finally { await other.close(); }
   }
 });
+test('a re-run of the app\'s own check suite stores a gate job for the commit, and another app\'s suite stores nothing', async () => {
+  assert.deepEqual(await deliver(rerun({ check: null }), 'k1', { settings: GATED }), { status: 202, body: 'accepted' });
+  assert.deepEqual((await gateJobs()).map((j) => [j.reason, j.headSha, j.requestedBy]), [['rerun', 'h1', 'octo-lead']]);
+  assert.equal(logged.at(-1)!.command, 'rerun');
+  const other = await testDb();
+  try {
+    assert.deepEqual(await deliver(rerun({ check: null, app: '777' }), 'k2', { database: other, settings: GATED }), { status: 202, body: 'accepted' });
+    assert.deepEqual(await unfinishedJobs(other), []);
+  } finally { await other.close(); }
+});
 test('a delivery seen twice asks once', async () => {
   await deliver(thread(), 't1', { settings: GATED });
   now = at(2);

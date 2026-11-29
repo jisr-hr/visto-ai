@@ -295,7 +295,7 @@ test('a page is 25 runs, next is the 25th when a 26th came, and a run reads as t
   assert.deepEqual(rest.reviews, [{
     run: shown, repository: 'acme/shop', number: 128, title: 'Round prices before tax', outcome: 'needs_person', failureCode: null,
     highest: 74, threshold: 70, findings: { blocker: 0, major: 1, minor: 0 }, mode: 'incremental', dryRun: false,
-    cost: 0.084, tookMs: 41000, at: at(-720),
+    cost: 0.084, tookMs: 41000, at: at(-720), url: 'https://github.example.test/acme/shop/pull/128',
   }]);
   const byRun = new Map(first.reviews.map((r) => [r.run, r]));
   assert.deepEqual(
@@ -326,7 +326,7 @@ const WITHDRAWAL: Record<keyof Withdrawal, true> = { repository: true, number: t
 const REVIEWS: Record<keyof Reviews, true> = { now: true, windowDays: true, total: true, reviews: true, next: true };
 const REVIEW: Record<keyof RecentReview, true> = {
   run: true, repository: true, number: true, title: true, outcome: true, failureCode: true, highest: true, threshold: true, findings: true,
-  mode: true, dryRun: true, cost: true, tookMs: true, at: true,
+  mode: true, dryRun: true, cost: true, tookMs: true, at: true, url: true,
 };
 const FINDINGS: Record<keyof RecentReview['findings'], true> = { blocker: true, major: true, minor: true };
 const keysOf = (value: object): string[] => Object.keys(value).sort();

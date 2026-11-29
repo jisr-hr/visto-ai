@@ -1,13 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BODY_CHARS, clip, countsOf, dependenciesOf, earlierOf, filesOf, findingsOf, modelsOf, nothingNew, paragraphOf, readOf, thresholdOf,
+  BODY_CHARS, clip, countsOf, dependenciesOf, diffAnchor, earlierOf, filesOf, findingsOf, modelsOf, nothingNew, paragraphOf, readOf, thresholdOf,
 } from './review-result.ts';
 
 const block = (score: number, extra: Record<string, unknown> = {}) => ({
   entry: { score, category: 'calculation', reason: `Reason ${score}.` }, span: { side: 'RIGHT', first: 38, last: 51 }, ...extra,
 });
 const scored = (path: string, finalScore: number, blocks: unknown[] = [], extra: Record<string, unknown> = {}) => ({ path, finalScore, blocks, fileLevel: null, ...extra });
+
+test("a file's diff anchor is GitHub's: diff- and the SHA-256 of its path", () => {
+  assert.equal(diffAnchor('src/cart/price.ts'), 'diff-62dd7fa98f428f939f2ad22e367213ca43a24c0da9871c3748bd6a35b9935197');
+  assert.equal(filesOf({ coverage: { notReviewed: [{ path: 'package-lock.json', reason: 'too_large' }] } }).files[0]?.diff, diffAnchor('package-lock.json'));
+});
 
 test('each scored file reads with the score that decides it, its reason, its blocks and the lines of its highest', () => {
   const price = { path: 'src/cart/price.ts', finalScore: 74, fileLevel: null, blocks: [
@@ -17,6 +22,7 @@ test('each scored file reads with the score that decides it, its reason, its blo
   assert.deepEqual(filesOf({ scores: [price] }).files, [{
     path: 'src/cart/price.ts', score: 74, notReviewed: null, source: null, reason: 'Changes the amount every order total is built from.', category: null,
     blocks: 2, highest: { side: 'RIGHT', first: 38, last: 51 }, kept: null, raisedFrom: null,
+    diff: 'diff-62dd7fa98f428f939f2ad22e367213ca43a24c0da9871c3748bd6a35b9935197',
   }]);
   const one = (b: unknown[]) => filesOf({ scores: [scored('a.ts', 60, b)] }).files[0];
   assert.equal(one([block(60, { origin: 'earlier_run' })])?.kept, 'earlier_run');
@@ -58,7 +64,8 @@ test('files not reviewed read with their reason, after the reviewed ones sorted 
   assert.equal(cut, 0);
   assert.equal(files[4]?.score, 100);
   assert.equal(files[4]?.notReviewed, 'too_large');
-  assert.deepEqual(files[3], { path: 'gone.ts', score: null, notReviewed: 'secret_file', source: null, reason: '', category: null, blocks: 0, highest: null, kept: null, raisedFrom: null });
+  assert.deepEqual(files[3], { path: 'gone.ts', score: null, notReviewed: 'secret_file', source: null, reason: '', category: null, blocks: 0, highest: null, kept: null, raisedFrom: null,
+    diff: diffAnchor('gone.ts') });
   const odd = filesOf({ scores: [scored('a.ts', 5)], coverage: { notReviewed: [{ path: 'a.ts', reason: 'Too Large!' }] } });
   assert.equal(odd.files[0]?.notReviewed, 'unknown');
   const many = filesOf({ scores: Array.from({ length: 503 }, (_, i) => scored(`f${String(i).padStart(4, '0')}.ts`, 10)) });

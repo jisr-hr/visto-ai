@@ -98,6 +98,12 @@ function withReverts(facts: PullRequestFacts, p: Record<string, unknown>): PullR
 
 const prNumber = (p: Record<string, unknown>): unknown => obj(p.pull_request).number;
 
+/** The first pull request GitHub lists for a check run or suite; null with none (a fork's pull request is never listed). */
+function listedNumber(source: Record<string, unknown>): number | null {
+  const listed: unknown = Array.isArray(source.pull_requests) ? source.pull_requests[0] : undefined;
+  return listed === undefined ? null : whole(obj(listed).number);
+}
+
 /** The pull request a check run belongs to: the number the check carries, else the first one GitHub lists; null with neither. */
 function checkRunNumber(run: Record<string, unknown>): number | null {
   const carried = run.external_id;
@@ -105,26 +111,36 @@ function checkRunNumber(run: Record<string, unknown>): number | null {
     const n = Number(carried);
     if (n > 0 && n <= MAX_INT) return n;
   }
-  const listed: unknown = Array.isArray(run.pull_requests) ? run.pull_requests[0] : undefined;
-  return listed === undefined ? null : whole(obj(listed).number);
+  return listedNumber(run);
+}
+
+/** A re-run asked of a check run, or of a whole check suite (check null), by the app that wrote it. */
+function rerunOf(p: Record<string, unknown>, source: Record<string, unknown>, check: string | null, number: number | null): ForgeEvent {
+  const headSha = str(source.head_sha);
+  short(headSha);
+  const appId = obj(source.app).id;
+  if (typeof appId !== 'number' && typeof appId !== 'string') throw bad();
+  const app = str(String(appId));
+  short(app);
+  const actor = str(obj(p.sender).login);
+  const ref = refOf(p, number ?? 1);
+  if (number === null) return { kind: 'ignored', reason: 'not_a_pull_request' };
+  return { kind: 'check_rerun', ref, installation: installationOf(p), app, check, headSha, actor };
 }
 
 function checkRunEvent(p: Record<string, unknown>): ForgeEvent {
   if (p.action !== 'rerequested') return unknownAction;
   const run = obj(p.check_run);
   const check = str(run.name);
-  const headSha = str(run.head_sha);
   short(check);
-  short(headSha);
-  const appId = obj(run.app).id;
-  if (typeof appId !== 'number' && typeof appId !== 'string') throw bad();
-  const app = str(String(appId));
-  short(app);
-  const actor = str(obj(p.sender).login);
-  const number = checkRunNumber(run);
-  const ref = refOf(p, number ?? 1);
-  if (number === null) return { kind: 'ignored', reason: 'not_a_pull_request' };
-  return { kind: 'check_rerun', ref, installation: installationOf(p), app, check, headSha, actor };
+  return rerunOf(p, run, check, checkRunNumber(run));
+}
+
+// "Re-run all checks": GitHub sends it to an app with checks:write whether or not it subscribed to check_suite.
+function checkSuiteEvent(p: Record<string, unknown>): ForgeEvent {
+  if (p.action !== 'rerequested') return unknownAction;
+  const suite = obj(p.check_suite);
+  return rerunOf(p, suite, null, listedNumber(suite));
 }
 
 function build(name: string, p: Record<string, unknown>): ForgeEvent {
@@ -187,6 +203,8 @@ function build(name: string, p: Record<string, unknown>): ForgeEvent {
     }
     case 'check_run':
       return checkRunEvent(p);
+    case 'check_suite':
+      return checkSuiteEvent(p);
     default:
       return { kind: 'ignored', reason: 'unknown_event' };
   }

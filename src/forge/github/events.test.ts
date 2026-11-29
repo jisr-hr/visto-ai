@@ -231,8 +231,32 @@ test('a check run with no name, no app or no head is malformed', () => {
     assert.notDeepEqual(eventOf('check_run', checkRun({ [field]: 'x'.repeat(MAX_ID_CHARS) })), malformed, field);
   }
 });
-test('a re-run of a check suite is not taken in', () => {
-  assert.deepEqual(eventOf('check_suite', { action: 'rerequested', repository: repo(), check_suite: { head_sha: 'abc123', pull_requests: [{ number: 7 }] } }), { kind: 'ignored', reason: 'unknown_event' });
+const checkSuite = (over: Record<string, unknown> = {}, top: Record<string, unknown> = {}) => ({
+  action: 'rerequested', repository: repo(), installation: { id: 99 }, sender: user('octo-lead', 'User'),
+  check_suite: { head_sha: 'abc123', app: { id: 12345 }, pull_requests: [{ number: 9 }, { number: 4 }], ...over },
+  ...top,
+});
+test('a re-run of a whole check suite is a re-run of no one check, on the first pull request GitHub lists', () => {
+  assert.deepEqual(eventOf('check_suite', checkSuite()), { ...rerun(9), check: null });
+  // Whose suite it is, is decided where the app's own id is known.
+  assert.deepEqual(eventOf('check_suite', checkSuite({ app: { id: 777 } })), { ...rerun(9), check: null, app: '777' });
+  assert.deepEqual(eventOf('check_suite', checkSuite({}, { installation: undefined })), { ...rerun(9), check: null, installation: null });
+});
+test('a re-run of a check suite that lists no pull request is not one, and another action of a suite is unknown', () => {
+  for (const pulls of [[], undefined, 'x']) {
+    assert.deepEqual(eventOf('check_suite', checkSuite({ pull_requests: pulls })), { kind: 'ignored', reason: 'not_a_pull_request' }, JSON.stringify(pulls));
+  }
+  for (const action of ['requested', 'completed']) {
+    assert.deepEqual(eventOf('check_suite', checkSuite({}, { action })), { kind: 'ignored', reason: 'unknown_action' }, action);
+  }
+});
+test('a check suite with no app, no head, no sender or a bad pull request is malformed', () => {
+  const malformed = { kind: 'ignored', reason: 'malformed' };
+  for (const over of [{ app: undefined }, { app: {} }, { head_sha: undefined }, { head_sha: '' }, { head_sha: 'x'.repeat(MAX_ID_CHARS + 1) }, { pull_requests: [{ number: 0 }] }]) {
+    assert.deepEqual(eventOf('check_suite', checkSuite(over)), malformed, JSON.stringify(over));
+  }
+  assert.deepEqual(eventOf('check_suite', checkSuite({}, { sender: undefined })), malformed);
+  assert.deepEqual(eventOf('check_suite', checkSuite({}, { check_suite: undefined })), malformed);
 });
 
 const MERGED = { merged: true, state: 'closed', merged_at: T, closed_at: T, merge_commit_sha: 'def456' };

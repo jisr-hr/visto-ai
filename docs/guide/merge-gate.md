@@ -51,7 +51,7 @@ An app made with `npm run app:create` already has everything the gate needs (see
 | Permission or event | When it is needed |
 |---|---|
 | `Checks`: read and write | Always |
-| Event `Check run` | Always, to hear a re-run of the check |
+| Event `Check run` | Always, to hear a re-run of the check (GitHub sends a re-run of the whole suite, event `check_suite`, to an app with Checks write without a subscription) |
 | `Commit statuses`: read | When `requiredChecks` names any check |
 | Organisation `Members`: read | When `skipTeam` is set |
 
@@ -95,7 +95,7 @@ On a pull request of a gate-enabled repository whose base branch is not gated, `
 
 ### Re-running the check
 
-Re-running the check in GitHub asks for a review of the head, even when the check is already green. GitHub decides who is offered the button; the service does not check, so a re-run requested through the API by a bot is honoured too. A re-run is never answered with a comment. It does nothing on a closed pull request, one that is no longer gated, a commit that is no longer the head, or in `bypass` mode. A re-run names its pull request in the check's `external_id`, or else the first one GitHub lists for the commit, so a re-run on a fork's pull request works. A re-run of another app's check, of a check of another name, or of a whole check suite is ignored.
+Re-running the check in GitHub asks for a review of the head, even when the check is already green. On a pull request's Checks tab GitHub may offer only **Re-run all checks** for the app's check, which re-runs the app's whole check suite on the commit; that suite holds only the gate's check, so it counts as a re-run of the check. GitHub decides who is offered the button; the service does not check, so a re-run requested through the API by a bot is honoured too. A re-run is never answered with a comment. It does nothing on a closed pull request, one that is no longer gated, a commit that is no longer the head, or in `bypass` mode. A re-run of the check names its pull request in the check's `external_id`, or else the first one GitHub lists for the commit, so it works on a fork's pull request. A re-run of the suite carries no `external_id` and GitHub lists no fork's pull request for it, so on a fork's pull request it is ignored: comment `/done` there instead. A re-run of another app's check or suite, or of a check of another name, is ignored.
 
 ### `/ai-review-skip <reason>`
 

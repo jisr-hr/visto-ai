@@ -19,6 +19,7 @@ import type {
   ApprovalEntry, FeedbackReason, GateShown, OneReview, PullReview, PullReviews, ReviewDependency, ReviewFile, ReviewFinding,
 } from './api-types.ts';
 import { APPROVALS_SHOWN, FEEDBACK_LOGIN, REASONS_SHOWN, pullReviews, review } from './review.ts';
+import { diffAnchor } from './review-result.ts';
 import { FINDINGS_SHOWN } from './review-result.ts';
 
 const at = (seconds: number): string => new Date(Date.parse('2026-03-01T10:00:00.000Z') + seconds * 1000).toISOString();
@@ -115,8 +116,10 @@ test('a published review reads with every part the page shows', async () => {
   const placed: ReviewFinding = { kind: 'placed', severity: 'major', path: 'src/cart/price.ts', side: 'RIGHT', line: 42, body: finding().body, thread: { state: 'resolved', by: 'octo-lead' } };
   const files: ReviewFile[] = [
     { path: 'src/cart/price.ts', score: 74, notReviewed: null, source: null, reason: 'Changes the amount every order total is built from.',
-      category: null, blocks: 2, highest: { side: 'RIGHT', first: 38, last: 51 }, kept: null, raisedFrom: null },
-    { path: 'package-lock.json', score: 100, notReviewed: 'too_large', source: 'not_scored', reason: '', category: null, blocks: 0, highest: null, kept: null, raisedFrom: null },
+      category: null, blocks: 2, highest: { side: 'RIGHT', first: 38, last: 51 }, kept: null, raisedFrom: null,
+      diff: diffAnchor('src/cart/price.ts') },
+    { path: 'package-lock.json', score: 100, notReviewed: 'too_large', source: 'not_scored', reason: '', category: null, blocks: 0, highest: null, kept: null, raisedFrom: null,
+      diff: diffAnchor('package-lock.json') },
   ];
   assert.deepEqual(answer, {
     now: at(0), run: id, ordinal: 2, runs: 2,
@@ -305,7 +308,7 @@ const FAILURE: Record<keyof NonNullable<OneReview['failure']>, true> = { stage: 
 const APPROVAL: Record<keyof OneReview['approval'], true> = { decision: true, code: true, text: true };
 const GATE: Record<keyof GateShown, true> = { mode: true, state: true, code: true, blocking: true };
 const FILE: Record<keyof ReviewFile, true> = {
-  path: true, score: true, notReviewed: true, source: true, reason: true, category: true, blocks: true, highest: true, kept: true, raisedFrom: true,
+  path: true, score: true, notReviewed: true, source: true, reason: true, category: true, blocks: true, highest: true, kept: true, raisedFrom: true, diff: true,
 };
 const READ: Record<keyof OneReview['read'], true> = { files: true, reviewed: true };
 const FINDING: Record<keyof ReviewFinding, true> = { kind: true, severity: true, path: true, side: true, line: true, body: true, thread: true };

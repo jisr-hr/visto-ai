@@ -170,8 +170,8 @@ export async function receive(
           }
           if (reading.event.kind === 'check_rerun') {
             const e = reading.event;
-            // Only a re-run of this app's own check, under the configured name.
-            if (liveFor(e.ref) && e.app === deps.appId && e.check === settingsOf(e.ref).gate.checkName) {
+            // Only a re-run of this app's own check under the configured name, or of its whole suite.
+            if (liveFor(e.ref) && e.app === deps.appId && (e.check === null || e.check === settingsOf(e.ref).gate.checkName)) {
               const id = await enqueueJob(tx, {
                 ref: e.ref, kind: 'gate', reason: 'rerun', headSha: e.headSha, runAt: nowIso, now: nowIso, delivery: reading.delivery, replace: true,
                 trigger: 'manual', requestedBy: e.actor, commentId: null, association: null, installation: e.installation,

@@ -33,6 +33,17 @@ export const CARD_TITLE = 'm-0 text-base font-semibold';
 const TITLE_BOX = 'flex min-w-[220px] flex-col gap-0.5';
 const TITLE_LINK = 'font-medium text-text no-underline hover:text-accent-text hover:underline';
 const TITLE_TEXT = 'font-medium text-text';
+const SUB_LINK = 'text-muted no-underline hover:text-accent-text hover:underline';
+
+/** The repository and number, linked to the pull request on GitHub in a new tab when its address is https; else as text. */
+function OnGitHub({ name, url }: { name: string; url: string }) {
+  if (!url.startsWith('https://')) return <>{name}</>;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`${name} on GitHub`} className={SUB_LINK}>
+      {name}
+    </a>
+  );
+}
 const SUB_LINE = 'text-[13px] text-muted';
 const DETAIL = 'text-[13px] text-muted';
 export const MONO = 'font-mono text-[12.5px]';
@@ -165,11 +176,18 @@ function queryOf(repo: string, outcome: Outcome, q: string, before: number | und
   return query;
 }
 
-export function scoreTone(highest: number, threshold: number | null): string {
-  if (highest >= (threshold ?? DEFAULT_THRESHOLD)) return 'bg-bad-bg text-bad';
-  if (highest >= BLUE_FROM) return 'bg-info-bg text-info';
-  return 'bg-ok-bg text-ok';
+type Tone = 'bad' | 'info' | 'ok';
+function toneOf(highest: number, threshold: number | null): Tone {
+  if (highest >= (threshold ?? DEFAULT_THRESHOLD)) return 'bad';
+  if (highest >= BLUE_FROM) return 'info';
+  return 'ok';
 }
+const PILL: Record<Tone, string> = { bad: 'bg-bad-bg text-bad', info: 'bg-info-bg text-info', ok: 'bg-ok-bg text-ok' };
+const TEXT: Record<Tone, string> = { bad: 'text-bad', info: 'text-info', ok: 'text-ok' };
+const BAR: Record<Tone, string> = { bad: 'bg-bad', info: 'bg-info', ok: 'bg-ok' };
+export const scoreTone = (highest: number, threshold: number | null): string => PILL[toneOf(highest, threshold)];
+export const textTone = (highest: number, threshold: number | null): string => TEXT[toneOf(highest, threshold)];
+export const barTone = (highest: number, threshold: number | null): string => BAR[toneOf(highest, threshold)];
 
 export function AskedBy({ reason, login }: ActivityJob['askedBy']) {
   const command = COMMANDS.get(reason);
@@ -195,14 +213,14 @@ function JobLine({ job, now, paused }: { job: ActivityJob; now: string; paused: 
         <div className={TITLE_BOX}>
           {/* Linked only to an https address; the service always builds one, so any other is shown as text. */}
           {job.url.startsWith('https://') ? (
-            <a href={job.url} rel="noreferrer" className={TITLE_LINK}>
+            <a href={job.url} target="_blank" rel="noopener noreferrer" className={TITLE_LINK}>
               {job.title ?? name}
             </a>
           ) : (
             <span className={TITLE_TEXT}>{job.title ?? name}</span>
           )}
           <span className={SUB_LINE}>
-            {name}
+            <OnGitHub name={name} url={job.url} />
             {job.head === null ? null : (
               <>
                 {' '}
@@ -280,7 +298,9 @@ function ReviewLine({ review, now }: { review: RecentReview; now: string }) {
           <Link to={`/ui/reviews/${review.run}`} className={TITLE_LINK}>
             {review.title ?? name}
           </Link>
-          <span className={SUB_LINE}>{name}</span>
+          <span className={SUB_LINE}>
+            <OnGitHub name={name} url={review.url} />
+          </span>
         </div>
       </TableCell>
       <TableCell>
