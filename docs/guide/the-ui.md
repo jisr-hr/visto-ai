@@ -16,7 +16,7 @@ ui:
   publicUrl: https://visto.example.test
 ```
 
-`ui.publicUrl` is an `https` address with no path, query or user name; `http://localhost` and `http://127.0.0.1`, with or without a port, are accepted for a try on one machine. With `ui.publicUrl` alone, password sign-in is the only way in and no client id or secret is needed. With no `ui` block, or one that writes none of `publicUrl`, `accounts` and `team`, the UI is off and `/`, `/ui/` and `/api/` answer 404 `not_found`.
+`ui.publicUrl` is an `https` address with no path, query or user name; `http://localhost` and `http://127.0.0.1`, with or without a port, are accepted for a try on one machine. With `ui.publicUrl` alone, password sign-in is the only way in and no client id or secret is needed. With no `ui` block, or one that writes none of `publicUrl`, `accounts`, `team` and `openSignIn: true`, the UI is off and `/`, `/ui/` and `/api/` answer 404 `not_found`.
 
 **A new database has no account**, so nobody can sign in until you make the first admin.
 
@@ -44,7 +44,7 @@ ui:
   team: [acme/backend, acme/frontend] # one <org>/<team-slug>, or a list of 1 to 10
 ```
 
-With `ui.accounts` or `ui.team` written, `ui.publicUrl`, `app.clientId` and `app.clientSecret` must be written too, or the start (and the eval commands) refuse the file with `<key>: must be written when ui names accounts or a team`. A written `clientSecret` is always read, so its variable must be set. Who may sign in through GitHub comes from the file only; password accounts and roles live in the database.
+With `ui.accounts`, `ui.team` or `ui.openSignIn: true` written, `ui.publicUrl`, `app.clientId` and `app.clientSecret` must be written too, or the start (and the eval commands) refuse the file with `<key>: must be written when ui names accounts or a team, or opens sign-in`. A written `clientSecret` is always read, so its variable must be set. Who may sign in through GitHub comes from the file only; password accounts and roles live in the database.
 
 On the app's settings page on GitHub (see [Creating the app](create-the-github-app.md)):
 
@@ -57,6 +57,32 @@ New GitHub accounts start as viewers. To make a login an admin, before or after 
 ```bash
 docker compose exec app npm run accounts -- github --config /config/config.yml --login <login> --role admin
 ```
+
+### Open sign-in to anyone, for a public demo
+
+```yaml
+ui:
+  publicUrl: https://demo.example.test
+  accounts: [octo-lead]   # your own login, to stay an admin
+  openSignIn: true
+```
+
+With `ui.openSignIn: true`, anyone with a GitHub user account may sign in, as a viewer: they see every screen a viewer sees, for every repository the service has stored.
+
+**It needs a second, public GitHub App for sign-in.** GitHub lets only members of the owning organisation authorise a private app, and the reviewing app must stay private, or anyone could install it on their own repositories and have them reviewed on your model and shown here. So create a second app on GitHub (Settings, Developer settings, GitHub Apps, New GitHub App) that does nothing but sign people in:
+
+1. Any name, homepage `<ui.publicUrl>`, **Callback URL** `<ui.publicUrl>/api/auth/callback`, "Expire user authorization tokens" on.
+2. **Webhook**: Active off. **Permissions**: none. **Where can this GitHub App be installed?**: Any account.
+3. Generate a client secret. Write that app's **Client ID** as `app.clientId` and its secret in the variable `app.clientSecret` names. The reviewing app's `app.id`, private key and webhook secret stay as they are.
+
+The sign-in only exchanges the code with the client id and secret and reads `GET /user` once; team membership is still read through the reviewing app. Anyone may install the sign-in app too: with no permission and no webhook, an installation gives it nothing.
+
+Three rules come with open sign-in:
+
+- **Always a viewer.** A person let in only because sign-in is open is a viewer whatever their account's role says, so an admin cannot make them one in Settings. To be an admin through GitHub, a login must be in `ui.accounts` or a team.
+- **Public repositories only.** While the key is on, the service ignores every event of a repository GitHub does not mark public (the delivery is recorded as ignored with the reason `private_repository`), so no private code or comment is ever stored. What the database held before the key was turned on stays visible: turn it on only on a deployment that has never reviewed a private repository. A review already queued when a repository turns private still runs, and what is stored stays visible. `npm run eval:seed-memory` refuses a config with the key on, since a history file can come from a private repository.
+- **The account cap.** With 1,000 accounts, a new person's sign-in removes the viewer account a sign-in made whose last sign-in is the oldest, if that is at least 30 days ago (recorded as `removed` by `sign_in`). It never removes the account of a login in `ui.accounts`. With none that old, it is refused as `full`. Only a GitHub sign-in frees an account: one made in Settings or by the command is refused as `full` as before, so when the cap is near, remove viewers in Settings to make room. Accounts made through open sign-in stay after the key is turned off; remove them in Settings.
+- **One session an account.** A sign-in through open sign-in ends that account's other sessions.
 
 ### Serve it at its own address over HTTPS
 
@@ -74,7 +100,7 @@ The service reads `ui/dist` once, at start, and serves it from memory, so restar
 
 ## Sign in with a password
 
-The sign-in page has a name, a password and **Sign in**, and **Sign in with GitHub** while that is on. The name is trimmed and lower-cased before lookup.
+The sign-in page has a name, a password and **Sign in**, and **Sign in with GitHub** while that is on. With `ui.openSignIn`, **Sign in with GitHub** comes first, under a line saying that anyone with a GitHub account can sign in as a viewer, and the name and password follow. The name is trimmed and lower-cased before lookup.
 
 ### One-time passwords
 
@@ -110,19 +136,20 @@ Only a GitHub user account, never a bot:
 - **By login**: a login in `ui.accounts`, letter case aside. No further call is made.
 - **By team**: otherwise, an active member of a team in `ui.team`. All teams are read at once: the app's installation on the team's organisation, then the membership through it. A pending membership does not count. By GitHub's documentation, a member of a child team reads as a member of its parent.
 - The first team in written order that answers yes lets the person in and is recorded on the session. With no yes, a team that could not be read makes the refusal `unverified` with that team's reason (`github_network` after 10 seconds); otherwise it is `not_allowed`. A team that cannot be read never keeps out someone another team lets in.
+- **Anyone**: otherwise, with `ui.openSignIn: true`, the person is let in as `anyone`, always a viewer, even when a team could not be read.
 
 A person is their login: a login freed on GitHub and taken by someone else gets that login's account and role. A login with an underscore, as Enterprise Managed Users have, cannot sign in (refused as `github`).
 
-A person let in finds their account by login, letter case aside; with none, the sign-in makes one as a **viewer**, recorded as made by `sign_in`. A role an admin sets holds for every later sign-in. With 1,000 accounts and none for this login, the sign-in is refused as `full`: "This deployment keeps 1,000 accounts at most. An admin can remove one."
+A person let in finds their account by login, letter case aside; with none, the sign-in makes one as a **viewer**, recorded as made by `sign_in`. A role an admin sets holds for every later sign-in. With 1,000 accounts and none for this login, the sign-in is refused as `full`: "This deployment keeps 1,000 accounts at most. An admin can remove one." With `ui.openSignIn`, it first frees an idle viewer's account if it can (see [Open sign-in to anyone](#open-sign-in-to-anyone-for-a-public-demo)).
 
 ## Sessions
 
-A session lasts 12 hours, whichever way you signed in. Its id, 32 random bytes, is the cookie `__Host-visto_session` (`Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict`, no `Domain`). The database keeps only its SHA-256, with the account and the way in (`password`, `account`, or the team).
+A session lasts 12 hours, whichever way you signed in. Its id, 32 random bytes, is the cookie `__Host-visto_session` (`Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict`, no `Domain`). The database keeps only its SHA-256, with the account and the way in (`password`, `account`, the team, or `anyone`).
 
 Every API request reads its session and account from the database again:
 
 - A role change takes effect at the person's next request.
-- A GitHub session holds only while its login or team is still in the running config.
+- A GitHub session holds only while its login or team is still in the running config, or, for `anyone`, while `ui.openSignIn` is still on.
 - Team membership is read only at sign-in: a member removed from the team keeps their session for up to 12 hours.
 - A database failure while reading the session is not a sign-out: the request answers 500 `internal_error`.
 
@@ -133,6 +160,7 @@ Every API request reads its session and account from the database again:
 | A reset | Every session of the account |
 | A removal | Every session, with the account |
 | A login or team removed from the file, then a restart | Every session that came in that way |
+| `ui.openSignIn` turned off, then a restart | Every `anyone` session |
 
 A sign-in that was checking the old password when one of these was committed is refused. A session deleted in the database reads as signed out at its next request (see [Who is signed in](#who-is-signed-in) to sign everyone out).
 
@@ -153,6 +181,8 @@ When a page gets 403 `forbidden` it reads who is signed in again. An admin made 
 
 The last admin cannot be made a viewer or removed, from the UI or the command (`last_admin`). A password admin who has not yet chosen their password does not count, so an admin cannot step down in favour of one who never signed in. A GitHub admin always counts, whatever the file says now.
 
+With open sign-in, a GitHub account made an admin in Settings whose login is in neither `ui.accounts` nor a team still signs in as a viewer, yet counts as an admin here: keep your own login in `ui.accounts`. The command's `github --role admin` refuses such a login while no team is written.
+
 **This can lock you out.** If the only admin is a GitHub account the file no longer lets in, or you turn GitHub sign-in off while a GitHub admin is the only admin, nobody can reach Settings. Use the command's `make` or `reset` to get a password admin back (its `github` form is refused while GitHub sign-in is off).
 
 ### Managing accounts
@@ -166,7 +196,7 @@ Admins keep accounts in Settings, under **Accounts**, which lists each account's
 
 Account changes run one at a time under a table lock that leaves reads free, and re-check the asking admin's session under it: two admins who demote each other at once leave one admin.
 
-Every change is recorded in `visto_ai.ui_account_changes`: when, who (`by_kind` `password` or `github` with `by_name`, `command`, or `sign_in` for a GitHub row made at first sign-in), the `change` (`made`, `role`, `reset`, `removed` or `password_changed`), the account's kind and name as text, and the new role. It has no screen (see [Who is signed in](#who-is-signed-in)).
+Every change is recorded in `visto_ai.ui_account_changes`: when, who (`by_kind` `password` or `github` with `by_name`, `command`, or `sign_in` for a GitHub row made at first sign-in, or removed by open sign-in to make room), the `change` (`made`, `role`, `reset`, `removed` or `password_changed`), the account's kind and name as text, and the new role. It has no screen (see [Who is signed in](#who-is-signed-in)).
 
 ### The accounts command
 
@@ -185,7 +215,7 @@ Every change is recorded in `visto_ai.ui_account_changes`: when, who (`by_kind` 
 - Its changes follow the UI's rules, the last admin included, and are recorded as made by `command`.
 - npm prints two lines of its own first; scripts run `npm run --silent accounts -- ...`.
 
-Exit codes: 0 when done; 1 for a refusal, printed as its code (`bad_login`, `name_taken`, `full`, `not_found` or `last_admin`), `not_migrated`, a failure, or `github sign-in is off`; 2 for a usage error, a config issue (`config: <issue>`), or a config with no database.
+Exit codes: 0 when done; 1 for a refusal, printed as its code (`bad_login`, `name_taken`, `full`, `not_found` or `last_admin`), `not_migrated`, a failure, `github sign-in is off`, or `with open sign-in and no team, an admin login must be in ui.accounts`; 2 for a usage error, a config issue (`config: <issue>`), or a config with no database.
 
 ## The layout
 
@@ -419,7 +449,7 @@ A login beside a feedback reason is what an extension module reported, unverifie
 | GitHub sign-in state | 10 minutes; past 1,000 live, `GET /api/auth/start` answers 503 `busy` |
 | One-time password | 72 hours |
 | Wrong passwords | 5 in a row, then a 15-minute wait |
-| Accounts | 1,000 |
+| Accounts | 1,000; with `ui.openSignIn`, a viewer a sign-in made and idle 30 days is freed for a new one |
 | `ui.accounts` / `ui.team` | 100 logins / 10 teams |
 | Request body | 64 KiB (413 `payload_too_large`) |
 | Concurrent file requests (`/`, `/ui`, `/ui/...`) | 16, served from memory |
@@ -498,8 +528,8 @@ Run these in the service's database (`docker compose exec db psql -U postgres -d
 #### Who is signed in
 
 ```sql
--- who is signed in now, and as whom
-select a.kind, a.name, a.role, s.via, s.created_at, s.last_used_at, s.expires_at
+-- who is signed in now, and as whom (an `anyone` session is a viewer whatever a.role says)
+select a.kind, a.name, case when s.via = 'anyone' then 'viewer' else a.role end as role, s.via, s.created_at, s.last_used_at, s.expires_at
 from visto_ai.ui_sessions s join visto_ai.ui_accounts a on a.id = s.account_id where s.expires_at > now() order by s.last_used_at desc;
 -- the record of account changes, newest first
 select at, by_kind, by_name, change, account_kind, account_name, role from visto_ai.ui_account_changes order by at desc, id desc limit 100;

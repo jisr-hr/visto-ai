@@ -316,7 +316,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
       const info = createAppInfo({ auth, fetch: github });
       // Every adapter is made before the lock is taken. After it, a module that does not load (lockThenLoad) and each step of
       // afterLock (the migrations, the settings, the engine's base) release it and close the database when they fail.
-      const reader = createGithubWebhookReader(config.app.webhookSecret);
+      // With open sign-in, anyone may read what is stored: no event of a repository that is not public is.
+      const reader = createGithubWebhookReader(config.app.webhookSecret, { publicOnly: config.ui?.openSignIn === true });
       const forge = createGithubAccess({ auth, fetch: github });
       const hooks = createGithubHookDeliveries({ auth, fetch: github });
       const writer = createGithubWriter({ auth, info, fetch: github });

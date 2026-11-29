@@ -99,7 +99,7 @@ export type ForgeEvent =
   // check: the re-run check's name; null when the app's whole check suite was re-run
   | { kind: 'check_rerun'; ref: PullRequestRef; installation: string | null; app: string; check: string | null; headSha: string; actor: string }
   | { kind: 'review_dismissed'; ref: PullRequestRef; installation: string | null; review: string }
-  | { kind: 'ignored'; reason: 'unknown_event' | 'unknown_action' | 'not_a_pull_request' | 'malformed' };
+  | { kind: 'ignored'; reason: 'unknown_event' | 'unknown_action' | 'not_a_pull_request' | 'malformed' | 'private_repository' };
 export type WebhookReading =
   | { ok: false; reason: 'bad_signature' | 'not_json' | 'no_delivery_id' | 'no_event_name' }
   | { ok: true; delivery: string; name: string; action: string | null; event: ForgeEvent };

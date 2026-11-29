@@ -78,6 +78,8 @@ const ui = z
       .string()
       .refine(isPublicUrl, { message: 'must be an https URL with no path, query or user, or http://localhost or http://127.0.0.1' })
       .optional(),
+    // Anyone with a GitHub account may sign in, as a viewer; events of a repository that is not public are then ignored.
+    openSignIn: z.boolean().default(false),
   })
   .strict();
 

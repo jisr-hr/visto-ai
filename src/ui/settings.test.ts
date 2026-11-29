@@ -83,6 +83,9 @@ test('the view holds every setting with its value, whether it is written and whe
   assert.equal(view.now, at(30));
   assert.equal(view.version, 4);
   assert.deepEqual(view.access, ACCESS);
+  // Open sign-in is shown when on, and absent otherwise.
+  assert.deepEqual((await settingsView({ ...d, access: { ...ACCESS, open: true } })).access, { ...ACCESS, open: true });
+  assert.equal('open' in view.access, false);
   assert.deepEqual(view.endpoints, { model: 'https://openrouter.ai/api/v1', scorer: null });
   assert.ok(!('model.baseUrl' in view.global) && !('scorer.baseUrl' in view.global));
   // The version is the record's length after more saves.

@@ -6,6 +6,10 @@ import type { Db } from './types.ts';
 
 /** At most this many accounts, of both kinds (4.2). */
 export const MAX_ACCOUNTS = 1000;
+/** With open sign-in, a viewer row a sign-in made and not signed in for this long is freed when the accounts are full. */
+export const IDLE_MS = 30 * 86_400_000;
+/** The way in of a session that open sign-in let in: never a team (a team has a slash), `account` or `password`. */
+export const ANYONE = 'anyone';
 export type AccountKind = 'password' | 'github';
 export type Role = 'admin' | 'viewer';
 /** Who made a change: a password account, a GitHub account, the command, or a GitHub sign-in that made its own row. */
@@ -139,8 +143,9 @@ export async function recordChange(db: Db, c: {
 
 /** The account of a session that has not expired; null when there is none. */
 export async function actorOf(db: Db, idHash: string, now: string): Promise<Actor | null> {
+  // A session open sign-in let in is a viewer's, whatever its account's role.
   const rows = await db.query<Actor>(
-    `select a.id, a.kind, a.name, a.role
+    `select a.id, a.kind, a.name, case when s.via = '${ANYONE}' then 'viewer' else a.role end as role
      from visto_ai.ui_sessions s join visto_ai.ui_accounts a on a.id = s.account_id
      where s.id_hash = $1 and s.expires_at > $2::timestamptz`,
     [idHash, now]);
@@ -155,21 +160,41 @@ function signInOf(db: Db, login: string, at: string): Promise<AccountRow | null>
     [storable(login), at]);
 }
 
-/** Call 18: the GitHub account of `login`, its name and last sign-in written; made as a viewer when there is none. */
-export async function githubSignIn(db: Db, login: string, at: string, max: number): Promise<{ account: AccountRow; made: boolean } | 'full'> {
+/**
+ * Call 18: the GitHub account of `login`, its name and last sign-in written; made as a viewer when there is none. With `freeIdle`
+ * (open sign-in) and the accounts full, the viewer row a sign-in made whose last sign-in is the oldest, and at least IDLE_MS
+ * before `at`, is deleted first (`freed`), its sessions with it; never the row of a login in `named` (the file's accounts).
+ */
+export async function githubSignIn(
+  db: Db, login: string, at: string, max: number, freeIdle = false, named: readonly string[] = [],
+): Promise<{ account: AccountRow; made: boolean; freed: boolean } | 'full'> {
   const found = await signInOf(db, login, at);
-  if (found !== null) return { account: found, made: false };
+  if (found !== null) return { account: found, made: false, freed: false };
   return underLock(db, async (tx) => {
     // Another sign-in of the same login may have made it while this one waited for the lock.
     const again = await signInOf(tx, login, at);
-    if (again !== null) return { account: again, made: false };
-    if (await countAccounts(tx) >= max) return 'full';
+    if (again !== null) return { account: again, made: false, freed: false };
+    let freed = false;
+    if (await countAccounts(tx) >= max) {
+      if (!freeIdle) return 'full';
+      const gone = await one(tx,
+        `delete from visto_ai.ui_accounts where id = (
+           select id from visto_ai.ui_accounts
+           where kind = 'github' and role = 'viewer' and made_by_kind = 'sign_in' and last_sign_in_at <= $1::timestamptz
+             and not lower(name) = any($2::text[])
+           order by last_sign_in_at, id limit 1)
+         returning ${A}`,
+        [new Date(Date.parse(at) - IDLE_MS).toISOString(), named.map((n) => n.toLowerCase())]);
+      if (gone === null) return 'full';
+      await recordChange(tx, { at, by: 'sign_in', byName: null, change: 'removed', kind: 'github', name: gone.name, role: null });
+      freed = true;
+    }
     const account = await insertAccount(tx, {
       kind: 'github', name: login, role: 'viewer', passwordHash: null, oneTimeUntil: null, at, by: 'sign_in', byName: null, signedInAt: at,
     });
     // Under the lock, with no row of that login found, the name cannot be taken: should it be, nothing is made.
     if (account === null) throw new Error('account_taken');
     await recordChange(tx, { at, by: 'sign_in', byName: null, change: 'made', kind: 'github', name: login, role: 'viewer' });
-    return { account, made: true };
+    return { account, made: true, freed };
   });
 }

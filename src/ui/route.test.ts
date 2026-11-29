@@ -86,7 +86,7 @@ interface Harness {
 }
 
 /** `github` false: a route with GitHub sign-in off, and auth given no sign-in. `changesOf`: the account changes the route is given, from the real ones. */
-async function harness(github = true, changesOf: (real: AccountChanges) => AccountChanges = (real) => real, withSettings = false, withInsight = false): Promise<Harness> {
+async function harness(github = true, changesOf: (real: AccountChanges) => AccountChanges = (real) => real, withSettings = false, withInsight = false, open = false): Promise<Harness> {
   const real = await testDb();
   const logs: Array<Record<string, unknown>> = [];
   const statements: string[] = [];
@@ -124,7 +124,7 @@ async function harness(github = true, changesOf: (real: AccountChanges) => Accou
   logs.length = 0;
   const route = createUiRoute({
     auth, passwords: createPasswordAuth({ db, clock, log, cost: COST }), accounts: changesOf(createAccountChanges({ db, clock, log, cost: COST })), api, files: FILES,
-    ui: { publicUrl: 'https://visto.example.test', github }, log,
+    ui: { publicUrl: 'https://visto.example.test', github, ...(open ? { open: true as const } : {}) }, log,
     ...(!withInsight ? {} : {
       insight: {
         db, clock, inForce: () => parseConfig('model:\n  apiKey: { env: K }\n  model: vendor/model-a\n', { K: 'model-key-for-tests-only' }),
@@ -600,6 +600,17 @@ test('with GitHub sign-in off the ways say so, and the start and the way back ar
   assert.deepEqual(await on.send('GET', '/api/auth/ways'), { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ github: true }) });
   assert.equal((await on.send('GET', '/api/auth/start')).status, 302);
   await on.db.close();
+});
+
+test('with sign-in open to anyone the ways say so, for the page to put GitHub first', async () => {
+  const open = await harness(true, undefined, false, false, true);
+  assert.deepEqual(await open.send('GET', '/api/auth/ways'), { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ github: true, open: true }) });
+  assert.equal((await open.send('GET', '/api/auth/start')).status, 302);
+  await open.db.close();
+  // Open without GitHub sign-in is no way in: the ways do not say open.
+  const closed = await harness(false, undefined, false, false, true);
+  assert.deepEqual(await closed.send('GET', '/api/auth/ways'), { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ github: false }) });
+  await closed.db.close();
 });
 
 test('each account route answers each refusal with its status and code', async () => {

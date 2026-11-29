@@ -5,8 +5,17 @@ export const KEY_CHECK_TIMEOUT_MS = 10_000;
 
 export type KeyCheck = 'ok' | 'auth' | 'no_credit' | 'unknown';
 
-/** Asks the model endpoint whether the key works. Never rejects. */
-export async function checkModelKey(model: { baseUrl: string; apiKey: string; extraHeaders: Record<string, string> }, io: { fetch: typeof fetch }): Promise<KeyCheck> {
+/**
+ * An OpenRouter free model: its id ends in ':free' (in any letter case, as OpenRouter reads it), and it costs nothing, so a
+ * key with no limit left still reaches it.
+ */
+const isFree = (id: string): boolean => id.toLowerCase().endsWith(':free');
+
+/**
+ * Asks the model endpoint whether the key works. Never rejects. A key with no limit left is out of credit only while one of
+ * the models it is used for (`model` and `fallbacks`) is not a free one; a 402 is out of credit whatever the models.
+ */
+export async function checkModelKey(model: { baseUrl: string; apiKey: string; extraHeaders: Record<string, string>; model: string; fallbacks: string[] }, io: { fetch: typeof fetch }): Promise<KeyCheck> {
   const extra = Object.entries(model.extraHeaders).filter(([name]) => name.toLowerCase() !== 'authorization');
   try {
     const res = await io.fetch(`${model.baseUrl.replace(/\/+$/, '')}/key`, {
@@ -21,7 +30,8 @@ export async function checkModelKey(model: { baseUrl: string; apiKey: string; ex
       const body: unknown = JSON.parse(await res.text());
       const data = typeof body === 'object' && body !== null ? (body as { data?: unknown }).data : undefined;
       const left = typeof data === 'object' && data !== null ? (data as { limit_remaining?: unknown }).limit_remaining : undefined;
-      return typeof left === 'number' && left <= 0 ? 'no_credit' : 'ok';
+      const allFree = [model.model, ...model.fallbacks].every(isFree);
+      return typeof left === 'number' && left <= 0 && !allFree ? 'no_credit' : 'ok';
     } catch {
       return 'ok';
     }

@@ -98,7 +98,7 @@ A few things are decided at start, so a change saved in the UI takes full effect
 
 - **Merge gate.** A gate switched on in the UI holds each pull request from its next event. The start's sweep of checks, the `gate_bypass` alert, the app's permission check for the gate, and the asking for checks of waiting reviews when a pause begins, ends or changes reason all wait for the next start.
 - **Automatic approval.** Switched on in the UI, it is checked for the app's Administration read permission at the next start.
-- **The model's key check.** The check at start, and at each upkeep after it, sends the headers and endpoint the service started with, while reviews send the saved headers. A wrong header saved in the UI does not show in the check, and a saved header that fixes a wrong one does not lift a `model_error` pause the check raised, so reviews can stay paused until the next start.
+- **The model's key check.** The check at start, and at each upkeep after it, sends the headers and endpoint the service started with, and judges a key with no limit left by the models it started with, while reviews send the saved headers. A wrong header saved in the UI does not show in the check, and a saved header that fixes a wrong one does not lift a `model_error` pause the check raised, so reviews can stay paused until the next start.
 
 ### Exporting the settings
 
@@ -203,8 +203,9 @@ The web UI at `<publicUrl>/ui/`. It is on when `publicUrl` is written. Without `
 | `publicUrl` | none | Where people open the service: an `https` URL with no path, or `http://localhost` or `http://127.0.0.1`. |
 | `accounts` | `[]` | GitHub logins (up to 100) who may also sign in through the GitHub App, as viewers until an admin says otherwise. |
 | `team` | none | One `<org>/<team-slug>`, or a list of up to 10. A member of any of them may sign in through GitHub. Install the app on each organisation named, with Members read. |
+| `openSignIn` | `false` | Anyone with a GitHub account may sign in, always as a viewer, for a public demo; events of a repository that is not public are then ignored. Needs a second, public app for sign-in: see [Open sign-in to anyone](the-ui.md#open-sign-in-to-anyone-for-a-public-demo). |
 
-With `accounts` or `team`, `app.clientId` and `app.clientSecret` must be written too, and the app's callback URL is `<publicUrl>/api/auth/callback`. Password accounts are made by an admin in Settings, and the first admin by `npm run accounts`.
+With `accounts`, `team` or `openSignIn`, `app.clientId` and `app.clientSecret` must be written too, and the app's callback URL is `<publicUrl>/api/auth/callback`. Password accounts are made by an admin in Settings, and the first admin by `npm run accounts`.
 
 ### `auditKey`
 

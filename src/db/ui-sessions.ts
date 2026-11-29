@@ -1,12 +1,13 @@
 import { storable } from './text.ts';
 import type { Db } from './types.ts';
+import { ANYONE } from './ui-accounts.ts';
 import type { AccountKind, Role } from './ui-accounts.ts';
 
 /** A session's last use is written again once the stored one is this old: a read every few seconds writes once a minute. */
 const LAST_USE_STEP_MS = 60_000;
 
 /**
- * `via`: 'account', the team's "org/slug" as the file wrote it (call 11), or 'password'. `login` is the account's name at sign-in,
+ * `via`: 'account', the team's "org/slug" as the file wrote it (call 11), 'anyone' (open sign-in), or 'password'. `login` is the account's name at sign-in,
  * never read back.
  */
 export async function createSession(db: Db, s: { idHash: string; login: string; via: string; accountId: number; at: string; expiresAt: string }): Promise<void> {
@@ -22,7 +23,8 @@ export async function createSession(db: Db, s: { idHash: string; login: string; 
  */
 export async function readSession(db: Db, idHash: string, now: string): Promise<{ login: string; via: string; accountId: number; kind: AccountKind; role: Role } | null> {
   const rows = await db.query<{ via: string; last_used_at: Date; account_id: number; kind: AccountKind; name: string; role: Role }>(
-    `select s.via, s.last_used_at, a.id as account_id, a.kind, a.name, a.role
+    // A session open sign-in let in is a viewer's, whatever its account's role.
+    `select s.via, s.last_used_at, a.id as account_id, a.kind, a.name, case when s.via = '${ANYONE}' then 'viewer' else a.role end as role
      from visto_ai.ui_sessions s join visto_ai.ui_accounts a on a.id = s.account_id
      where s.id_hash = $1 and s.expires_at > $2::timestamptz`,
     [idHash, now]);

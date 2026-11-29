@@ -345,6 +345,15 @@ function Access({ access }: { access: SettingsView['access'] }) {
                   </span>
                 ))}
           </PlainRow>
+          {access.open === true && (
+            <PlainRow
+              id="l-open"
+              label="Open sign-in"
+              help="Anyone else with a GitHub account may sign in too, always as a viewer. Events of repositories that are not public are ignored. Set in config.yml."
+            >
+              <span>On</span>
+            </PlainRow>
+          )}
           <PlainRow id="l-logins" label="Accounts that may sign in through GitHub" help="GitHub logins named in config.yml, beside the teams.">
             {access.accounts.length === 0
               ? none

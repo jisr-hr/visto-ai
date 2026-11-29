@@ -356,10 +356,10 @@ export async function startService(config: ServiceConfig, deps: ServiceDeps): Pr
     void gateRunner.tick();
   }
   // The UI is on with both the file's `ui` and the service's; with either absent nothing of it is made or read (call 31). GitHub
-  // sign-in is on when the file names an account or a team and the service was given a sign-in, which is read only then.
+  // sign-in is on when the file names an account or a team, or opens sign-in, and the service was given a sign-in, which is read only then.
   const ui = config.ui === undefined || deps.ui === undefined ? null : {
     // Who may open it and the address only: the client secret stays with the adapter.
-    access: { accounts: config.ui.accounts, teams: config.ui.teams, publicUrl: config.ui.publicUrl },
+    access: { accounts: config.ui.accounts, teams: config.ui.teams, publicUrl: config.ui.publicUrl, ...(config.ui.openSignIn ? { openSignIn: true as const } : {}) },
     signIn: githubSignInOn(config.ui) ? deps.ui.signIn : null, files: deps.ui.files,
     cost: deps.ui.passwordCost,
   };
@@ -373,7 +373,7 @@ export async function startService(config: ServiceConfig, deps: ServiceDeps): Pr
       db, clock, dryRun: config.dryRun, reviewPlaces: config.limits.queueConcurrency, withdrawPlaces: WITHDRAW_CONCURRENCY,
       holds: (ref) => runner.holds(ref), paused: pauseCode, pullRequestUrl: deps.pullRequestUrl,
     },
-    files: ui.files, ui: { publicUrl: ui.access.publicUrl, github: ui.signIn !== null }, log: say,
+    files: ui.files, ui: { publicUrl: ui.access.publicUrl, github: ui.signIn !== null, ...(ui.access.openSignIn === true ? { open: true as const } : {}) }, log: say,
     // The dependencies are the ones it started with.
     insight: {
       db, clock, inForce,
@@ -387,7 +387,10 @@ export async function startService(config: ServiceConfig, deps: ServiceDeps): Pr
     ...(deps.settings === undefined ? {} : {
       settings: {
         db, clock, settings: deps.settings, log: say,
-        access: { publicUrl: ui.access.publicUrl, github: ui.signIn !== null, accounts: ui.access.accounts, teams: ui.access.teams },
+        access: {
+          publicUrl: ui.access.publicUrl, github: ui.signIn !== null, accounts: ui.access.accounts, teams: ui.access.teams,
+          ...(ui.access.openSignIn === true ? { open: true as const } : {}),
+        },
         ...(deps.restart === undefined ? {} : { restart: deps.restart }),
       },
     }),

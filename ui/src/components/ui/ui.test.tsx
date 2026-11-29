@@ -113,7 +113,9 @@ test('a button, a card, a badge of each tone, a table, an input and a select car
   expect(classes(bodyRow)).toEqual(words(hoverRow));
 
   expect(classes(screen.getByRole('textbox', { name: 'Search' }))).toEqual(words(field));
-  expect(classes(screen.getByRole('combobox', { name: 'Repository' }))).toEqual(words(field));
+  const select = screen.getByRole('combobox', { name: 'Repository' });
+  expect(classes(select)).toEqual(words(field, 'w-full appearance-none pr-9'));
+  expect(select.nextElementSibling?.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
 });
 
 test('the segmented control marks the one on, and tells which was pressed', async () => {

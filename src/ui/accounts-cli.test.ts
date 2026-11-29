@@ -359,6 +359,28 @@ test('github with GitHub sign-in on but no database is a usage error, exit 2, an
   }
 });
 
+test('with open sign-in and no team, github refuses to make an admin of a login ui.accounts does not name, before the database is opened', { timeout: 30_000 }, async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'visto-ai-accounts-'));
+  try {
+    const env = { MODEL_KEY: 'model-secret-value', APP_CLIENT_SECRET: 'client-secret-for-tests-only', APP_KEY: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string, HOOK: 'hook-secret-for-tests-only' };
+    const text = [
+      'model:', '  apiKey: { env: MODEL_KEY }', '  model: vendor/model-a',
+      'app: { id: 12345, privateKey: { env: APP_KEY }, webhookSecret: { env: HOOK }, clientId: Iv1.0123456789abcdef, clientSecret: { env: APP_CLIENT_SECRET } }',
+      'ui:', '  publicUrl: https://visto.example.test', '  accounts: [octo-lead]', '  openSignIn: true', '',
+    ].join('\n');
+    const file = join(folder, 'open.yml');
+    writeFileSync(file, text);
+    const refused = [1, [], ['with open sign-in and no team, an admin login must be in ui.accounts']];
+    assert.deepEqual(await runMainApart(['github', '--config', file, '--login', 'octo-guest', '--role', 'admin'], env), refused);
+    // A viewer, and a login the file names, go on to the database, which this config has none of.
+    const noDatabase = [2, ['usage: accounts needs a database in the config'], []];
+    assert.deepEqual(await runMainApart(['github', '--config', file, '--login', 'octo-guest', '--role', 'viewer'], env), noDatabase);
+    assert.deepEqual(await runMainApart(['github', '--config', file, '--login', 'OCTO-LEAD', '--role', 'admin'], env), noDatabase);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('make and reset lower-case the name and check its shape before the config is read, and a name of another shape is a usage error', async () => {
   const missing = join(tmpdir(), 'visto-ai-no-such-dir', 'missing.yml');
   for (const name of ['octo admin', 'octo-admin!', '-octo', '', ' octo-admin', 'a'.repeat(40)]) {

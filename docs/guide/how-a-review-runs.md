@@ -32,7 +32,7 @@ A comment of `/review` asks for a review of the current head whatever the filter
 
 Jobs live in Postgres, so they survive a restart. A job for a push waits three minutes, and a later push to the same pull request replaces it, so a burst of commits gets one review. Other jobs are due at once.
 
-Up to `limits.queueConcurrency` reviews run at once (2 by default). No review starts while reviews are paused: when the day's spend has reached `limits.spendPerDay`, or for five minutes after the model endpoint refuses the key or reports no credit. A job is tried at most three times and dropped once it is a day old.
+Up to `limits.queueConcurrency` reviews run at once (2 by default). No review starts while reviews are paused: when the day's spend has reached `limits.spendPerDay`, or for five minutes after the model endpoint refuses the key or reports no credit. A key with no limit left counts as no credit only while `model.model` or one of `model.fallbacks` the service started with is not an OpenRouter free model (an id ending in `:free`, in any letter case), since free models cost nothing. A job is tried at most three times and dropped once it is a day old.
 
 ## 3. The job reads the pull request
 

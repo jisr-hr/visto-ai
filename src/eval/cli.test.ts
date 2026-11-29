@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -445,6 +445,11 @@ test('seed-memory needs --history and --config, a database in the config, and a 
   writeFileSync(history, serializeCase(historyCase(7, '2026-03-05T12:00:00Z')) + '\n');
   const withDatabase = join(folder, 'deployment.yml');
   writeFileSync(withDatabase, 'model:\n  apiKey: { env: MODEL_KEY }\n  model: vendor/model-a\ndatabase:\n  url: { env: DATABASE_URL }\n');
+  const openSignIn = join(folder, 'open-sign-in.yml');
+  writeFileSync(openSignIn, 'model:\n  apiKey: { env: MODEL_KEY }\n  model: vendor/model-a\ndatabase:\n  url: { env: DATABASE_URL }\n'
+    + 'app: { id: 12345, privateKey: { env: APP_KEY }, webhookSecret: { env: HOOK }, clientId: Iv1.0123456789abcdef, clientSecret: { env: APP_CLIENT_SECRET } }\n'
+    + "ui: { openSignIn: true, publicUrl: 'https://visto.example.test' }\n");
+  const appKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
   const withoutDatabase = join(folder, 'no-database.yml');
   writeFileSync(withoutDatabase, 'model:\n  apiKey: { env: MODEL_KEY }\n  model: vendor/model-a\n');
   // No token of the git service in the environment; a database that is never reached, since every case ends before it is opened.
@@ -459,6 +464,7 @@ test('seed-memory needs --history and --config, a database in the config, and a 
     ['missing config', args({}, ['config']), env, 'usage: seed-memory needs --config'],
     ['history inside the project', args({ history: join(projectRoot, 'h.jsonl') }), env, 'usage: --history must be outside the project folder'],
     ['no database in the config', args({ config: withoutDatabase }), env, 'usage: seed-memory needs a database in the config'],
+    ['open sign-in', args({ config: openSignIn }), { ...env, APP_KEY: appKey, HOOK: 'h', APP_CLIENT_SECRET: 'c' }, 'usage: seed-memory refuses a config whose ui.openSignIn is true'],
     ['config that does not exist', args({ config: join(folder, 'none.yml') }), env, 'usage: cannot read --config'],
     ['history that does not exist', args({ history: join(folder, 'none.jsonl') }), env, 'usage: cannot read --history'],
     ['positional argument', [...args(), 'extra'], env, 'usage: seed-memory takes no positional arguments'],

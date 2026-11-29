@@ -50,11 +50,13 @@ export interface UiConfig {
   clientId: string | null;
   /** The value of the variable `app.clientSecret` names. Never logged, stored or posted. Null when GitHub sign-in is off. */
   clientSecret: string | null;
+  /** Present, and true, exactly when `ui.openSignIn` is: anyone with a GitHub account may sign in, as a viewer. */
+  openSignIn?: true;
 }
 
-/** Whether ui names an account or a team, which turns GitHub sign-in on (its client id and secret are then written). */
+/** Whether ui names an account or a team, or opens sign-in, which turns GitHub sign-in on (its client id and secret are then written). */
 export function githubSignInOn(ui: UiConfig): ui is UiConfig & { clientId: string; clientSecret: string } {
-  return ui.accounts.length > 0 || ui.teams.length > 0;
+  return ui.accounts.length > 0 || ui.teams.length > 0 || ui.openSignIn === true;
 }
 
 export interface DeploymentConfig {
@@ -206,16 +208,16 @@ function approvalWritten(score: ApprovalKeys | undefined): { approval?: Partial<
   return Object.keys(approval).length === 0 ? {} : { approval };
 }
 
-const UI_NEEDS = 'must be written when ui names accounts or a team';
+const UI_NEEDS = 'must be written when ui names accounts or a team, or opens sign-in';
 
 /** The UI is on when `ui` writes an address, names at least one account or writes a team. */
-function uiOn<T extends { accounts: string[]; team?: string | string[] | undefined; publicUrl?: string | undefined }>(ui: T | undefined): ui is T {
+function uiOn<T extends { accounts: string[]; team?: string | string[] | undefined; openSignIn: boolean; publicUrl?: string | undefined }>(ui: T | undefined): ui is T {
   return ui !== undefined && (ui.publicUrl !== undefined || githubOn(ui));
 }
 
 /** GitHub sign-in is on when `ui` names at least one account or writes a team (a list of them is never empty). */
-function githubOn(ui: { accounts: string[]; team?: string | string[] | undefined }): boolean {
-  return ui.accounts.length > 0 || ui.team !== undefined;
+function githubOn(ui: { accounts: string[]; team?: string | string[] | undefined; openSignIn: boolean }): boolean {
+  return ui.accounts.length > 0 || ui.team !== undefined || ui.openSignIn;
 }
 
 function isMapping(value: unknown): value is Record<string, unknown> {
@@ -424,6 +426,7 @@ export function parseDocument(doc: unknown, env: Record<string, string | undefin
     ui = {
       accounts: raw.ui.accounts, teams: raw.ui.team === undefined ? [] : [raw.ui.team].flat(), publicUrl: new URL(publicUrl).origin,
       clientId: github ? clientId ?? null : null, clientSecret: github ? clientSecret ?? null : null,
+      ...(raw.ui.openSignIn ? { openSignIn: true as const } : {}),
     };
   }
   return {

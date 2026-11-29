@@ -5,7 +5,7 @@ export type SampleKind = 'pull_request' | 'review' | 'comment';
 
 const KINDS: SampleKind[] = ['pull_request', 'review', 'comment'];
 const T = '2026-03-01T10:00:00Z';
-const repository = { name: 'shop', owner: { login: 'acme' } };
+const repository = { name: 'shop', owner: { login: 'acme' }, private: false };
 const user = { login: 'octo-dev', type: 'User' };
 
 function payloadOf(kind: SampleKind, action: string, head: string, body: string): { event: string; payload: unknown } {

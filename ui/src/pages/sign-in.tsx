@@ -1,8 +1,8 @@
 // The sign-in page (the password design 4.3 and 4.7; calls 13, 15 and 25): a name and a password; a right one-time password
 // turns the card into the choice of a password, sent with it again to sign in; GitHub's way in below, only while the service
-// says GitHub sign-in is on. The one-time password lives in this page's memory only, with the name it was given for, until it
-// is chosen over, Cancel forgets it, or the service says it can no longer work; no password, one-time password or name is
-// written anywhere else.
+// says GitHub sign-in is on, and first, above the password form, while it says anyone may sign in. The one-time password
+// lives in this page's memory only, with the name it was given for, until it is chosen over, Cancel forgets it, or the
+// service says it can no longer work; no password, one-time password or name is written anywhere else.
 import { Fragment, useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { RequestFailed } from '../api.ts';
@@ -75,6 +75,8 @@ function Field({ id, label, children }: { id: string; label: string; children: R
  */
 export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | null; onSignedIn: () => void }) {
   const [github, setGithub] = useState(false);
+  // Anyone may sign in through GitHub (as a viewer): GitHub's way in comes first.
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   // The choice of a password: the name and the one-time password the first step sent, kept together; null on the first step.
@@ -89,7 +91,10 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
     let live = true;
     // Anything but a yes, and a failure, leave GitHub's way out.
     api.ways().then((ways) => {
-      if (live && ways.github === true) setGithub(true);
+      if (live && ways.github === true) {
+        setGithub(true);
+        setOpen(ways.open === true);
+      }
     }).catch(() => {});
     return () => {
       live = false;
@@ -155,11 +160,21 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
   }
 
   const alert = said === null ? (error ? textOf(REASONS, error) : null) : said.text;
+  // With sign-in open to anyone, what the page says of its password form reads by that form, below GitHub's way in; the
+  // reason GitHub sent back reads above it.
+  const byForm = open && said !== null;
   const alertLine = alert ? (
     <p role="alert" className="text-sm text-bad">
       {alert}
     </p>
   ) : null;
+
+  // With sign-in open to anyone, GitHub's way in is the one to take: the primary button, and the password form's a plain one.
+  const githubLink = (
+    <Button asChild variant={open ? 'primary' : 'default'} className="self-start">
+      <a href="/api/auth/start">Sign in with GitHub</a>
+    </Button>
+  );
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-bg px-4 font-sans text-text">
@@ -169,8 +184,17 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
         {choice === null ? (
           <Fragment key="password">
             <h1 className={HEADING}>Sign in</h1>
-            <p className="text-sm text-muted">Sign in with your name and password.</p>
-            {alertLine}
+            <p className="text-sm text-muted">
+              {open ? 'Anyone with a GitHub account can sign in and look around, as a viewer.' : 'Sign in with your name and password.'}
+            </p>
+            {byForm ? null : alertLine}
+            {open ? (
+              <>
+                {githubLink}
+                <p className="text-sm text-muted">Or with your name and password:</p>
+                {byForm ? alertLine : null}
+              </>
+            ) : null}
             <form aria-label="Sign in with a password" className="flex flex-col gap-3" onSubmit={signIn}>
               <Field id="signin-name" label="Name">
                 <Input
@@ -193,16 +217,14 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
                   onChange={(event) => setPassword(event.target.value)}
                 />
               </Field>
-              <Button type="submit" variant="primary" className="self-start" disabled={sending}>
+              <Button type="submit" variant={open ? 'default' : 'primary'} className="self-start" disabled={sending}>
                 {sending ? 'Signing in' : 'Sign in'}
               </Button>
             </form>
-            {github ? (
+            {github && !open ? (
               <>
                 <p className="text-sm text-muted">Or with the GitHub account this deployment lets in:</p>
-                <Button asChild className="self-start">
-                  <a href="/api/auth/start">Sign in with GitHub</a>
-                </Button>
+                {githubLink}
               </>
             ) : null}
           </Fragment>

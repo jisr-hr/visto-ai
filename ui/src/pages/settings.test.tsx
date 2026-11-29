@@ -652,6 +652,17 @@ test('Access names the teams, or says GitHub sign-in is off', async () => {
   expect(within(rowOf('Accounts that may sign in through GitHub')).getByText('None')).toBeInTheDocument();
 });
 
+test('Access says when sign-in is open to anyone, and nothing of it when it is not', async () => {
+  const opened = viewOf({ access: { publicUrl: 'https://visto.example.test', github: true, accounts: ['octo-lead'], teams: [], open: true } });
+  await open({ settings: () => Promise.resolve(opened) });
+  expect(within(rowOf('Open sign-in')).getByText('On')).toBeInTheDocument();
+});
+
+test('Access shows no open sign-in row while sign-in is not open', async () => {
+  await open({ settings: () => Promise.resolve(viewOf({})) });
+  expect(within(section('Access')).queryByText('Open sign-in')).toBeNull();
+});
+
 test('GitHub sign-in off says so in place of the two rows', async () => {
   const off = viewOf({ access: { publicUrl: 'https://visto.example.test', github: false, accounts: [], teams: [] } });
   await open({ settings: () => Promise.resolve(off) });

@@ -1023,7 +1023,7 @@ test('the audit key env.example shows is refused as too short, so it cannot be u
   assert.equal(issues.join('\n').includes(placeholder), false);
 });
 
-const UI_NEEDS = 'must be written when ui names accounts or a team';
+const UI_NEEDS = 'must be written when ui names accounts or a team, or opens sign-in';
 const UI_ISSUES = [`ui.publicUrl: ${UI_NEEDS}`, `app.clientId: ${UI_NEEDS}`, `app.clientSecret: ${UI_NEEDS}`];
 const APP_THREE = { id: '12345', privateKey: PEM, webhookSecret: 's' };
 const withAppKeys = (keys: string): string => SERVICE_YAML.replace('webhookSecret: { env: HOOK } }', `webhookSecret: { env: HOOK }, ${keys} }`);
@@ -1073,6 +1073,21 @@ test('with accounts or a team, GitHub sign-in is on and carries the client id an
   assert.equal(on.ui!.clientId, 'Iv1.0123456789abcdef');
   assert.equal(githubSignInOn(parseConfig(`${UI_APP}ui: { team: acme/reviewers, publicUrl: 'https://visto.example.test' }\n`, UI_ENV).ui!), true);
   assert.equal(githubSignInOn(parseConfig(`${UI_APP}ui: { accounts: [], publicUrl: 'https://visto.example.test' }\n`, UI_ENV).ui!), false);
+});
+
+test('ui.openSignIn turns GitHub sign-in on, needs the address, the client id and the secret, and is absent unless written true', () => {
+  const sign = { clientId: 'Iv1.0123456789abcdef', clientSecret: 'client-secret-for-tests-only' };
+  const open = parseConfig(`${UI_APP}ui: { openSignIn: true, publicUrl: 'https://visto.example.test' }\n`, UI_ENV);
+  assert.deepEqual(open.ui, { accounts: [], teams: [], publicUrl: 'https://visto.example.test', ...sign, openSignIn: true });
+  assert.equal(githubSignInOn(open.ui!), true);
+  const closed = parseConfig(`${UI_APP}ui: { openSignIn: false, accounts: [octo-lead], publicUrl: 'https://visto.example.test' }\n`, UI_ENV);
+  assert.equal('openSignIn' in closed.ui!, false);
+  assert.deepEqual(uiIssuesOf(`${SERVICE_YAML}ui: { openSignIn: true }\n`, ENV), UI_ISSUES);
+  assert.deepEqual(uiIssuesOf(`${SERVICE_YAML}ui: { openSignIn: false }\n`, ENV), []);
+  assert.deepEqual(
+    uiIssuesOf(`${UI_APP}ui: { openSignIn: 'yes', publicUrl: 'https://visto.example.test' }\n`, UI_ENV),
+    ['ui.openSignIn: Invalid input: expected boolean, received string'],
+  );
 });
 
 test('an address written alone that is not one is refused by name, and quotes nothing', () => {

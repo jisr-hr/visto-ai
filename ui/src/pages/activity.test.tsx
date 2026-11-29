@@ -429,7 +429,7 @@ test('nothing running reads as such, and the live badge says when updates fail',
   expect(classes(screen.getByText('Search pull requests', { selector: 'label' }))).toEqual(words('sr-only'));
   const repository = screen.getByLabelText('Repository');
   expect(repository.tagName).toBe('SELECT');
-  expect(classes(repository)).toEqual(words(field));
+  expect(classes(repository)).toEqual(words(field, 'w-full appearance-none pr-9'));
   expect(classes(screen.getByText('Repository', { selector: 'label' }))).toEqual(words('sr-only'));
   expect(within(repository).getAllByRole('option').map((option) => [option.textContent, option.getAttribute('value')])).toEqual([
     ['All repositories', ''], ['acme/billing', 'acme/billing'], ['acme/infra', 'acme/infra'], ['acme/shop', 'acme/shop'], ['acme/web', 'acme/web'],

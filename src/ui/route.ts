@@ -128,7 +128,7 @@ const ADMIN_CHANGE: Needs = { change: true, admin: true };
 
 export function createUiRoute(deps: {
   auth: Auth; passwords: PasswordAuth; accounts: AccountChanges; api: ApiDeps; files: UiFiles;
-  ui: { publicUrl: string; github: boolean }; settings?: SettingsApiDeps; insight?: InsightDeps; log: (entry: Record<string, unknown>) => void;
+  ui: { publicUrl: string; github: boolean; open?: true }; settings?: SettingsApiDeps; insight?: InsightDeps; log: (entry: Record<string, unknown>) => void;
 }): UiRoute {
   const { auth, passwords, accounts, api, files } = deps;
 
@@ -250,7 +250,7 @@ export function createUiRoute(deps: {
     if (!allowed.split(', ').includes(method)) return refused(405, 'method_not_allowed', { allow: allowed });
     switch (path) {
       case '/api/auth/ways':
-        return guarded('ways', async () => json(200, { github: deps.ui.github } satisfies Ways));
+        return guarded('ways', async () => json(200, { github: deps.ui.github, ...(deps.ui.github && deps.ui.open === true ? { open: true as const } : {}) } satisfies Ways));
       // GitHub sign-in off: not found, and nothing is read.
       case '/api/auth/start':
         return deps.ui.github ? auth.start() : refused(404, 'not_found');

@@ -109,3 +109,12 @@ export function AlertIcon(): ReactElement {
     </Icon>
   );
 }
+
+/** The select's chevron, ours, drawn like the others; the native arrow sat against the field's right edge. */
+export function ChevronDownIcon(): ReactElement {
+  return (
+    <Icon size={16}>
+      <path d="M6 9l6 6 6-6" />
+    </Icon>
+  );
+}

@@ -111,6 +111,8 @@ learning: false
 # app.clientId and app.clientSecret must be written too, and on the app's settings page the callback URL is <publicUrl>/api/auth/callback.
 # team is one team or a list of up to 10 ([acme/backend, acme/frontend]); a member of any of them may sign in.
 # With team, install the app on each organisation it names with Members read. Everyone signed in sees the activity of every repository.
+# openSignIn: true lets anyone with a GitHub account sign in, always as a viewer, for a public demo; events of a repository that is not
+# public are then ignored. It needs a second, public GitHub App for sign-in only (docs/guide/the-ui.md, "Open sign-in to anyone").
 # ui:
 #   publicUrl: https://visto.example.test
 #   accounts: [octo-lead]

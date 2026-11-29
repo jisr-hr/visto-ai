@@ -19,7 +19,7 @@ test('the key check asks the key route of the model endpoint, with the extra hea
     calls.push({ url: String(url), authorization: headers.get('authorization'), team: headers.get('x-team') });
     return new Response('{"data":{"limit_remaining":12.5}}');
   };
-  const model = { baseUrl: 'https://models.example.test/v1/', apiKey: 'k', extraHeaders: { 'x-team': 'a', Authorization: 'Bearer other' } };
+  const model = { baseUrl: 'https://models.example.test/v1/', apiKey: 'k', extraHeaders: { 'x-team': 'a', Authorization: 'Bearer other' }, model: 'example/model', fallbacks: [] };
   assert.equal(await checkModelKey(model, { fetch: stub as typeof fetch }), 'ok');
   assert.deepEqual(calls, [{ url: 'https://models.example.test/v1/key', authorization: 'Bearer k', team: 'a' }]);
 });
@@ -32,8 +32,26 @@ test('what each answer of the key route means', async () => {
   ];
   for (const [answer, expected] of cases) {
     const stub = async (): Promise<Response> => { if (answer instanceof Error) throw answer; return answer; };
-    assert.equal(await checkModelKey({ baseUrl: 'https://models.example.test/v1', apiKey: 'k', extraHeaders: {} }, { fetch: stub as typeof fetch }), expected);
+    assert.equal(await checkModelKey({ baseUrl: 'https://models.example.test/v1', apiKey: 'k', extraHeaders: {}, model: 'example/model', fallbacks: [] }, { fetch: stub as typeof fetch }), expected);
   }
+});
+test('a key with no limit left is not out of credit while every model it is used for is a free one', async () => {
+  // OpenRouter's free models (an id ending in ':free') cost nothing, so a key whose limit is 0 still reaches them.
+  const check = async (answer: () => Response, model: string, fallbacks: string[]): Promise<KeyCheck> =>
+    checkModelKey({ baseUrl: 'https://models.example.test/v1', apiKey: 'k', extraHeaders: {}, model, fallbacks }, { fetch: (async () => answer()) as typeof fetch });
+  const spent = (): Response => new Response('{"data":{"limit":0,"limit_remaining":0}}');
+  assert.equal(await check(spent, 'example/one:free', []), 'ok');
+  assert.equal(await check(spent, 'example/one:free', ['example/two:free']), 'ok');
+  // One model that is not free, first or a fallback, needs what is left.
+  assert.equal(await check(spent, 'example/one:free', ['example/two']), 'no_credit');
+  assert.equal(await check(spent, 'example/one', ['example/two:free']), 'no_credit');
+  // ':free' must end the id, in any letter case, as OpenRouter reads it.
+  assert.equal(await check(spent, 'example/one:FREE', ['example/two:Free']), 'ok');
+  assert.equal(await check(spent, 'example/free', []), 'no_credit');
+  assert.equal(await check(spent, 'example/one:free-tier', []), 'no_credit');
+  // A refusal of the key itself stands, free models or not.
+  assert.equal(await check(() => new Response('', { status: 402 }), 'example/one:free', []), 'no_credit');
+  assert.equal(await check(() => new Response('', { status: 401 }), 'example/one:free', []), 'auth');
 });
 test('a review that meets a rejected key pauses reviews for five minutes and raises one alert', () => {
   health.reviewed('auth', t(0));

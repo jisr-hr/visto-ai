@@ -357,6 +357,8 @@ async function seedMemoryCommand(argv: string[], env: Record<string, string | un
   outsideProject(historyPath, projectFolder(), 'history');
   const config = readable('config', () => loadConfig(configPath, env));
   if (config.database === null) throw new UsageError('usage: seed-memory needs a database in the config');
+  // A history file can come from a private repository; with open sign-in anyone could read what it seeds.
+  if (config.ui?.openSignIn === true) throw new UsageError('usage: seed-memory refuses a config whose ui.openSignIn is true');
   const { cases } = readable('history', () => loadHistory(historyPath));
   const db = postgresDb(config.database.url, (entry) => { process.stderr.write(JSON.stringify(entry) + '\n'); });
   try {

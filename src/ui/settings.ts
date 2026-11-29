@@ -91,6 +91,7 @@ export async function settingsView(deps: SettingsApiDeps): Promise<SettingsView>
     secrets: secretsOf(settings.file).map((secret) => ({ kind: secret.kind, of: secret.of, variable: secret.variable })),
     access: {
       publicUrl: deps.access.publicUrl, github: deps.access.github, accounts: [...deps.access.accounts], teams: [...deps.access.teams],
+      ...(deps.access.open === true ? { open: true as const } : {}),
     },
   };
 }

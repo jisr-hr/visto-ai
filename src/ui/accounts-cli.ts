@@ -24,6 +24,7 @@ export type Command =
 const USAGE = 'usage: accounts make --config <path> --name <name> --role <admin|viewer> | reset --config <path> --name <name> | github --config <path> --login <login> --role <admin|viewer>';
 const NO_DATABASE = 'usage: accounts needs a database in the config';
 const GITHUB_OFF = 'github sign-in is off';
+const NOT_NAMED = 'with open sign-in and no team, an admin login must be in ui.accounts';
 /** The options each command takes, each exactly once. */
 const OPTIONS: Record<Command['kind'], string[]> = { make: ['config', 'name', 'role'], reset: ['config', 'name'], github: ['config', 'login', 'role'] };
 const COMMAND: Actor = { by: 'command' };
@@ -141,6 +142,15 @@ export async function main(
     // A GitHub account made while GitHub sign-in is off could never sign in, and as an admin it would count toward the last admin.
     if (command.kind === 'github' && (config.ui === undefined || !githubSignInOn(config.ui))) {
       err(GITHUB_OFF);
+      return 1;
+    }
+    // With open sign-in a login named nowhere comes in as a viewer whatever its row says, yet an admin row would count toward the
+    // last admin. With a team written it may be a member, which only a sign-in can tell.
+    const ui = config.ui;
+    const named = command.kind === 'github' && command.role === 'admin' ? command.login.toLowerCase() : null;
+    if (named !== null && ui?.openSignIn === true && ui.teams.length === 0
+      && !ui.accounts.some((login) => login.toLowerCase() === named)) {
+      err(NOT_NAMED);
       return 1;
     }
     if (config.database === null) throw new UsageError(NO_DATABASE);

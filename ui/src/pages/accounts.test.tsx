@@ -386,15 +386,16 @@ test('a new account shows its one-time password once, with Copy, until Done', as
   expect(name.value).toBe('');
   const role = within(form).getByLabelText('Role') as HTMLSelectElement;
   expect(role.tagName).toBe('SELECT');
-  expect(classes(role)).toEqual(words(field));
+  expect(classes(role)).toEqual(words(field, 'w-full appearance-none pr-9'));
   expect([...role.options].map((option) => [option.value, option.textContent])).toEqual([['viewer', 'Viewer'], ['admin', 'Admin']]);
   expect(role.value).toBe('viewer');
   for (const [label, input] of [['Name', name], ['Role', role]] as const) {
     const element = within(form).getByText(label);
     expect(element.tagName).toBe('LABEL');
     expect(classes(element)).toEqual(words('text-sm font-medium'));
-    // The label over its field.
-    expect(element.parentElement).toBe(input.parentElement);
+    // The label over its field (the select sits in a wrapper that draws its chevron).
+    const box = input.tagName === 'SELECT' ? input.parentElement : input;
+    expect(element.parentElement).toBe(box?.parentElement);
     expect(classes(element.parentElement)).toEqual(words('flex flex-col gap-1'));
     expect(follows(element, input)).toBe(true);
   }

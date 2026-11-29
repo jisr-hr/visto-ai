@@ -2511,6 +2511,31 @@ test('a member of the team signs in through the service, and reads its mode, its
   }
 });
 
+test('with open sign-in a login the file names nowhere signs in through the service, as a viewer', async () => {
+  const signIn: ForgeSignIn = {
+    authorizeUrl: (state) => `https://github.example.test/login/oauth/authorize?state=${state}`,
+    signedIn: async (code) => {
+      if (code !== 'code-1') throw new Error('not_expected');
+      return { login: 'octo-guest', isBot: false };
+    },
+    orgInstallation: () => Promise.reject(new Error('not_expected')),
+  };
+  const files: UiFiles = new Map([['/ui/index.html', { body: Buffer.from(INDEX_PAGE), type: 'text/html; charset=utf-8' }]]);
+  const yaml = 'ui:\n  accounts: [octo-lead]\n  openSignIn: true\n  publicUrl: https://visto.example.test\n';
+  const h = await harness({ uiYaml: yaml, ui: { signIn, files, passwordCost: PASSWORDS_FOR_TESTS } });
+  await (await h.start()).settled;
+  // The sign-in page is told that anyone may sign in.
+  assert.equal((await h.request('GET', '/api/auth/ways')).body, '{"github":true,"open":true}');
+  const start = await h.request('GET', '/api/auth/start');
+  const state = new URL(String(start.headers.location)).searchParams.get('state') ?? '';
+  const back = await h.request('GET', `/api/auth/callback?code=code-1&state=${state}`, Buffer.from(''), { cookie: cookieOf(start.headers['set-cookie']) });
+  assert.deepEqual([back.status, back.headers.location], [302, '/ui/']);
+  const cookie = cookieOf(back.headers['set-cookie']);
+  const me = JSON.parse((await h.request('GET', '/api/me', Buffer.from(''), { cookie })).body) as Me;
+  assert.deepEqual([me.name, me.role], ['octo-guest', 'viewer']);
+  assert.equal((await h.request('GET', '/api/accounts', Buffer.from(''), { cookie })).status, 403);
+});
+
 test('with the UI off the app check asks for no members permission, though the file names a team', async () => {
   for (const [given, team] of [[undefined, false], [uiDeps().ui, true]] as const) {
     const h = await harness({ uiYaml: TEAM_YAML, ...(given === undefined ? {} : { ui: given }) });

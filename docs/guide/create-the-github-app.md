@@ -41,7 +41,7 @@ Then finish the setup:
 2. Put the printed id in `config.local.yml` as `app.id`.
 3. Open the install link (`<the app's address>/installations/new`) and install the app on the repositories you want reviewed.
 
-The app is private: only the account that owns it can install it. That is why an organisation's app must be created with `--org`.
+The app is private: only the account that owns it can install it. That is why an organisation's app must be created with `--org`. Keep it private: a public demo that lets anyone sign in uses a second, public app for sign-in only (see [Open sign-in to anyone](the-ui.md#open-sign-in-to-anyone-for-a-public-demo)).
 
 ### What the app is given
 

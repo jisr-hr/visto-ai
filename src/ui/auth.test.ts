@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import type { UiConfig } from '../config/load.ts';
 import { testDb } from '../db/testing.ts';
 import type { Db } from '../db/types.ts';
-import { deleteAccount, insertAccount } from '../db/ui-accounts.ts';
+import { actorOf, deleteAccount, insertAccount } from '../db/ui-accounts.ts';
 import { createSession } from '../db/ui-sessions.ts';
 import type { ForgeChecks, ForgeSignIn, SignedIn } from '../forge/types.ts';
 import type { UiAnswer } from '../shell/http.ts';
@@ -575,6 +575,96 @@ test('a GitHub sign-in with 1,000 accounts and none of its own is refused as ful
   assert.equal(await count(h.db, 'ui_sessions'), 0);
   assert.deepEqual(await h.db.query(`select count(*)::int as n from visto_ai.ui_accounts where kind = 'github'`), [{ n: 0 }]);
   assert.deepEqual(await changesOf(h.db), []);
+  await h.db.close();
+});
+
+const via = async (db: Db): Promise<string[][]> =>
+  (await sessions(db)).map((r) => [(r as { login: string }).login, (r as { via: string }).via]);
+
+test('with open sign-in a login in no list is let in as anyone, always a viewer, while the file keeps sign-in open', async () => {
+  const h = await harness({ openSignIn: true });
+  assert.deepEqual((await h.signIn('code-4')).answer, letIn(C));
+  assert.deepEqual(h.logs, [MADE, signin('ok')]);
+  assert.deepEqual(await via(h.db), [['octo-guest', 'anyone']]);
+  // An admin row does not make an open sign-in an admin: not for the routes, not under the accounts lock.
+  await h.db.query(`update visto_ai.ui_accounts set role = 'admin' where name = 'octo-guest'`);
+  assert.deepEqual(await h.auth.sessionOf(cookie(C)), { login: 'octo-guest', idHash: hex(C), csrf: tokenOf(C), accountId: 1, kind: 'github', role: 'viewer' });
+  assert.deepEqual(await actorOf(h.db, hex(C), iso(1)), { id: 1, kind: 'github', name: 'octo-guest', role: 'viewer' });
+
+  // A login the file names comes in by its name and keeps its row's role.
+  assert.deepEqual((await h.signIn('code-1')).answer, letIn(F));
+  await h.db.query(`update visto_ai.ui_accounts set role = 'admin' where name = 'octo-lead'`);
+  assert.equal((await h.auth.sessionOf(cookie(F)))?.role, 'admin');
+  assert.equal((await actorOf(h.db, hex(F), iso(1)))?.role, 'admin');
+
+  // A bot stays out.
+  assert.deepEqual((await h.signIn('code-5')).answer, refused('not_allowed'));
+
+  // Sign-in closed again: the open session no longer holds, the named one does.
+  const closed = h.with({});
+  assert.equal(await closed.sessionOf(cookie(C)), null);
+  assert.equal((await closed.sessionOf(cookie(F)))?.login, 'octo-lead');
+
+  // Signing in again through open sign-in ends the account's other session; a named login keeps all of its own.
+  assert.equal((await h.signIn('code-4')).answer.status, 302);
+  assert.equal((await h.signIn('code-1')).answer.status, 302);
+  assert.deepEqual((await via(h.db)).sort(), [['octo-guest', 'anyone'], ['octo-lead', 'account'], ['octo-lead', 'account']]);
+  assert.equal(await h.auth.sessionOf(cookie(C)), null);
+  await h.db.close();
+});
+
+test('with open sign-in a team that cannot be read lets the person in as anyone, and a member still comes in by the team', async () => {
+  const h = await harness({ openSignIn: true, teams: [TEAM] }, { installations: { acme: new Error('github_network') } });
+  assert.deepEqual((await h.signIn('code-4')).answer, letIn(C));
+  assert.deepEqual(await via(h.db), [['octo-guest', 'anyone']]);
+  await h.db.close();
+
+  const member = await harness({ openSignIn: true, teams: [TEAM] }, { installations: { acme: '99' }, members: { '99 acme/reviewers octo-dev': true } });
+  assert.deepEqual((await member.signIn('code-3')).answer, letIn(C));
+  assert.deepEqual(await via(member.db), [['octo-dev', TEAM]]);
+  await member.db.close();
+});
+
+test('with open sign-in and 1,000 accounts, a new login frees the viewer row a sign-in made that is idle longest, 30 days at least', async () => {
+  const users = { ...USERS, 'code-6': { login: 'octo-new', isBot: false } };
+  const h = await harness({ openSignIn: true }, { users });
+  const hash = await hashPassword('a long password of mine', COST);
+  await h.db.query(
+    `insert into visto_ai.ui_accounts (kind, name, role, password_hash, made_at, made_by_kind)
+     select 'password', 'octo-user-' || g::text, 'viewer', $1, $2::timestamptz, 'command' from generate_series(1, 994) g`, [hash, iso(-200 * 86_400)]);
+  const github = async (name: string, role: string, by: string, idleDays: number): Promise<number> =>
+    (await h.db.query<{ id: number }>(
+      `insert into visto_ai.ui_accounts (kind, name, role, made_at, made_by_kind, made_by_name, last_sign_in_at)
+       values ('github', $1, $2, $3::timestamptz, $4, $5, $6::timestamptz) returning id`,
+      [name, role, iso(-200 * 86_400), by, by === 'sign_in' ? null : 'octo-lead', iso(-idleDays * 86_400)]))[0]!.id;
+  await github('octo-boss', 'admin', 'sign_in', 100);
+  await github('octo-made', 'viewer', 'github', 100);
+  const a = await github('octo-idle-a', 'viewer', 'sign_in', 30);
+  const b = await github('octo-idle-b', 'viewer', 'sign_in', 40);
+  await github('octo-recent', 'viewer', 'sign_in', 29);
+  // A login the file names is never freed, however long idle.
+  await github('octo-lead', 'viewer', 'sign_in', 300);
+  await createSession(h.db, { idHash: hex('a session of octo-idle-b'), login: 'octo-idle-b', via: 'anyone', accountId: b, at: iso(-1), expiresAt: iso(100) });
+  void a;
+  const removed = { event: 'ui_account', change: 'removed', role: null };
+  const gone = (name: string) => ({ by_kind: 'sign_in', by_name: null, change: 'removed', account_kind: 'github', account_name: name, role: null });
+  const made = (name: string) => ({ by_kind: 'sign_in', by_name: null, change: 'made', account_kind: 'github', account_name: name, role: 'viewer' });
+  const names = async (): Promise<string[]> =>
+    (await h.db.query<{ name: string }>(`select name from visto_ai.ui_accounts where kind = 'github' order by name`)).map((r) => r.name);
+
+  assert.deepEqual((await h.signIn('code-4')).answer, letIn(C));
+  assert.deepEqual(h.logs, [removed, MADE, signin('ok')]);
+  assert.deepEqual(await names(), ['octo-boss', 'octo-guest', 'octo-idle-a', 'octo-lead', 'octo-made', 'octo-recent']);
+  assert.deepEqual(await via(h.db), [['octo-guest', 'anyone']]);
+
+  assert.deepEqual((await h.signIn('code-3')).answer, letIn(F));
+  assert.deepEqual(await names(), ['octo-boss', 'octo-dev', 'octo-guest', 'octo-lead', 'octo-made', 'octo-recent']);
+
+  // Nothing left to free: an admin, a row an admin made, one idle 29 days, a named login and the password accounts all stay.
+  assert.deepEqual((await h.signIn('code-6')).answer, refused('full'));
+  assert.deepEqual(await names(), ['octo-boss', 'octo-dev', 'octo-guest', 'octo-lead', 'octo-made', 'octo-recent']);
+  assert.deepEqual(await changesOf(h.db), [gone('octo-idle-b'), made('octo-guest'), gone('octo-idle-a'), made('octo-dev')]);
+  assert.deepEqual(h.logs.slice(-1), [signin('full')]);
   await h.db.close();
 });
 
