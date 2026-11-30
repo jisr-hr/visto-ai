@@ -181,6 +181,7 @@ test('before any script, the CSS follows the system', () => {
   expect(dark).toBeGreaterThanOrEqual(0);
   const chosen = declarations(blockAt(css, dark));
   expect(chosen).toContain('--bg: #0D0F0F');
+  expect(chosen).toContain('--scheme: dark');
   expect(chosen).toEqual(followed);
-  expect(chosen).toHaveLength(19);
+  expect(chosen).toHaveLength(20);
 });

@@ -67,13 +67,13 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['accounts']);
       return notExpected();
     },
-    passwordSignIn: (name, password) => {
-      calls.push(['passwordSignIn', name, password]);
-      return over.passwordSignIn ? over.passwordSignIn(name, password) : notExpected();
+    passwordSignIn: (name, password, remember) => {
+      calls.push(['passwordSignIn', name, password, remember]);
+      return over.passwordSignIn ? over.passwordSignIn(name, password, remember) : notExpected();
     },
-    firstPassword: (name, oneTimePassword, password) => {
-      calls.push(['firstPassword', name, oneTimePassword, password]);
-      return over.firstPassword ? over.firstPassword(name, oneTimePassword, password) : notExpected();
+    firstPassword: (name, oneTimePassword, password, remember) => {
+      calls.push(['firstPassword', name, oneTimePassword, password, remember]);
+      return over.firstPassword ? over.firstPassword(name, oneTimePassword, password, remember) : notExpected();
     },
     changePassword: (csrf, current, password) => {
       calls.push(['changePassword', csrf, current, password]);
@@ -339,6 +339,67 @@ test('with sign-in open to anyone, a refusal of the password reads by the passwo
   unmount();
 });
 
+test('a box keeps the person signed in for 30 days: unticked at first, under the password, and sent with the password, the first password and GitHub', async () => {
+  const { api, sent } = fakeApi({ passwordSignIn: () => Promise.resolve({ next: 'choose_password' }), firstPassword: () => Promise.resolve({ next: 'signed_in' }) });
+  const user = userEvent.setup();
+  const { unmount } = render(<SignIn api={api} error={null} onSignedIn={() => {}} />);
+  const link = await screen.findByRole('link', { name: 'Sign in with GitHub' });
+  const form = screen.getByRole('form', { name: 'Sign in with a password' });
+  const keep = within(form).getByRole('checkbox', { name: 'Keep me signed in for 30 days' });
+  expect(keep).not.toBeChecked();
+  expect(classes(keep)).toEqual(words('size-4 accent-accent [color-scheme:var(--scheme)]'));
+  expect(classes(keep.closest('label'))).toEqual(words('flex items-center gap-2 text-sm'));
+  expect(link).toHaveAttribute('href', '/api/auth/start');
+  // Under the password, above the Sign in button.
+  const order = [within(form).getByLabelText('Password'), keep, within(form).getByRole('button', { name: 'Sign in' })];
+  for (const [i, element] of order.slice(1).entries()) {
+    expect((order[i]?.compareDocumentPosition(element) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+
+  await user.click(keep);
+  expect(keep).toBeChecked();
+  expect(link).toHaveAttribute('href', '/api/auth/start?remember=1');
+  await user.type(screen.getByLabelText('Name'), 'octo-new');
+  await user.type(screen.getByLabelText('Password'), ONE_TIME);
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  await screen.findByRole('heading', { level: 1, name: 'Choose your password' });
+  // The choice has no box of its own: it sends what the first step said.
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  await user.type(screen.getByLabelText('New password'), 'a long password of mine');
+  await user.type(screen.getByLabelText('New password again'), 'a long password of mine');
+  await user.click(screen.getByRole('button', { name: 'Choose and sign in' }));
+  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-new', ONE_TIME, true]]);
+  expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine', true]]);
+  unmount();
+
+  // Unticked again, GitHub's way in is the plain start.
+  const again = fakeApi();
+  const shown = render(<SignIn api={again.api} error={null} onSignedIn={() => {}} />);
+  const plain = await screen.findByRole('link', { name: 'Sign in with GitHub' });
+  await user.click(screen.getByRole('checkbox', { name: 'Keep me signed in for 30 days' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Keep me signed in for 30 days' }));
+  expect(plain).toHaveAttribute('href', '/api/auth/start');
+  shown.unmount();
+});
+
+test('with sign-in open to anyone, the box sits above the way through GitHub, outside the password form, and goes with both', async () => {
+  const { api, sent } = fakeApi({ ways: () => Promise.resolve({ github: true, open: true }), passwordSignIn: () => Promise.resolve({ next: 'signed_in' }) });
+  const user = userEvent.setup();
+  render(<SignIn api={api} error={null} onSignedIn={() => {}} />);
+  const link = await screen.findByRole('link', { name: 'Sign in with GitHub' });
+  const form = screen.getByRole('form', { name: 'Sign in with a password' });
+  const keep = screen.getByRole('checkbox', { name: 'Keep me signed in for 30 days' });
+  expect(screen.getAllByRole('checkbox')).toEqual([keep]);
+  expect(form.contains(keep)).toBe(false);
+  expect(keep.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await user.click(keep);
+  expect(link).toHaveAttribute('href', '/api/auth/start?remember=1');
+  await user.type(screen.getByLabelText('Name'), 'octo-admin');
+  await user.type(screen.getByLabelText('Password'), 'a long password of mine');
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-admin', 'a long password of mine', true]]);
+});
+
 test('a right password signs in, and a refusal says its sentence and keeps the name', async () => {
   const answer = later<SignInStep>();
   const { api, sent } = fakeApi({ passwordSignIn: () => answer.promise });
@@ -355,7 +416,7 @@ test('a right password signs in, and a refusal says its sentence and keeps the n
   expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
   fireEvent.submit(screen.getByRole('form', { name: 'Sign in with a password' }));
-  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-admin', 'a long password of mine']]);
+  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-admin', 'a long password of mine', false]]);
   expect(onSignedIn).not.toHaveBeenCalled();
 
   await act(async () => answer.resolve({ next: 'signed_in' }));
@@ -395,7 +456,7 @@ test('a right password signs in, and a refusal says its sentence and keeps the n
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
     expect(screen.getByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
   }
-  expect(refusing.sent('passwordSignIn')).toEqual(refusals.map(() => ['passwordSignIn', 'octo-admin', 'another long password']));
+  expect(refusing.sent('passwordSignIn')).toEqual(refusals.map(() => ['passwordSignIn', 'octo-admin', 'another long password', false]));
   expect(refused).not.toHaveBeenCalled();
 });
 
@@ -463,11 +524,11 @@ test('a one-time password leads to choosing a password, twice, which signs in', 
   expect(screen.getByRole('button', { name: 'Signing in' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   fireEvent.submit(form);
-  expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine']]);
+  expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine', false]]);
 
   await act(async () => chosen.resolve({ next: 'signed_in' }));
   expect(onSignedIn).toHaveBeenCalledTimes(1);
-  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-new', ONE_TIME]]);
+  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-new', ONE_TIME, false]]);
   expect(sent('firstPassword')).toHaveLength(1);
 });
 
@@ -508,8 +569,8 @@ test('the choice checks the two passwords and their length before sending', asyn
   expect(await choose(face.repeat(12), face.repeat(12))).toBe(SAME);
   expect(await choose('y'.repeat(128), 'y'.repeat(128))).toBe(SAME);
   expect(sent('firstPassword')).toEqual([
-    ['firstPassword', 'octo-new', ONE_TIME, face.repeat(12)],
-    ['firstPassword', 'octo-new', ONE_TIME, 'y'.repeat(128)],
+    ['firstPassword', 'octo-new', ONE_TIME, face.repeat(12), false],
+    ['firstPassword', 'octo-new', ONE_TIME, 'y'.repeat(128), false],
   ]);
 });
 
@@ -559,7 +620,7 @@ test('each refusal of the choice reads as pinned, and Cancel goes back', async (
     expect(screen.getByRole('button', { name: 'Choose and sign in' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   }
-  expect(sent('firstPassword')).toEqual(kept.map(() => ['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine']));
+  expect(sent('firstPassword')).toEqual(kept.map(() => ['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine', false]));
 
   // Each of these does what Cancel does and says its sentence above the first form; the next press signs in with a password and
   // never sends the dead one-time password again.
@@ -580,12 +641,12 @@ test('each refusal of the choice reads as pinned, and Cancel goes back', async (
     expect(screen.getByLabelText('Password')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
     expect(screen.getByRole('link', { name: 'Sign in with GitHub' })).toBeInTheDocument();
-    expect(sent('firstPassword').at(-1)).toEqual(['firstPassword', 'octo-new', oneTime, 'a long password of mine']);
+    expect(sent('firstPassword').at(-1)).toEqual(['firstPassword', 'octo-new', oneTime, 'a long password of mine', false]);
     const chosen = sent('firstPassword').length;
 
     await user.type(screen.getByLabelText('Password'), next);
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(sent('passwordSignIn').at(-1)).toEqual(['passwordSignIn', 'octo-new', next]);
+    expect(sent('passwordSignIn').at(-1)).toEqual(['passwordSignIn', 'octo-new', next, false]);
     expect(sent('firstPassword')).toHaveLength(chosen);
     await screen.findByRole('heading', { level: 1, name: 'Choose your password' });
     expect(screen.queryByRole('alert')).toBeNull();
@@ -614,8 +675,8 @@ test('each refusal of the choice reads as pinned, and Cancel goes back', async (
   await user.click(screen.getByRole('button', { name: 'Choose and sign in' }));
   await act(async () => lastChoice.resolve({ next: 'signed_in' }));
   expect(onSignedIn).toHaveBeenCalledTimes(1);
-  expect(sent('passwordSignIn')).toEqual([ONE_TIME, ...dead.map(([, , next]) => next), 'p3x8w2m9k4h7t5r6n2qa'].map((typed) => ['passwordSignIn', 'octo-new', typed]));
-  expect(sent('firstPassword').at(-1)).toEqual(['firstPassword', 'octo-new', 'p3x8w2m9k4h7t5r6n2qa', 'another long password']);
+  expect(sent('passwordSignIn')).toEqual([ONE_TIME, ...dead.map(([, , next]) => next), 'p3x8w2m9k4h7t5r6n2qa'].map((typed) => ['passwordSignIn', 'octo-new', typed, false]));
+  expect(sent('firstPassword').at(-1)).toEqual(['firstPassword', 'octo-new', 'p3x8w2m9k4h7t5r6n2qa', 'another long password', false]);
 });
 
 test('the choice sends the name its one-time password was given for, and the first step cannot be typed into while it is sent', async () => {
@@ -643,8 +704,8 @@ test('the choice sends the name its one-time password was given for, and the fir
   await user.type(screen.getByLabelText('New password'), 'a long password of mine');
   await user.type(screen.getByLabelText('New password again'), 'a long password of mine');
   await user.click(screen.getByRole('button', { name: 'Choose and sign in' }));
-  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-new', ONE_TIME]]);
-  expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine']]);
+  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-new', ONE_TIME, false]]);
+  expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine', false]]);
   expect(onSignedIn).toHaveBeenCalledTimes(1);
 });
 
@@ -703,7 +764,7 @@ test('the choice cannot be typed into while it is sent, and can again once it is
   await user.type(first, ' more');
   await user.type(again, ' more');
   expect(chosenValues()).toEqual(['a long password of mine', 'a long password of mine']);
-  expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine']]);
+  expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine', false]]);
 
   // A refusal that keeps the choice: both are emptied and take what is typed again.
   await act(async () => answer.resolve({ next: 'choose_password' }));
@@ -749,7 +810,7 @@ test('neither form lets its submit reload the page, also while it is sent', asyn
   await user.type(screen.getByLabelText('Password'), ONE_TIME);
   expect(prevented(signIn)).toBe(true);
   expect(prevented(signIn)).toBe(true);
-  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-new', ONE_TIME]]);
+  expect(sent('passwordSignIn')).toEqual([['passwordSignIn', 'octo-new', ONE_TIME, false]]);
 
   await act(async () => first.resolve({ next: 'choose_password' }));
   const choice = await screen.findByRole('form', { name: 'Choose your password' });
@@ -760,7 +821,7 @@ test('neither form lets its submit reload the page, also while it is sent', asyn
   fireEvent.change(screen.getByLabelText('New password again'), { target: { value: 'a long password of mine' } });
   expect(prevented(choice)).toBe(true);
   expect(prevented(choice)).toBe(true);
-  expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine']]);
+  expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine', false]]);
   await act(async () => chosen.resolve({ next: 'signed_in' }));
   expect(onSignedIn).toHaveBeenCalledTimes(1);
 });

@@ -12,7 +12,9 @@ import type { ServiceConfig } from './config/load.ts';
 import type { ModelClient, ReviewDeps, ReviewInput, ReviewResult } from './engine/types.ts';
 import { alertSinksOf, notifiersOf } from './extensions/load.ts';
 import type { LoadedExtension } from './extensions/types.ts';
-import type { AppIdentity, ForgeAccess, ForgeApprovals, ForgeChecks, ForgeSignIn, ForgeWriter, HookDeliveries, PullRequestRef, Source, WebhookReader } from './forge/types.ts';
+import type {
+  AppIdentity, ForgeAccess, ForgeApprovals, ForgeChecks, ForgeSignIn, ForgeWriter, HookDeliveries, PullRequestRef, Source, WebhookReader, WriteAccess,
+} from './forge/types.ts';
 import { runWithdrawJob, sweepWithdraw } from './approval/withdraw.ts';
 import type { WithdrawJobDeps } from './approval/withdraw.ts';
 import { gatingOf } from './gate/gating.ts';
@@ -59,6 +61,8 @@ export interface ServiceDeps {
   /** null when another instance holds the lock. */
   takeLock: () => Promise<InstanceLock | null>;
   forge: ForgeAccess; hooks: HookDeliveries;
+  /** Whether a person may write to a repository, asked when a webhook cannot tell (receive's withWriteAccess); absent: never asked. */
+  writeAccess?: WriteAccess;
   /** What writes to the git service. In dry run the review job is given a writer that refuses every call instead. */
   writer: ForgeWriter;
   /** The check runs, statuses and team membership the gate reads and writes. In dry run the gate is given checks that refuse every call instead. */
@@ -399,6 +403,7 @@ export async function startService(config: ServiceConfig, deps: ServiceDeps): Pr
     webhook: (headers, body) => receive({
       db, reader: deps.reader, clock, log: say, settingsFor, onQueued: tickBoth, dryRun: config.dryRun, appId: config.app.id,
       ...(learning === null ? {} : { onLearn: () => { learning.wake(); } }),
+      ...(deps.writeAccess === undefined ? {} : { writeAccess: deps.writeAccess }),
     }, headers, body),
     // With no module that has a route the map is empty, and every address under /extensions/ is answered as any unknown one.
     extensions: createExtensionRoutes(deps.extensions, {

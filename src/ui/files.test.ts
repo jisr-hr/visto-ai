@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileAnswer, loadUiFiles } from './files.ts';
+import { fileAnswer, loadUiFiles, withPublicUrl } from './files.ts';
 import type { UiFile, UiFiles } from './files.ts';
 import { CSP, SECURITY_HEADERS, json, plain, redirect } from './headers.ts';
 import type { UiAnswer } from '../shell/http.ts';
@@ -206,4 +206,35 @@ test('what a caller adds replaces neither the type, the cache nor a security hea
   assert.deepEqual(redirect('/ui/', { Location: '/elsewhere', 'Cache-Control': 'public', 'X-Frame-Options': 'SAMEORIGIN', 'Set-Cookie': cookies }), {
     status: 302, body: '', headers: { location: '/ui/', 'cache-control': 'no-store', 'set-cookie': cookies, ...SECURITY },
   });
+});
+
+test("the page's preview tags are given the deployment's address, written safely; no other file changes", () => {
+  const page: UiFile = {
+    body: Buffer.from('<meta property="og:image" content="%PUBLIC_URL%/ui/share.png"><meta property="og:url" content="%PUBLIC_URL%/ui/">'),
+    type: 'text/html; charset=utf-8',
+  };
+  const files: UiFiles = new Map([['/ui/index.html', page], ['/ui/assets/index-a1.js', SCRIPT], ['/ui/favicon.svg', ICON]]);
+  const filled = withPublicUrl(files, 'https://visto.example.test');
+  assert.deepEqual(filled.get('/ui/index.html'), {
+    body: Buffer.from('<meta property="og:image" content="https://visto.example.test/ui/share.png"><meta property="og:url" content="https://visto.example.test/ui/">'),
+    type: 'text/html; charset=utf-8',
+  });
+  assert.equal(filled.get('/ui/assets/index-a1.js'), SCRIPT);
+  assert.equal(filled.get('/ui/favicon.svg'), ICON);
+  assert.deepEqual([...filled.keys()], [...files.keys()]);
+  // the files given are not changed
+  assert.equal(files.get('/ui/index.html'), page);
+
+  // an origin can hold a quote; it never leaves the attribute
+  const quoted = withPublicUrl(files, 'https://a"b<c>&\'d.example.test');
+  assert.equal(quoted.get('/ui/index.html')!.body.toString(), '<meta property="og:image" content="https://a&quot;b&lt;c&gt;&amp;&#39;d.example.test/ui/share.png">'
+    + '<meta property="og:url" content="https://a&quot;b&lt;c&gt;&amp;&#39;d.example.test/ui/">');
+
+  // a replacement pattern in the address is written as it is
+  const dollar = withPublicUrl(files, 'https://a$&b$$c.example.test');
+  assert.equal(dollar.get('/ui/index.html')!.body.toString(), '<meta property="og:image" content="https://a$&amp;b$$c.example.test/ui/share.png">'
+    + '<meta property="og:url" content="https://a$&amp;b$$c.example.test/ui/">');
+
+  // no page, nothing to fill
+  assert.equal(withPublicUrl(NO_INDEX, 'https://visto.example.test'), NO_INDEX);
 });

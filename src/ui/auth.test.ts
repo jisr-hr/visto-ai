@@ -9,7 +9,7 @@ import { createSession } from '../db/ui-sessions.ts';
 import type { ForgeChecks, ForgeSignIn, SignedIn } from '../forge/types.ts';
 import type { UiAnswer } from '../shell/http.ts';
 import {
-  CSRF_HEADER, MAX_LIVE_STATES, SESSION_COOKIE, SESSION_MS, STATE_COOKIE, STATE_MS, SWEEP_MS, cookiesOf, createAuth, csrfOk,
+  CSRF_HEADER, MAX_LIVE_STATES, REMEMBER_MS, SESSION_COOKIE, SESSION_MS, STATE_COOKIE, STATE_MS, SWEEP_MS, cookiesOf, createAuth, csrfOk,
 } from './auth.ts';
 import type { Auth, AuthDeps, Session } from './auth.ts';
 import { hashPassword } from './passwords.ts';
@@ -32,21 +32,21 @@ const SECURITY = {
     + "manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'x-frame-options': 'DENY',
 };
-const stateCookie = (state: string, verifier: string): string =>
-  `__Host-visto_oauth=${state}.${verifier}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`;
+const stateCookie = (state: string, verifier: string, remember = false): string =>
+  `__Host-visto_oauth=${state}.${verifier}${remember ? '.remember' : ''}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`;
 const STATE_CLEARED = '__Host-visto_oauth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
-const sessionCookie = (id: string): string => `__Host-visto_session=${id}; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict`;
+const sessionCookie = (id: string, seconds = 43200): string => `__Host-visto_session=${id}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Strict`;
 const SESSION_CLEARED = '__Host-visto_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict';
 
-const toGithub = (state: string, verifier: string): UiAnswer => ({
+const toGithub = (state: string, verifier: string, remember = false): UiAnswer => ({
   status: 302, body: '',
   headers: {
-    'set-cookie': stateCookie(state, verifier), location: `https://github.test/authorize?state=${state}&challenge=${challengeOf(verifier)}`,
+    'set-cookie': stateCookie(state, verifier, remember), location: `https://github.test/authorize?state=${state}&challenge=${challengeOf(verifier)}`,
     'cache-control': 'no-store', ...SECURITY,
   },
 });
-const letIn = (id: string): UiAnswer => ({
-  status: 302, body: '', headers: { 'set-cookie': [sessionCookie(id), STATE_CLEARED], location: '/ui/', 'cache-control': 'no-store', ...SECURITY },
+const letIn = (id: string, seconds = 43200): UiAnswer => ({
+  status: 302, body: '', headers: { 'set-cookie': [sessionCookie(id, seconds), STATE_CLEARED], location: '/ui/', 'cache-control': 'no-store', ...SECURITY },
 });
 const refused = (code: string): UiAnswer => ({
   status: 302, body: '', headers: { 'set-cookie': STATE_CLEARED, location: `/ui/signin?error=${code}`, 'cache-control': 'no-store', ...SECURITY },
@@ -170,7 +170,7 @@ async function harness(ui: Partial<Ui> = {}, fakes: Fakes = {}): Promise<Harness
   };
   const log = (entry: Record<string, unknown>): void => { logs.push(entry); SEEN.push(entry); };
   const recorded = (auth: Auth): Auth => ({
-    start: async () => seen(await auth.start()),
+    start: async (remember) => seen(await auth.start(remember)),
     finish: async (query, cookies) => seen(await auth.finish(query, cookies)),
     sessionOf: (cookies) => auth.sessionOf(cookies),
     signOut: async (session) => seen(await auth.signOut(session)),
@@ -259,6 +259,38 @@ test('the way back with the right state and verifier and a named account makes a
   ]);
   assert.deepEqual(await states(h.db), []);
   assert.deepEqual(signins(h.logs), [signin('ok')]);
+  await h.db.close();
+});
+
+test('a start asked to keep the person signed in says so in its cookie, and the way back makes a session of 30 days', async () => {
+  assert.equal(REMEMBER_MS, 2_592_000_000);
+  const h = await harness();
+  const started = await h.auth.start(true);
+  assert.deepEqual(started, toGithub(A, B, true));
+  assert.deepEqual(sent(started), { [STATE_COOKIE]: `${A}.${B}.remember` });
+  assert.deepEqual(await states(h.db), [{ state_hash: hex(A), verifier_hash: hex(B), expires_at: iso(600) }]);
+  assert.deepEqual(await h.auth.finish(new URLSearchParams({ code: 'code-1', state: A }), sent(started)), letIn(C, 2_592_000));
+  assert.deepEqual(await sessions(h.db), [
+    { id_hash: hex(C), login: 'octo-lead', via: 'account', created_at: iso(0), last_used_at: iso(0), expires_at: iso(2_592_000) },
+  ]);
+  assert.deepEqual(signins(h.logs), [signin('ok')]);
+
+  h.clock.now = at(2_591_999);
+  assert.ok((await h.auth.sessionOf(cookie(C))) !== null);
+  h.clock.now = at(2_592_000);
+  assert.equal(await h.auth.sessionOf(cookie(C)), null);
+  await h.db.close();
+});
+
+test('a state cookie with anything but the remember mark after the verifier is refused as state, and nothing is taken', async () => {
+  const h = await harness();
+  const started = await h.auth.start(false);
+  assert.deepEqual(started, toGithub(A, B));
+  for (const mark of ['.forever', '.', '.remember.remember', 'remember']) {
+    assert.deepEqual(await h.auth.finish(new URLSearchParams({ code: 'code-1', state: A }), { [STATE_COOKIE]: `${A}.${B}${mark}` }), refused('state'));
+  }
+  assert.equal(await count(h.db, 'ui_states'), 1);
+  assert.equal(await count(h.db, 'ui_sessions'), 0);
   await h.db.close();
 });
 

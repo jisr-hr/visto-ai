@@ -55,7 +55,7 @@ function refOf(p: Record<string, unknown>, number: unknown): PullRequestRef {
 
 // GitHub sends NONE or CONTRIBUTOR for an organization member who keeps the membership private. Only people with access read a
 // private repository (an internal one every member of the enterprise reads), so a person who writes there has access.
-// shortcut: on a public repository such a member still reads as none; ask GitHub for the member's permission if that matters there.
+// On a public or an internal repository the payload cannot tell: receive asks GitHub for that person's permission.
 function withAccess<T extends { authorIsBot: boolean; association: Association }>(p: Record<string, unknown>, x: T): T {
   const repository = obj(p.repository);
   const closed = repository.private === true && repository.visibility !== 'internal';
@@ -171,7 +171,7 @@ function build(name: string, p: Record<string, unknown>): ForgeEvent {
       const review = reviewOf(p.review);
       if (review === null) return unknownAction;
       short(review.id);
-      return { kind: 'review', ref, review: withAccess(p, { ...review, at: iso(review.at) }) };
+      return { kind: 'review', ref, installation: installationOf(p), review: withAccess(p, { ...review, at: iso(review.at) }) };
     }
     case 'pull_request_review_comment': {
       if (p.action !== 'created') return unknownAction;
