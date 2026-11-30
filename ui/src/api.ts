@@ -30,8 +30,9 @@ export interface MemoryQuery { kind?: MemoryKind; repo?: string; q?: string; bef
 export interface Api {
   me(): Promise<Me>; activity(): Promise<Activity>; reviews(query: ReviewQuery): Promise<Reviews>; signOut(csrf: string): Promise<void>;
   ways(): Promise<Ways>;
-  passwordSignIn(name: string, password: string): Promise<SignInStep>;
-  firstPassword(name: string, oneTimePassword: string, password: string): Promise<SignInStep>;
+  // `remember`: a session of 30 days rather than twelve hours.
+  passwordSignIn(name: string, password: string, remember: boolean): Promise<SignInStep>;
+  firstPassword(name: string, oneTimePassword: string, password: string, remember: boolean): Promise<SignInStep>;
   changePassword(csrf: string, current: string, password: string): Promise<void>;
   accounts(): Promise<Accounts>;
   makeAccount(csrf: string, name: string, role: Role): Promise<OneTime>;
@@ -155,8 +156,8 @@ export function createApi(fetchFn?: typeof fetch): Api {
     },
     ways: () => read<Ways>('/api/auth/ways'),
     // The two that sign in have no session yet, so no token: the service checks their Origin instead.
-    passwordSignIn: (name, password) => post<SignInStep>('/api/auth/password', { name, password }),
-    firstPassword: (name, oneTimePassword, password) => post<SignInStep>('/api/auth/first-password', { name, oneTimePassword, password }),
+    passwordSignIn: (name, password, remember) => post<SignInStep>('/api/auth/password', { name, password, remember }),
+    firstPassword: (name, oneTimePassword, password, remember) => post<SignInStep>('/api/auth/first-password', { name, oneTimePassword, password, remember }),
     changePassword: (csrf, current, password) => postEmpty('/api/me/password', { current, password }, csrf),
     accounts: () => read<Accounts>('/api/accounts'),
     makeAccount: (csrf, name, role) => post<OneTime>('/api/accounts/new', { name, role }, csrf),

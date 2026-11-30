@@ -602,6 +602,28 @@ test('with GitHub sign-in off the ways say so, and the start and the way back ar
   await on.db.close();
 });
 
+test('the start keeps the person signed in only for remember=1, and a password sign-in only for remember: true', async () => {
+  const h = await harness();
+  const stateOf = async (query: string | undefined): Promise<string> => {
+    const started = await h.send('GET', '/api/auth/start', query === undefined ? {} : { query });
+    assert.equal(started.status, 302, String(query));
+    return String(started.headers['set-cookie']).split(';')[0]!.replace(/^__Host-visto_oauth=/, '');
+  };
+  assert.match(await stateOf('remember=1'), /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}\.remember$/);
+  for (const query of [undefined, 'remember=0', 'remember=true', 'remember=', 'keep=1']) {
+    assert.match(await stateOf(query), /^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/, String(query));
+  }
+
+  await account(h, 'octo-admin', 'admin');
+  const maxAge = async (remember: unknown): Promise<string | undefined> => {
+    const body = JSON.stringify(remember === undefined ? { name: 'octo-admin', password: PASSWORD } : { name: 'octo-admin', password: PASSWORD, remember });
+    const answer = await h.send('POST', '/api/auth/password', { origin: ORIGIN, type: JSON_TYPE, body });
+    return /Max-Age=(\d+)/.exec(String(answer.headers['set-cookie'] ?? ''))?.[1];
+  };
+  assert.deepEqual([await maxAge(true), await maxAge(false), await maxAge(undefined)], ['2592000', '43200', '43200']);
+  await h.db.close();
+});
+
 test('with sign-in open to anyone the ways say so, for the page to put GitHub first', async () => {
   const open = await harness(true, undefined, false, false, true);
   assert.deepEqual(await open.send('GET', '/api/auth/ways'), { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ github: true, open: true }) });
