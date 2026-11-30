@@ -230,6 +230,11 @@ test("the page's preview tags are given the deployment's address, written safely
   assert.equal(quoted.get('/ui/index.html')!.body.toString(), '<meta property="og:image" content="https://a&quot;b&lt;c&gt;&amp;&#39;d.example.test/ui/share.png">'
     + '<meta property="og:url" content="https://a&quot;b&lt;c&gt;&amp;&#39;d.example.test/ui/">');
 
+  // a replacement pattern in the address is written as it is
+  const dollar = withPublicUrl(files, 'https://a$&b$$c.example.test');
+  assert.equal(dollar.get('/ui/index.html')!.body.toString(), '<meta property="og:image" content="https://a$&amp;b$$c.example.test/ui/share.png">'
+    + '<meta property="og:url" content="https://a$&amp;b$$c.example.test/ui/">');
+
   // no page, nothing to fill
   assert.equal(withPublicUrl(NO_INDEX, 'https://visto.example.test'), NO_INDEX);
 });

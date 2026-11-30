@@ -75,7 +75,7 @@ export function withPublicUrl(files: UiFiles, publicUrl: string): UiFiles {
   const index = files.get(INDEX);
   if (index === undefined) return files;
   const address = publicUrl.replace(/[&"'<>]/g, (c) => ESCAPES[c]!);
-  const body = Buffer.from(index.body.toString('utf8').replaceAll('%PUBLIC_URL%', address));
+  const body = Buffer.from(index.body.toString('utf8').replaceAll('%PUBLIC_URL%', () => address));
   return new Map([...files].map(([path, file]): [string, UiFile] => [path, path === INDEX ? { body, type: index.type } : file]));
 }
 
