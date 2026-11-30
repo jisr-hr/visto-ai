@@ -18,6 +18,7 @@ export const SESSION_COOKIE = '__Host-visto_session';
 export const STATE_COOKIE = '__Host-visto_oauth';
 export const CSRF_HEADER = 'x-visto-csrf';
 export const SESSION_MS = 12 * 3_600_000;
+export const REMEMBER_MS = 30 * 24 * 3_600_000;   // a session the person asked to be kept signed in for
 export const STATE_MS = 10 * 60_000;
 export const SWEEP_MS = 60_000;      // expired rows are deleted at most once in this time
 export const MAX_LIVE_STATES = 1000;
@@ -33,7 +34,7 @@ export interface AuthDeps {
 /** `login`: the account's name. */
 export interface Session { login: string; idHash: string; csrf: string; accountId: number; kind: AccountKind; role: Role }
 export interface Auth {
-  start(): Promise<UiAnswer>;                                                          // GET /api/auth/start
+  start(remember?: boolean): Promise<UiAnswer>;                                        // GET /api/auth/start, remember=1 for a session of 30 days
   finish(query: URLSearchParams, cookies: Record<string, string>): Promise<UiAnswer>;  // GET /api/auth/callback
   sessionOf(cookies: Record<string, string>): Promise<Session | null>;
   signOut(session: Session): Promise<UiAnswer>;                                        // POST /api/auth/signout, once the token is checked
@@ -41,15 +42,17 @@ export interface Auth {
 
 /** A session id: 32 random bytes in base64url. */
 const SESSION_ID = /^[A-Za-z0-9_-]{43}$/;
-/** The state cookie: the state and the verifier, each 32 random bytes in base64url. */
-const STATE_VALUE = /^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/;
+/** The state cookie: the state and the verifier, each 32 random bytes in base64url, then `.remember` when the start asked for it. */
+const STATE_VALUE = /^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})(\.remember)?$/;
 
 // Rule 3: no Domain, so the __Host- prefix holds.
-const stateCookie = (state: string, verifier: string): string =>
-  `${STATE_COOKIE}=${state}.${verifier}; Path=/; Max-Age=${STATE_MS / 1000}; HttpOnly; Secure; SameSite=Lax`;
+const stateCookie = (state: string, verifier: string, remember: boolean): string =>
+  `${STATE_COOKIE}=${state}.${verifier}${remember ? '.remember' : ''}; Path=/; Max-Age=${STATE_MS / 1000}; HttpOnly; Secure; SameSite=Lax`;
 const STATE_CLEARED = `${STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
-export function sessionCookie(id: string): string {
-  return `${SESSION_COOKIE}=${id}; Path=/; Max-Age=${SESSION_MS / 1000}; HttpOnly; Secure; SameSite=Strict`;
+/** How long a session lasts: 30 days when the person asked to be kept signed in, else twelve hours. */
+export const sessionMs = (remember: boolean): number => (remember ? REMEMBER_MS : SESSION_MS);
+export function sessionCookie(id: string, remember: boolean): string {
+  return `${SESSION_COOKIE}=${id}; Path=/; Max-Age=${sessionMs(remember) / 1000}; HttpOnly; Secure; SameSite=Strict`;
 }
 const SESSION_CLEARED = `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`;
 
@@ -107,7 +110,7 @@ export function csrfOk(session: Session, header: string | undefined): boolean {
 }
 
 type Outcome = 'denied' | 'state' | 'github' | 'not_allowed' | 'unverified' | 'full' | 'failed';
-type Ending = { outcome: Outcome; reason: string | null } | { outcome: 'ok'; reason: null; id: string };
+type Ending = { outcome: Outcome; reason: string | null } | { outcome: 'ok'; reason: null; id: string; remember: boolean };
 const refuse = (outcome: Outcome, reason: string | null = null): Ending => ({ outcome, reason });
 
 /** One for the service: it keeps when it last deleted expired rows. */
@@ -158,6 +161,7 @@ export function createAuth(deps: AuthDeps): Auth {
     // A parameter written empty is none. Nothing is taken until the cookie and the query name the same state.
     if (code === null || code === '' || state === null || state === '' || parts === null || !sameSecret(parts[1]!, state)) return refuse('state');
     const verifier = parts[2]!;
+    const remember = parts[3] !== undefined;
     let now: number;
     let taken: { verifierHash: string } | null;
     try {
@@ -193,11 +197,11 @@ export function createAuth(deps: AuthDeps): Auth {
     try {
       const id = random();
       await createSession(deps.db, {
-        idHash: hashOf(id), login: account.name, via: way.via, accountId: account.id, at: iso(now), expiresAt: iso(now + SESSION_MS),
+        idHash: hashOf(id), login: account.name, via: way.via, accountId: account.id, at: iso(now), expiresAt: iso(now + sessionMs(remember)),
       });
       // Open sign-in keeps one session an account, so nobody can pile up rows by signing in again and again.
       if (way.via === ANYONE) await deleteSessionsOf(deps.db, account.id, hashOf(id));
-      return { outcome: 'ok', reason: null, id };
+      return { outcome: 'ok', reason: null, id, remember };
     } catch {
       return refuse('failed');
     }
@@ -217,7 +221,7 @@ export function createAuth(deps: AuthDeps): Auth {
   }
 
   return {
-    async start() {
+    async start(remember = false) {
       // GitHub sign-in off: nothing is read or logged.
       if (deps.signIn === null) return json(404, { error: 'not_found' });
       const signIn = deps.signIn;
@@ -231,7 +235,7 @@ export function createAuth(deps: AuthDeps): Auth {
         const state = random();
         const verifier = random();
         await saveState(deps.db, { stateHash: hashOf(state), verifierHash: hashOf(verifier), expiresAt: iso(now + STATE_MS) });
-        return redirect(signIn.authorizeUrl(state, challengeOf(verifier), callback), { 'set-cookie': stateCookie(state, verifier) });
+        return redirect(signIn.authorizeUrl(state, challengeOf(verifier), callback), { 'set-cookie': stateCookie(state, verifier, remember) });
       } catch {
         return redirect('/ui/signin?error=failed');
       }
@@ -241,7 +245,7 @@ export function createAuth(deps: AuthDeps): Auth {
       if (deps.signIn === null) return json(404, { error: 'not_found' });
       const ending = await decide(deps.signIn, query, cookies);
       deps.log({ event: 'ui_signin', way: 'github', outcome: ending.outcome, reason: ending.reason });
-      if (ending.outcome === 'ok' && 'id' in ending) return redirect('/ui/', { 'set-cookie': [sessionCookie(ending.id), STATE_CLEARED] });
+      if (ending.outcome === 'ok' && 'id' in ending) return redirect('/ui/', { 'set-cookie': [sessionCookie(ending.id, ending.remember), STATE_CLEARED] });
       return redirect(`/ui/signin?error=${ending.outcome}`, { 'set-cookie': STATE_CLEARED });
     },
 

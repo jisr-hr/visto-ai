@@ -23,6 +23,7 @@ import { createGithubHookDeliveries } from './forge/github/hook-deliveries.ts';
 import { githubCommentUrl, githubLineUrl, githubPullRequestUrl, githubReviewUrl } from './forge/github/links.ts';
 import { createGithubSignIn } from './forge/github/sign-in.ts';
 import { createGithubWebhookReader } from './forge/github/webhook.ts';
+import { createGithubWriteAccess } from './forge/github/write-access.ts';
 import { createGithubWriter } from './forge/github/writer.ts';
 import { createMcpServers } from './mcp/client.ts';
 import { startService } from './service.ts';
@@ -31,7 +32,7 @@ import { createFeedback } from './shell/feedback.ts';
 import type { RequestLike, ResponseLike } from './shell/http.ts';
 import { startSettings } from './shell/settings.ts';
 import type { Settings } from './shell/settings.ts';
-import { loadUiFiles } from './ui/files.ts';
+import { loadUiFiles, withPublicUrl } from './ui/files.ts';
 
 // Node's default lets a caller take five minutes to send a request, and each such caller holds one of the 20 places.
 export const REQUEST_TIMEOUT_MS = 30_000;
@@ -319,6 +320,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       // With open sign-in, anyone may read what is stored: no event of a repository that is not public is.
       const reader = createGithubWebhookReader(config.app.webhookSecret, { publicOnly: config.ui?.openSignIn === true });
       const forge = createGithubAccess({ auth, fetch: github });
+      const writeAccess = createGithubWriteAccess({ auth, fetch: github, clock });
       const hooks = createGithubHookDeliveries({ auth, fetch: github });
       const writer = createGithubWriter({ auth, info, fetch: github });
       const checks = createGithubChecks({ auth, appId: config.app.id, fetch: github });
@@ -328,7 +330,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       const uiConfig = config.ui;
       const ui = uiConfig === undefined ? undefined : {
         signIn: githubSignInOn(uiConfig) ? createGithubSignIn({ clientId: uiConfig.clientId, clientSecret: uiConfig.clientSecret, auth, fetch: github }) : null,
-        files: loadUiFiles(join(import.meta.dirname, '..', 'ui', 'dist')),
+        files: withPublicUrl(loadUiFiles(join(import.meta.dirname, '..', 'ui', 'dist')), uiConfig.publicUrl),
       };
       // The database object is made before the modules, so the function a module reports feedback through exists when
       // it is set up; it connects when first used, and the service migrates it once it has started.
@@ -374,6 +376,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
         // Taken above; the service releases it when it stops or fails.
         takeLock: () => Promise.resolve(lock),
         forge,
+        writeAccess,
         hooks,
         appInfo: info,
         writer,

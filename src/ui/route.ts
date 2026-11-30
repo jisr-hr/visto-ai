@@ -253,7 +253,7 @@ export function createUiRoute(deps: {
         return guarded('ways', async () => json(200, { github: deps.ui.github, ...(deps.ui.github && deps.ui.open === true ? { open: true as const } : {}) } satisfies Ways));
       // GitHub sign-in off: not found, and nothing is read.
       case '/api/auth/start':
-        return deps.ui.github ? auth.start() : refused(404, 'not_found');
+        return deps.ui.github ? auth.start(new URLSearchParams(request.query).get('remember') === '1') : refused(404, 'not_found');
       case '/api/auth/callback':
         return deps.ui.github ? auth.finish(new URLSearchParams(request.query), cookiesOf(request.headers.cookie)) : refused(404, 'not_found');
       // Each answers and logs its own failures, and never rejects.

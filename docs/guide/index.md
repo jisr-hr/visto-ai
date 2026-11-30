@@ -5,6 +5,14 @@ description: Visto AI is an open-source, self-hosted AI reviewer for GitHub pull
 
 Visto AI is an open-source, self-hosted AI reviewer for GitHub pull requests. It looks for the problems a careful reviewer would comment on, holds any finding that can block a merge to a failure it can demonstrate, and scores which parts of each change still need a person to read them.
 
+## Live demo
+
+[demo.visto-ai.com](https://demo.visto-ai.com) runs Visto AI on every pull request of its own repository, [visto-ai/visto-ai](https://github.com/visto-ai/visto-ai), on a free model. Sign in with any GitHub account and look around as a viewer: the overview, the activity, every review with its scores and findings, the repositories and the memory.
+
+**Try it on your own change.** Open a pull request to [visto-ai/visto-ai](https://github.com/visto-ai/visto-ai) (not a draft): the demo reviews only pull requests opened there, not ones inside a fork. The quickest way is to edit any file on GitHub: it makes the fork for you and offers the pull request. The review starts as soon as it is opened: watch it move through its stages under **In review now** on the demo's [Activity](the-ui.md#activity) page, then read it on your pull request, usually within a few minutes. Push again and it reviews the new commits. A pull request from a fork is never [approved automatically](automatic-approval.md).
+
+The same reviews are on GitHub, where developers see them: [#63](https://github.com/visto-ai/visto-ai/pull/63) was approved automatically, and [#61](https://github.com/visto-ai/visto-ai/pull/61) had two blocks sent to a person and two findings on their lines.
+
 ## Why Visto AI
 
 AI now writes a large share of the code that reaches review, and teams increasingly hand the review to AI as well. What gets lost is the decision that matters most: which of these changes still needs a person?

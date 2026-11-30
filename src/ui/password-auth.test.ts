@@ -39,8 +39,8 @@ const answer = (status: number, value: unknown, extra: Record<string, string> = 
 });
 const error = (status: number, code: string): UiAnswer => answer(status, { error: code });
 // The session cookie of GitHub sign-in in the first plan.
-const sessionCookie = (id: string): string => `__Host-visto_session=${id}; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict`;
-const signedIn = (id: string): UiAnswer => answer(200, { next: 'signed_in' }, { 'set-cookie': sessionCookie(id) });
+const sessionCookie = (id: string, seconds = 43200): string => `__Host-visto_session=${id}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Strict`;
+const signedIn = (id: string, seconds = 43200): UiAnswer => answer(200, { next: 'signed_in' }, { 'set-cookie': sessionCookie(id, seconds) });
 const CHOOSE = answer(200, { next: 'choose_password' });
 const REFUSED = error(401, 'refused');
 const EXPIRED = error(401, 'expired');
@@ -168,8 +168,8 @@ const sessions = async (db: Db): Promise<unknown[]> =>
     .map((r) => ({ ...r, created_at: r.created_at.toISOString(), last_used_at: r.last_used_at.toISOString(), expires_at: r.expires_at.toISOString() }));
 const changesOf = (db: Db): Promise<unknown[]> =>
   db.query('select by_kind, by_name, change, account_kind, account_name, role from visto_ai.ui_account_changes order by id');
-const sessionRow = (id: string, accountId: number, login: string, seconds = 0): unknown => ({
-  id_hash: hex(id), login, via: 'password', account_id: accountId, created_at: iso(seconds), last_used_at: iso(seconds), expires_at: iso(seconds + 43200),
+const sessionRow = (id: string, accountId: number, login: string, seconds = 0, length = 43200): unknown => ({
+  id_hash: hex(id), login, via: 'password', account_id: accountId, created_at: iso(seconds), last_used_at: iso(seconds), expires_at: iso(seconds + length),
 });
 /** A reset committed by Task 3's statements: another one-time password, and every session of the account ended. */
 const reset = (db: Db, id: number, hash: string): Promise<void> => db.transaction(async (tx) => {
@@ -196,6 +196,24 @@ test('a right password makes a session of twelve hours with the cookie of GitHub
   assert.deepEqual(await sessions(h.db), [sessionRow(A, admin.id, 'octo-admin'), sessionRow(B, admin.id, 'octo-admin', 5)]);
   assert.equal((await rowOf(h.db, admin.id)).last_sign_in_at, iso(5));
   assert.deepEqual(h.logs, [signin('ok'), signin('ok')]);
+  await h.db.close();
+});
+
+test('a sign-in or a first password asked to keep the person signed in makes a session of 30 days; remember false is twelve hours', async () => {
+  const h = await harness();
+  const admin = await account(h.db, 'octo-admin', 'admin', MINE);
+  const fresh = await account(h.db, 'octo-new', 'viewer', ONE_TIME, iso(259200));
+  assert.deepEqual(await h.auth.signIn({ name: 'octo-admin', password: MINE, remember: true }), signedIn(A, 2_592_000));
+  h.clock.now = at(1);
+  assert.deepEqual(await h.auth.signIn({ name: 'octo-admin', password: MINE, remember: false }), signedIn(B));
+  // A right one-time password asks for a password whatever it was asked; the first password keeps the person signed in.
+  h.clock.now = at(2);
+  assert.deepEqual(await h.auth.signIn({ name: 'octo-new', password: ONE_TIME, remember: true }), CHOOSE);
+  assert.deepEqual(await h.auth.firstPassword({ name: 'octo-new', oneTimePassword: ONE_TIME, password: MINE, remember: true }), signedIn(C, 2_592_000));
+  assert.deepEqual(await sessions(h.db), [
+    sessionRow(A, admin.id, 'octo-admin', 0, 2_592_000), sessionRow(B, admin.id, 'octo-admin', 1), sessionRow(C, fresh.id, 'octo-new', 2, 2_592_000),
+  ]);
+  assert.deepEqual(h.logs, [signin('ok'), signin('ok'), signin('choose'), changed('viewer'), signin('ok')]);
   await h.db.close();
 });
 
@@ -622,18 +640,21 @@ test('a body of the wrong shape is bad_request, and nothing is read', async () =
   const signIns: Array<Record<string, unknown>> = [
     {}, { name: 'x' }, { password: MINE }, { name: 7, password: 'x' }, { name: 'octo-admin', password: null }, { name: 'octo-admin', password: MINE, extra: 1 },
     { name: 'a'.repeat(201), password: MINE }, { name: 'octo-admin', password: 'p'.repeat(1025) }, JSON.parse('{"name":"octo-admin","password":"x","__proto__":1}'),
+    { name: 'octo-admin', password: MINE, remember: 'yes' }, { name: 'octo-admin', password: MINE, remember: 1 }, { name: 'octo-admin', password: MINE, remember: null },
+    { name: 'octo-admin', remember: true }, { name: 'octo-admin', password: MINE, remember: true, extra: 1 },
   ];
   for (const body of signIns) assert.deepEqual(await h.auth.signIn(body), BAD, JSON.stringify(body));
   const firsts: Array<Record<string, unknown>> = [
     {}, { name: 'octo-new', password: MINE }, { name: 'octo-new', oneTimePassword: ONE_TIME, password: MINE, extra: 1 },
     { name: 'octo-new', oneTimePassword: 7, password: MINE }, { name: 'a'.repeat(201), oneTimePassword: ONE_TIME, password: MINE },
     { name: 'octo-new', oneTimePassword: 'o'.repeat(1025), password: MINE }, { name: 'octo-new', oneTimePassword: ONE_TIME, password: 'p'.repeat(1025) },
+    { name: 'octo-new', oneTimePassword: ONE_TIME, password: MINE, remember: 'true' },
   ];
   for (const body of firsts) assert.deepEqual(await h.auth.firstPassword(body), BAD, JSON.stringify(body));
   const s = session(A, admin.id, 'octo-admin', 'admin');
   const changes: Array<Record<string, unknown>> = [
     {}, { current: MINE }, { current: MINE, password: ANOTHER, extra: 1 }, { current: 7, password: ANOTHER }, { current: 'c'.repeat(1025), password: ANOTHER },
-    { current: MINE, password: 'p'.repeat(1025) }, { name: 'octo-admin', password: ANOTHER },
+    { current: MINE, password: 'p'.repeat(1025) }, { name: 'octo-admin', password: ANOTHER }, { current: MINE, password: ANOTHER, remember: true },
   ];
   for (const body of changes) assert.deepEqual(await h.auth.change(s, body), BAD, JSON.stringify(body));
   assert.deepEqual([h.statements, h.verifies], [[], []]);
