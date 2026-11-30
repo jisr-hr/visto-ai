@@ -100,7 +100,7 @@ The service reads `ui/dist` once, at start, and serves it from memory, so restar
 
 ## Sign in with a password
 
-The sign-in page has a name, a password and **Sign in**, and **Sign in with GitHub** while that is on. With `ui.openSignIn`, **Sign in with GitHub** comes first, under a line saying that anyone with a GitHub account can sign in as a viewer, and the name and password follow. The name is trimmed and lower-cased before lookup.
+The sign-in page has a name, a password, **Keep me signed in for 30 days** and **Sign in**, and **Sign in with GitHub** while that is on. With `ui.openSignIn`, **Sign in with GitHub** comes first, under a line saying that anyone with a GitHub account can sign in as a viewer, with the box above it, and the name and password follow. The box starts unticked and applies to whichever way you sign in (see [Sessions](#sessions)). The name is trimmed and lower-cased before lookup.
 
 ### One-time passwords
 
@@ -122,7 +122,7 @@ Every refusal reads the same. A wrong password, an unknown name, a GitHub login 
 
 ## Sign in through GitHub
 
-1. **Sign in with GitHub** opens `GET /api/auth/start`, which makes a random state and PKCE verifier, stores their hashes for 10 minutes, sets both in the cookie `__Host-visto_oauth` (`Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`), and sends the browser to GitHub with an `S256` challenge and `allow_signup=false`.
+1. **Sign in with GitHub** opens `GET /api/auth/start` (`?remember=1` with the box ticked), which makes a random state and PKCE verifier, stores their hashes for 10 minutes, sets both in the cookie `__Host-visto_oauth` (`Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`), followed by `.remember` when asked, and sends the browser to GitHub with an `S256` challenge and `allow_signup=false`.
 2. GitHub returns to `GET /api/auth/callback`, which clears the cookie and goes on only when the state and verifier match what is stored and unexpired. A state is used once.
 3. The code is exchanged for the person's token, which reads the account once (`GET /user`) and is dropped, not revoked: GitHub expires it after 8 hours.
 4. A person let in lands on `/ui/`; a person refused lands on `/ui/signin`, which says why.
@@ -144,13 +144,13 @@ A person let in finds their account by login, letter case aside; with none, the 
 
 ## Sessions
 
-A session lasts 12 hours, whichever way you signed in. Its id, 32 random bytes, is the cookie `__Host-visto_session` (`Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict`, no `Domain`). The database keeps only its SHA-256, with the account and the way in (`password`, `account`, the team, or `anyone`).
+A session lasts 12 hours, or 30 days when **Keep me signed in for 30 days** was ticked, whichever way you signed in. It does not grow longer as you use it. Its id, 32 random bytes, is the cookie `__Host-visto_session` (`Path=/; Max-Age=43200` or `2592000`; `HttpOnly; Secure; SameSite=Strict`, no `Domain`). The database keeps only its SHA-256, with the account and the way in (`password`, `account`, the team, or `anyone`).
 
 Every API request reads its session and account from the database again:
 
 - A role change takes effect at the person's next request.
 - A GitHub session holds only while its login or team is still in the running config, or, for `anyone`, while `ui.openSignIn` is still on.
-- Team membership is read only at sign-in: a member removed from the team keeps their session for up to 12 hours.
+- Team membership is read only at sign-in: a member removed from the team keeps their session until it ends, up to 12 hours or 30 days.
 - A database failure while reading the session is not a sign-out: the request answers 500 `internal_error`.
 
 | Event | Sessions ended |
@@ -445,7 +445,7 @@ A login beside a feedback reason is what an extension module reported, unverifie
 
 | Limit | Value |
 |---|---|
-| Session | 12 hours |
+| Session | 12 hours; 30 days with **Keep me signed in for 30 days** |
 | GitHub sign-in state | 10 minutes; past 1,000 live, `GET /api/auth/start` answers 503 `busy` |
 | One-time password | 72 hours |
 | Wrong passwords | 5 in a row, then a 15-minute wait |
@@ -569,9 +569,9 @@ The UI is a React app over a JSON API under `/api/`. Every route but `/api/auth/
 | `GET /`, `GET /ui` | Redirects to `/ui/` (302) |
 | `GET /ui/...` | A built file; any other address gets `index.html`, but a missing file under `/ui/assets/` is 404 |
 | `GET /api/auth/ways` | `{ "github": true }` or `{ "github": false }` |
-| `GET /api/auth/start`, `GET /api/auth/callback` | Sign-in through GitHub; 404 while it is off |
-| `POST /api/auth/password` | `{ "name", "password" }`: `{ "next": "signed_in" }` with the cookie, or `{ "next": "choose_password" }` |
-| `POST /api/auth/first-password` | `{ "name", "oneTimePassword", "password" }`: `{ "next": "signed_in" }` with the cookie |
+| `GET /api/auth/start`, `GET /api/auth/callback` | Sign-in through GitHub (`?remember=1` on the start for a session of 30 days); 404 while it is off |
+| `POST /api/auth/password` | `{ "name", "password" }`, and `"remember": true` for a session of 30 days: `{ "next": "signed_in" }` with the cookie, or `{ "next": "choose_password" }` |
+| `POST /api/auth/first-password` | `{ "name", "oneTimePassword", "password" }`, and `"remember"` as above: `{ "next": "signed_in" }` with the cookie |
 | `POST /api/auth/signout` | Token. 204 |
 | `GET /api/me` | Your name, kind and role, the CSRF token, `live` or `dry_run`, and the repositories with a stored pull request (at most 200) |
 | `POST /api/me/password` | Token. `{ "current", "password" }`: 204 |

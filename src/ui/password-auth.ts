@@ -12,7 +12,7 @@ import { createSession, deleteExpired, deleteSessionsOf } from '../db/ui-session
 import { codeOf } from '../shell/codes.ts';
 import type { UiAnswer } from '../shell/http.ts';
 import type { SignInStep } from './api-types.ts';
-import { SESSION_MS, SWEEP_MS, hashOf, sessionCookie } from './auth.ts';
+import { SWEEP_MS, hashOf, sessionCookie, sessionMs } from './auth.ts';
 import type { Session } from './auth.ts';
 import { SECURITY_HEADERS, json } from './headers.ts';
 import { NAME, PASSWORD_COST, hashPassword, passwordLengthOk, verifyPassword } from './passwords.ts';
@@ -37,6 +37,16 @@ export interface PasswordAuth {
 const LIMITS = { name: 200, password: 1024, oneTimePassword: 1024, current: 1024 };
 type Field = keyof typeof LIMITS;
 
+/**
+ * The body without its `remember`, and whether it asks for a session of 30 days: false when it has none; null when its `remember`
+ * is not a boolean.
+ */
+function rememberOf(body: Record<string, unknown>): { rest: Record<string, unknown>; remember: boolean } | null {
+  if (!Object.hasOwn(body, 'remember')) return { rest: body, remember: false };
+  const { remember, ...rest } = body;
+  return typeof remember === 'boolean' ? { rest, remember } : null;
+}
+
 /** The body's fields when it has exactly `keys`, each a string within its limit; null for anything else. */
 function fieldsOf<K extends Field>(body: Record<string, unknown>, keys: readonly K[]): Record<K, string> | null {
   if (Object.keys(body).length !== keys.length) return null;
@@ -59,7 +69,7 @@ interface Ending { answer: UiAnswer; outcome: Outcome; reason: string | null }
 const ending = (answer: UiAnswer, outcome: Outcome, reason: string | null = null): Ending => ({ answer, outcome, reason });
 const refused = (): Ending => ending(json(401, { error: 'refused' }), 'refused');
 const badRequest = (code: string): Ending => ending(json(400, { error: code }), 'bad_request', code);
-const signedIn = (id: string): Ending => ending(json(200, step('signed_in'), { 'set-cookie': sessionCookie(id) }), 'ok');
+const signedIn = (id: string, remember: boolean): Ending => ending(json(200, step('signed_in'), { 'set-cookie': sessionCookie(id, remember) }), 'ok');
 const wrongPassword = (): UiAnswer => json(400, { error: 'wrong_password' });
 
 /** One for the service: it makes the hash made at start, again when its last attempt rejected, and keeps when it last deleted expired rows. */
@@ -108,17 +118,19 @@ export function createPasswordAuth(deps: PasswordAuthDeps): PasswordAuth {
     return refused();
   }
 
-  /** Rule 6: on the transaction's `tx`, a session of twelve hours and the last sign-in; the session id. */
-  async function openSession(tx: Db, accountId: number, name: string, now: number): Promise<string> {
+  /** Rule 6: on the transaction's `tx`, a session of twelve hours, or 30 days when asked, and the last sign-in; the session id. */
+  async function openSession(tx: Db, accountId: number, name: string, now: number, remember: boolean): Promise<string> {
     const id = random();
-    await createSession(tx, { idHash: hashOf(id), login: name, via: 'password', accountId, at: iso(now), expiresAt: iso(now + SESSION_MS) });
+    await createSession(tx, { idHash: hashOf(id), login: name, via: 'password', accountId, at: iso(now), expiresAt: iso(now + sessionMs(remember)) });
     await signedInAt(tx, accountId, iso(now));
     return id;
   }
 
   async function signIn(body: Record<string, unknown>): Promise<Ending> {
-    const given = fieldsOf(body, ['name', 'password']);
-    if (given === null) return badRequest('bad_request');
+    const asked = rememberOf(body);
+    const given = asked === null ? null : fieldsOf(asked.rest, ['name', 'password']);
+    if (asked === null || given === null) return badRequest('bad_request');
+    const { remember } = asked;
     try {
       // First the hash made at start: while it cannot be made, every name fails alike, before anything is read.
       const start = await startHash();
@@ -140,17 +152,19 @@ export function createPasswordAuth(deps: PasswordAuthDeps): PasswordAuth {
       // Call 17: the guarded right try first; a hash changed, or a wait begun, meanwhile writes nothing and makes no session.
       const id = await deps.db.transaction(async (tx) => {
         if (!(await rightTry(tx, row.id, hash, iso(now)))) return null;
-        return openSession(tx, row.id, name, now);
+        return openSession(tx, row.id, name, now, remember);
       });
-      return id === null ? refused() : signedIn(id);
+      return id === null ? refused() : signedIn(id, remember);
     } catch (error) {
       return ending(json(500, { error: 'internal_error' }), 'failed', codeOf(error));
     }
   }
 
   async function firstPassword(body: Record<string, unknown>): Promise<Ending> {
-    const given = fieldsOf(body, ['name', 'oneTimePassword', 'password']);
-    if (given === null) return badRequest('bad_request');
+    const asked = rememberOf(body);
+    const given = asked === null ? null : fieldsOf(asked.rest, ['name', 'oneTimePassword', 'password']);
+    if (asked === null || given === null) return badRequest('bad_request');
+    const { remember } = asked;
     if (!passwordLengthOk(given.password)) return badRequest('password_length');
     if (given.password === given.oneTimePassword) return badRequest('same_password');
     try {
@@ -175,11 +189,11 @@ export function createPasswordAuth(deps: PasswordAuthDeps): PasswordAuth {
       const id = await deps.db.transaction(async (tx) => {
         if (!(await setOwnPassword(tx, row.id, chosen, hash, iso(now)))) return null;
         await recordChange(tx, { at: iso(now), by: 'password', byName: name, change: 'password_changed', kind: 'password', name, role: row.role });
-        return openSession(tx, row.id, name, now);
+        return openSession(tx, row.id, name, now, remember);
       });
       if (id === null) return refused();
       deps.log({ event: 'ui_account', change: 'password_changed', role: row.role });
-      return signedIn(id);
+      return signedIn(id, remember);
     } catch (error) {
       return ending(json(500, { error: 'internal_error' }), 'failed', codeOf(error));
     }

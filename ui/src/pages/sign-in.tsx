@@ -2,7 +2,8 @@
 // turns the card into the choice of a password, sent with it again to sign in; GitHub's way in below, only while the service
 // says GitHub sign-in is on, and first, above the password form, while it says anyone may sign in. The one-time password
 // lives in this page's memory only, with the name it was given for, until it is chosen over, Cancel forgets it, or the
-// service says it can no longer work; no password, one-time password or name is written anywhere else.
+// service says it can no longer work; no password, one-time password or name is written anywhere else. One box asks for a
+// session of 30 days, by whichever way in: it sits above the first button the page shows.
 import { Fragment, useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { RequestFailed } from '../api.ts';
@@ -84,6 +85,8 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
   const [chosen, setChosen] = useState('');
   const [again, setAgain] = useState('');
   const [sending, setSending] = useState(false);
+  // Keep me signed in: sent with the password, the first password and GitHub's start.
+  const [remember, setRemember] = useState(false);
   // What the page said last, which replaces the reason GitHub sent back; null until it says anything.
   const [said, setSaid] = useState<{ text: string | null } | null>(null);
 
@@ -117,7 +120,7 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
     setSending(true);
     setSaid({ text: null });
     try {
-      const answer = await api.passwordSignIn(typed.name, typed.password);
+      const answer = await api.passwordSignIn(typed.name, typed.password, remember);
       // Signed in, the page stays as it is until the app reads who is signed in.
       if (answer.next === 'signed_in') return onSignedIn();
       if (answer.next !== 'choose_password') return refuse(FAILED);
@@ -140,7 +143,7 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
     setSending(true);
     setSaid({ text: null });
     try {
-      const answer = await api.firstPassword(choice.name, choice.oneTimePassword, chosen);
+      const answer = await api.firstPassword(choice.name, choice.oneTimePassword, chosen, remember);
       if (answer.next === 'signed_in') return onSignedIn();
       refuse(FAILED);
     } catch (failure) {
@@ -172,8 +175,14 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
   // With sign-in open to anyone, GitHub's way in is the one to take: the primary button, and the password form's a plain one.
   const githubLink = (
     <Button asChild variant={open ? 'primary' : 'default'} className="self-start">
-      <a href="/api/auth/start">Sign in with GitHub</a>
+      <a href={remember ? '/api/auth/start?remember=1' : '/api/auth/start'}>Sign in with GitHub</a>
     </Button>
+  );
+  const keep = (
+    <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" className="size-4 accent-accent [color-scheme:var(--scheme)]" checked={remember} disabled={sending} onChange={(event) => setRemember(event.target.checked)} />
+      Keep me signed in for 30 days
+    </label>
   );
 
   return (
@@ -190,6 +199,7 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
             {byForm ? null : alertLine}
             {open ? (
               <>
+                {keep}
                 {githubLink}
                 <p className="text-sm text-muted">Or with your name and password:</p>
                 {byForm ? alertLine : null}
@@ -217,6 +227,7 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
                   onChange={(event) => setPassword(event.target.value)}
                 />
               </Field>
+              {open ? null : keep}
               <Button type="submit" variant={open ? 'default' : 'primary'} className="self-start" disabled={sending}>
                 {sending ? 'Signing in' : 'Sign in'}
               </Button>

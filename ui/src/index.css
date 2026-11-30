@@ -14,6 +14,7 @@
  * on; in the light theme the icon's green as a fill is 1.9 to 1 against white.
  */
 :root {
+  --scheme: light;   /* the color-scheme a native control is drawn in, where one opts in */
   --bg: #F5F6F6;
   --card: #FFFFFF;
   --border: #E0E3E2;
@@ -38,6 +39,7 @@
 /* A page with neither class follows the system before any script runs (call 18). */
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
+    --scheme: dark;
     --bg: #0D0F0F;
     --card: #161919;
     --border: #2B3030;
@@ -62,6 +64,7 @@
 
 /* A stored choice of dark wins on any system. */
 :root.dark {
+  --scheme: dark;
   --bg: #0D0F0F;
   --card: #161919;
   --border: #2B3030;

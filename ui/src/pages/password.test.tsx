@@ -48,13 +48,13 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['accounts']);
       return over.accounts ? over.accounts() : Promise.resolve({ now: NOW, accounts: [] });
     },
-    passwordSignIn: (name, password) => {
-      calls.push(['passwordSignIn', name, password]);
-      return over.passwordSignIn ? over.passwordSignIn(name, password) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    passwordSignIn: (name, password, remember) => {
+      calls.push(['passwordSignIn', name, password, remember]);
+      return over.passwordSignIn ? over.passwordSignIn(name, password, remember) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
-    firstPassword: (name, oneTimePassword, password) => {
-      calls.push(['firstPassword', name, oneTimePassword, password]);
-      return over.firstPassword ? over.firstPassword(name, oneTimePassword, password) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    firstPassword: (name, oneTimePassword, password, remember) => {
+      calls.push(['firstPassword', name, oneTimePassword, password, remember]);
+      return over.firstPassword ? over.firstPassword(name, oneTimePassword, password, remember) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
     changePassword: (csrf, current, password) => {
       calls.push(['changePassword', csrf, current, password]);
@@ -368,6 +368,6 @@ test('a change answered 401 shows the sign-in page', async () => {
   expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
   expect(screen.queryByRole('form', { name: 'Change password' })).toBeNull();
   expect(sent('changePassword')).toHaveLength(1);
-  // The sign-in page's own fields are empty: nothing typed on the other page reaches them.
-  expect([...document.querySelectorAll('input')].map((input) => input.value)).toEqual(['', '']);
+  // The sign-in page's own fields are empty and its box unticked: nothing typed on the other page reaches them.
+  expect([...document.querySelectorAll('input')].map((input) => (input.type === 'checkbox' ? input.checked : input.value))).toEqual(['', '', false]);
 });

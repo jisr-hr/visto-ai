@@ -55,13 +55,13 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['accounts']);
       return over.accounts ? over.accounts() : Promise.resolve({ now: NOW, accounts: [] });
     },
-    passwordSignIn: (name, password) => {
-      calls.push(['passwordSignIn', name, password]);
-      return over.passwordSignIn ? over.passwordSignIn(name, password) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    passwordSignIn: (name, password, remember) => {
+      calls.push(['passwordSignIn', name, password, remember]);
+      return over.passwordSignIn ? over.passwordSignIn(name, password, remember) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
-    firstPassword: (name, oneTimePassword, password) => {
-      calls.push(['firstPassword', name, oneTimePassword, password]);
-      return over.firstPassword ? over.firstPassword(name, oneTimePassword, password) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    firstPassword: (name, oneTimePassword, password, remember) => {
+      calls.push(['firstPassword', name, oneTimePassword, password, remember]);
+      return over.firstPassword ? over.firstPassword(name, oneTimePassword, password, remember) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
     changePassword: (csrf, current, password) => {
       calls.push(['changePassword', csrf, current, password]);
@@ -275,10 +275,10 @@ test('a 401 from any method of the API the pages are given shows the sign-in pag
     ['reviews', (api) => api.reviews({ repo: 'acme/shop' }), ['reviews', { repo: 'acme/shop' }]],
     ['signOut', (api) => api.signOut(ME.csrf), ['signOut', ME.csrf]],
     ['ways', (api) => api.ways(), ['ways']],
-    ['passwordSignIn', (api) => api.passwordSignIn('octo-admin', 'a long password of mine'), ['passwordSignIn', 'octo-admin', 'a long password of mine']],
+    ['passwordSignIn', (api) => api.passwordSignIn('octo-admin', 'a long password of mine', true), ['passwordSignIn', 'octo-admin', 'a long password of mine', true]],
     [
-      'firstPassword', (api) => api.firstPassword('octo-new', 'k7m2q9xh4wz8r3bt6pn5', 'a long password of mine'),
-      ['firstPassword', 'octo-new', 'k7m2q9xh4wz8r3bt6pn5', 'a long password of mine'],
+      'firstPassword', (api) => api.firstPassword('octo-new', 'k7m2q9xh4wz8r3bt6pn5', 'a long password of mine', true),
+      ['firstPassword', 'octo-new', 'k7m2q9xh4wz8r3bt6pn5', 'a long password of mine', true],
     ],
     [
       'changePassword', (api) => api.changePassword(ME.csrf, 'a long password of mine', 'another long password'),
@@ -434,8 +434,8 @@ test('the new requests send JSON with their method, path and body, and a change 
     jsonOf(201, oneTime), jsonOf(200, { account: { ...account, role: 'admin' } }), jsonOf(200, oneTime), empty,
   );
   expect(await api.ways()).toEqual({ github: false });
-  expect(await api.passwordSignIn('octo-admin', 'a long password of mine')).toEqual({ next: 'choose_password' });
-  expect(await api.firstPassword('octo-new', 'k7m2q9xh4wz8r3bt6pn5', 'a long password of mine')).toEqual({ next: 'signed_in' });
+  expect(await api.passwordSignIn('octo-admin', 'a long password of mine', true)).toEqual({ next: 'choose_password' });
+  expect(await api.firstPassword('octo-new', 'k7m2q9xh4wz8r3bt6pn5', 'a long password of mine', false)).toEqual({ next: 'signed_in' });
   await expect(api.changePassword(ME.csrf, 'a long password of mine', 'another long password')).resolves.toBeUndefined();
   expect(await api.accounts()).toEqual(accounts);
   expect(await api.makeAccount(ME.csrf, 'octo-viewer', 'viewer')).toEqual(oneTime);
@@ -445,8 +445,8 @@ test('the new requests send JSON with their method, path and body, and a change 
   expect(bodiesRead).toEqual([]);
   expect(seen).toStrictEqual([
     ['/api/auth/ways', get],
-    ['/api/auth/password', post({ name: 'octo-admin', password: 'a long password of mine' })],
-    ['/api/auth/first-password', post({ name: 'octo-new', oneTimePassword: 'k7m2q9xh4wz8r3bt6pn5', password: 'a long password of mine' })],
+    ['/api/auth/password', post({ name: 'octo-admin', password: 'a long password of mine', remember: true })],
+    ['/api/auth/first-password', post({ name: 'octo-new', oneTimePassword: 'k7m2q9xh4wz8r3bt6pn5', password: 'a long password of mine', remember: false })],
     ['/api/me/password', change({ current: 'a long password of mine', password: 'another long password' })],
     ['/api/accounts', get],
     ['/api/accounts/new', change({ name: 'octo-viewer', role: 'viewer' })],
@@ -455,7 +455,7 @@ test('the new requests send JSON with their method, path and body, and a change 
     ['/api/accounts/remove', change({ id: 3 })],
   ]);
   // The exact text sent, key by key in its order.
-  expect(seen[2]?.[1]?.body).toBe('{"name":"octo-new","oneTimePassword":"k7m2q9xh4wz8r3bt6pn5","password":"a long password of mine"}');
+  expect(seen[2]?.[1]?.body).toBe('{"name":"octo-new","oneTimePassword":"k7m2q9xh4wz8r3bt6pn5","password":"a long password of mine","remember":false}');
 
   // A refusal carries its status and code; an ok answer that is not JSON is unreadable; no answer is the network.
   const refused = async (sending: () => Promise<unknown>, status: number, code: string) => {
@@ -468,11 +468,11 @@ test('the new requests send JSON with their method, path and body, and a change 
   answers.push(jsonOf(409, { error: 'last_admin' }));
   await refused(() => api.setRole(ME.csrf, 1, 'viewer'), 409, 'last_admin');
   answers.push(jsonOf(401, { error: 'refused' }));
-  await refused(() => api.passwordSignIn('octo-admin', 'another long password'), 401, 'refused');
+  await refused(() => api.passwordSignIn('octo-admin', 'another long password', false), 401, 'refused');
   answers.push(jsonOf(400, { error: 'wrong_password' }));
   await refused(() => api.changePassword(ME.csrf, 'another long password', 'a long password of mine'), 400, 'wrong_password');
   answers.push(() => new Response('busy', { status: 503 }));
-  await refused(() => api.firstPassword('octo-new', 'k7m2q9xh4wz8r3bt6pn5', 'a long password of mine'), 503, 'unknown');
+  await refused(() => api.firstPassword('octo-new', 'k7m2q9xh4wz8r3bt6pn5', 'a long password of mine', false), 503, 'unknown');
   answers.push(() => new Response('<html>', { status: 201 }));
   await refused(() => api.makeAccount(ME.csrf, 'octo-viewer', 'viewer'), 201, 'unreadable');
   await refused(() => api.ways(), 0, 'network');
@@ -499,7 +499,7 @@ test('a password sign-in reads who is signed in again and opens the page, and a 
   expect(window.location.pathname).toBe('/ui/');
   expect(calls.filter(([name]) => name === 'me')).toHaveLength(2);
   expect(calls.filter(([name]) => name === 'passwordSignIn')).toEqual([
-    ['passwordSignIn', 'octo-admin', 'another long password'], ['passwordSignIn', 'octo-admin', 'a long password of mine'],
+    ['passwordSignIn', 'octo-admin', 'another long password', false], ['passwordSignIn', 'octo-admin', 'a long password of mine', false],
   ]);
 });
 
