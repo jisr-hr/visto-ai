@@ -31,7 +31,7 @@ import { createFeedback } from './shell/feedback.ts';
 import type { RequestLike, ResponseLike } from './shell/http.ts';
 import { startSettings } from './shell/settings.ts';
 import type { Settings } from './shell/settings.ts';
-import { loadUiFiles } from './ui/files.ts';
+import { loadUiFiles, withPublicUrl } from './ui/files.ts';
 
 // Node's default lets a caller take five minutes to send a request, and each such caller holds one of the 20 places.
 export const REQUEST_TIMEOUT_MS = 30_000;
@@ -328,7 +328,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       const uiConfig = config.ui;
       const ui = uiConfig === undefined ? undefined : {
         signIn: githubSignInOn(uiConfig) ? createGithubSignIn({ clientId: uiConfig.clientId, clientSecret: uiConfig.clientSecret, auth, fetch: github }) : null,
-        files: loadUiFiles(join(import.meta.dirname, '..', 'ui', 'dist')),
+        files: withPublicUrl(loadUiFiles(join(import.meta.dirname, '..', 'ui', 'dist')), uiConfig.publicUrl),
       };
       // The database object is made before the modules, so the function a module reports feedback through exists when
       // it is set up; it connects when first used, and the service migrates it once it has started.

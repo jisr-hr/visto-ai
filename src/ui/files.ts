@@ -65,6 +65,20 @@ export function loadUiFiles(dir: string): UiFiles {
   return files;
 }
 
+const ESCAPES: Readonly<Record<string, string>> = { '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' };
+
+/**
+ * The files with the page's %PUBLIC_URL% filled with the deployment's address, written for an attribute: a link preview's image
+ * must be named by its full address, and the page is the same for every deployment. No other file changes.
+ */
+export function withPublicUrl(files: UiFiles, publicUrl: string): UiFiles {
+  const index = files.get(INDEX);
+  if (index === undefined) return files;
+  const address = publicUrl.replace(/[&"'<>]/g, (c) => ESCAPES[c]!);
+  const body = Buffer.from(index.body.toString('utf8').replaceAll('%PUBLIC_URL%', address));
+  return new Map([...files].map(([path, file]): [string, UiFile] => [path, path === INDEX ? { body, type: index.type } : file]));
+}
+
 function served(file: UiFile, cache: string): UiAnswer {
   return { status: 200, headers: { 'content-type': file.type, 'cache-control': cache, ...SECURITY_HEADERS }, body: file.body };
 }

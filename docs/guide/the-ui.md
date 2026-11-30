@@ -16,7 +16,7 @@ ui:
   publicUrl: https://visto.example.test
 ```
 
-`ui.publicUrl` is an `https` address with no path, query or user name; `http://localhost` and `http://127.0.0.1`, with or without a port, are accepted for a try on one machine. With `ui.publicUrl` alone, password sign-in is the only way in and no client id or secret is needed. With no `ui` block, or one that writes none of `publicUrl`, `accounts`, `team` and `openSignIn: true`, the UI is off and `/`, `/ui/` and `/api/` answer 404 `not_found`.
+The page also names its link preview image by this address, so a link to the UI shared in a chat or a post shows what the UI is for. `ui.publicUrl` is an `https` address with no path, query or user name; `http://localhost` and `http://127.0.0.1`, with or without a port, are accepted for a try on one machine. With `ui.publicUrl` alone, password sign-in is the only way in and no client id or secret is needed. With no `ui` block, or one that writes none of `publicUrl`, `accounts`, `team` and `openSignIn: true`, the UI is off and `/`, `/ui/` and `/api/` answer 404 `not_found`.
 
 **A new database has no account**, so nobody can sign in until you make the first admin.
 
