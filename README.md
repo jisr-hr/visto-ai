@@ -39,7 +39,7 @@ Reviewers read only what is risky. Low-risk pull requests can be approved automa
 
 **[demo.visto-ai.com](https://demo.visto-ai.com)** runs Visto AI on every pull request of this repository, on a free model. Sign in with any GitHub account and look around as a viewer: the overview, the activity, every review with its scores and findings, the repositories and the memory.
 
-**Try it on your own change.** Fork this repository and open a pull request (not a draft). The review starts as soon as it is opened: watch it move through its stages under **In review now** on the demo's Activity page, then read it on your pull request, usually within a few minutes. Push again and it reviews the new commits. A pull request from a fork is never approved automatically.
+**Try it on your own change.** Open a pull request to this repository (not a draft): the demo reviews only pull requests opened here, not ones inside a fork. The quickest way is to edit any file on GitHub: it makes the fork for you and offers the pull request. The review starts as soon as it is opened: watch it move through its stages under **In review now** on the demo's Activity page, then read it on your pull request, usually within a few minutes. Push again and it reviews the new commits. A pull request from a fork is never approved automatically.
 
 The same reviews are on GitHub, where developers see them: [#63](https://github.com/visto-ai/visto-ai/pull/63) was approved automatically, and [#61](https://github.com/visto-ai/visto-ai/pull/61) had two blocks sent to a person and two findings on their lines.
 
