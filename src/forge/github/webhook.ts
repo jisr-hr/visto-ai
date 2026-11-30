@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { ForgeEvent, WebhookReader, WebhookReading } from '../types.ts';
+import type { ForgeEvent, RepoVisibility, WebhookReader, WebhookReading } from '../types.ts';
 import { eventOf, MAX_ID_CHARS } from './events.ts';
 import { isObject } from './http.ts';
 
@@ -15,9 +15,14 @@ const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v !== '';
 /** An event of a repository GitHub does not mark public, read as ignored when the reader takes public repositories only. */
 const PRIVATE: ForgeEvent = { kind: 'ignored', reason: 'private_repository' };
 
-/** Whether GitHub marks the payload's repository public: its `private` is exactly false. A payload with none is not. */
-function isPublic(payload: unknown): boolean {
-  return isObject(payload) && isObject(payload.repository) && payload.repository.private === false;
+/**
+ * How GitHub marks the payload's repository: public only when its `private` is exactly false, internal when its `visibility` says
+ * so, and private otherwise, so a repository that does not say is never read as public. Absent when the payload names none.
+ */
+function visibilityOf(payload: unknown): RepoVisibility | undefined {
+  if (!isObject(payload) || !isObject(payload.repository)) return undefined;
+  if (payload.repository.private === false) return 'public';
+  return payload.repository.visibility === 'internal' ? 'internal' : 'private';
 }
 
 /** `publicOnly` (open sign-in): every event read as something to handle, of a repository not marked public, reads as ignored. */
@@ -38,10 +43,12 @@ export function createGithubWebhookReader(secret: string, opts: { publicOnly?: b
       if (!nonEmpty(name)) return { ok: false, reason: 'no_event_name' };
       const action = isObject(payload) && typeof payload.action === 'string' ? payload.action : null;
       const event = eventOf(name, payload);
-      if (opts.publicOnly === true && event.kind !== 'ping' && event.kind !== 'ignored' && !isPublic(payload)) {
-        return { ok: true, delivery, name, action, event: PRIVATE };
+      const visibility = visibilityOf(payload);
+      const marked = visibility === undefined ? {} : { visibility };
+      if (opts.publicOnly === true && event.kind !== 'ping' && event.kind !== 'ignored' && visibility !== 'public') {
+        return { ok: true, delivery, name, action, event: PRIVATE, ...marked };
       }
-      return { ok: true, delivery, name, action, event };
+      return { ok: true, delivery, name, action, event, ...marked };
     },
   };
 }

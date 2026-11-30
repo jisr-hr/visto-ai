@@ -72,9 +72,12 @@ test('pull_request without installation, and a bot author', () => {
 
 test('review', () => {
   assert.deepEqual(eventOf('pull_request_review', reviewPayload()), {
-    kind: 'review', ref,
+    kind: 'review', ref, installation: null,
     review: { id: '11', author: 'octo-dev', authorIsBot: false, association: 'member', state: 'approved', commit: 'abc123', at: TI, body: 'ok' },
   });
+  // The installation it came through, as a comment's, so the person's access can be asked with its token.
+  const through = eventOf('pull_request_review', { ...reviewPayload(), installation: { id: 99 } });
+  assert.equal(through.kind === 'review' && through.installation, '99');
   assert.deepEqual(eventOf('pull_request_review', reviewPayload({}, 'dismissed')), { kind: 'review_dismissed', ref, installation: null, review: '11' });
   assert.deepEqual(eventOf('pull_request_review', reviewPayload({ state: 'pending' })), { kind: 'ignored', reason: 'unknown_action' });
 });

@@ -5,7 +5,7 @@ import { askGate, askWithdraw, enqueueJob } from '../db/jobs.ts';
 import { getPullRequest, savePullRequest } from '../db/pull-requests.ts';
 import { recordDelivery } from '../db/deliveries.ts';
 import type { Db } from '../db/types.ts';
-import type { PullRequestRef, WebhookReader } from '../forge/types.ts';
+import type { ForgeEvent, PullRequestRef, WebhookReader, WebhookReading, WriteAccess } from '../forge/types.ts';
 import { gatingOf } from '../gate/gating.ts';
 import { captureOf } from './capture.ts';
 import { commandOf, mayCommand } from './commands.ts';
@@ -13,6 +13,8 @@ import { triggerOf } from './triggers.ts';
 
 /** How long a thread event or a reply waits for the next one before the check is looked at. */
 export const GATE_SETTLE_MS = 3_000;
+/** How long a delivery waits for the git service to say whether a person may write; past it the association stays as reported. */
+export const WRITE_ACCESS_WAIT_MS = 5_000;
 
 export interface HttpAnswer { status: number; body: string }
 export interface ReceiveDeps {
@@ -26,6 +28,49 @@ export interface ReceiveDeps {
   appId: string;
   /** Called after the commit, once for a delivery that stored an inline comment by a person, or a pull request event whose action is `closed`; absent when learning is off. */
   onLearn?: () => void;
+  /** Asked whether a person reported with no association may write to a repository others read (withWriteAccess); absent: never asked. */
+  writeAccess?: WriteAccess;
+  /** How long the answer is waited for; absent reads as WRITE_ACCESS_WAIT_MS. */
+  writeAccessWaitMs?: number;
+}
+
+type Read = Extract<WebhookReading, { ok: true }>;
+
+/**
+ * The event, with a person who may write to the repository read as a collaborator. On reviews and review comments GitHub reports no
+ * association for an organization member who keeps the membership private. The reader counts such a person as having access on a
+ * private repository, where only people with access write; on a public or an internal one, which others read too, only GitHub can
+ * say, so it is asked for each review or comment by a person reported with none. Nothing is asked of a bot, of an event that names
+ * no installation, or when the reading does not give the repository's visibility. A failure or a wait past the limit leaves the
+ * association as reported, so no one is counted as having access who was not; it is logged, and the delivery goes on.
+ */
+async function withWriteAccess(deps: ReceiveDeps, reading: Read, log: (entry: Record<string, unknown>) => void): Promise<ForgeEvent> {
+  const event = reading.event;
+  const ask = deps.writeAccess;
+  if (ask === undefined || (reading.visibility !== 'public' && reading.visibility !== 'internal')) return event;
+  if (event.kind !== 'review' && event.kind !== 'inline_comment' && event.kind !== 'general_comment') return event;
+  const person = event.kind === 'review' ? event.review : event.comment;
+  const installation = event.installation ?? null;
+  if (person.association !== 'none' || person.authorIsBot || installation === null) return event;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<'late'>((done) => { timer = setTimeout(() => { done('late'); }, deps.writeAccessWaitMs ?? WRITE_ACCESS_WAIT_MS); });
+  let answer: boolean | 'late';
+  try {
+    answer = await Promise.race([ask(event.ref, person.author, installation), late]);
+  } catch (err) {
+    log({ event: 'write_access', delivery: reading.delivery, outcome: 'failed', ...describe(err) });
+    return event;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (answer === 'late') {
+    log({ event: 'write_access', delivery: reading.delivery, outcome: 'late' });
+    return event;
+  }
+  if (!answer) return event;
+  if (event.kind === 'review') return { ...event, review: { ...event.review, association: 'collaborator' } };
+  if (event.kind === 'inline_comment') return { ...event, comment: { ...event.comment, association: 'collaborator' } };
+  return { ...event, comment: { ...event.comment, association: 'collaborator' } };
 }
 
 /** job: the review job; gate: a gate job was stored or took this delivery's time; withdraw: a withdraw job was asked for. */
@@ -60,15 +105,24 @@ export async function receive(
   };
   let who = NOBODY;
   try {
-    const reading = deps.reader.read(headers, body);
-    if (!reading.ok) {
-      note(NOBODY, 'rejected', reading.reason);
-      return reading.reason === 'bad_signature'
+    const read = deps.reader.read(headers, body);
+    if (!read.ok) {
+      note(NOBODY, 'rejected', read.reason);
+      return read.reason === 'bad_signature'
         ? { status: 401, body: 'invalid_signature' }
-        : { status: 400, body: reading.reason };
+        : { status: 400, body: read.reason };
     }
-    who = { delivery: reading.delivery, name: reading.name, action: reading.action };
+    who = { delivery: read.delivery, name: read.name, action: read.action };
+    const say = (entry: Record<string, unknown>): void => {
+      try {
+        deps.log(entry);
+      } catch {
+        // a logger that fails changes nothing
+      }
+    };
+    // The time it arrived, read before any wait. The access is asked before the transaction opens, so no wait on the git service holds it.
     const receivedAt = deps.clock();
+    const reading: Read = { ...read, event: await withWriteAccess(deps, read, say) };
     const capture = captureOf(reading.event, reading.delivery, receivedAt);
     let stored: Queued | null;
     try {

@@ -23,6 +23,7 @@ import { createGithubHookDeliveries } from './forge/github/hook-deliveries.ts';
 import { githubCommentUrl, githubLineUrl, githubPullRequestUrl, githubReviewUrl } from './forge/github/links.ts';
 import { createGithubSignIn } from './forge/github/sign-in.ts';
 import { createGithubWebhookReader } from './forge/github/webhook.ts';
+import { createGithubWriteAccess } from './forge/github/write-access.ts';
 import { createGithubWriter } from './forge/github/writer.ts';
 import { createMcpServers } from './mcp/client.ts';
 import { startService } from './service.ts';
@@ -319,6 +320,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       // With open sign-in, anyone may read what is stored: no event of a repository that is not public is.
       const reader = createGithubWebhookReader(config.app.webhookSecret, { publicOnly: config.ui?.openSignIn === true });
       const forge = createGithubAccess({ auth, fetch: github });
+      const writeAccess = createGithubWriteAccess({ auth, fetch: github, clock });
       const hooks = createGithubHookDeliveries({ auth, fetch: github });
       const writer = createGithubWriter({ auth, info, fetch: github });
       const checks = createGithubChecks({ auth, appId: config.app.id, fetch: github });
@@ -374,6 +376,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
         // Taken above; the service releases it when it stops or fails.
         takeLock: () => Promise.resolve(lock),
         forge,
+        writeAccess,
         hooks,
         appInfo: info,
         writer,

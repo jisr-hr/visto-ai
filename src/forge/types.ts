@@ -45,6 +45,14 @@ export interface HookDeliveries {
 
 export type Association = 'owner' | 'member' | 'collaborator' | 'none';
 export interface RepoRef { owner: string; repo: string }
+/** Who may read a repository, as the git service marks it: anyone, its people only, or every member of the enterprise. */
+export type RepoVisibility = 'public' | 'private' | 'internal';
+/**
+ * Whether a person may write to the repository, as the git service says now: the person's permission there is write or more.
+ * Read is never enough, as everyone reads a public repository and every member of the enterprise an internal one. A login the
+ * git service does not know is false. Rejects with a short code.
+ */
+export type WriteAccess = (repo: RepoRef, login: string, installation: string) => Promise<boolean>;
 export interface MergedPullRequest {
   number: number; title: string; description: string; author: string; authorIsBot: boolean;
   baseBranch: string; headBranch: string; baseSha: string; headSha: string; mergedAt: string;
@@ -91,8 +99,8 @@ export type PullRequestAction = 'opened' | 'reopened' | 'ready_for_review' | 'sy
 export type ForgeEvent =
   | { kind: 'ping' }
   | { kind: 'pull_request'; action: PullRequestAction; facts: PullRequestFacts }
-  | { kind: 'review'; ref: PullRequestRef; review: HumanReview }
   // installation: the app installation the event came through, when the event names one (a gate job asked by it carries it)
+  | { kind: 'review'; ref: PullRequestRef; installation?: string | null; review: HumanReview }
   | { kind: 'inline_comment'; ref: PullRequestRef; installation?: string | null; comment: HumanInlineComment }
   | { kind: 'general_comment'; ref: PullRequestRef; installation: string | null; comment: GeneralComment }
   | { kind: 'thread'; ref: PullRequestRef; installation?: string | null; action: 'resolved' | 'unresolved'; thread: string; rootComment: string | null; actor: string; actorIsBot: boolean }
@@ -102,7 +110,8 @@ export type ForgeEvent =
   | { kind: 'ignored'; reason: 'unknown_event' | 'unknown_action' | 'not_a_pull_request' | 'malformed' | 'private_repository' };
 export type WebhookReading =
   | { ok: false; reason: 'bad_signature' | 'not_json' | 'no_delivery_id' | 'no_event_name' }
-  | { ok: true; delivery: string; name: string; action: string | null; event: ForgeEvent };
+  // visibility: how the git service marks the payload's repository; absent when the payload names none
+  | { ok: true; delivery: string; name: string; action: string | null; event: ForgeEvent; visibility?: RepoVisibility };
 export interface WebhookReader {
   /** `headers`: the request's headers, names in lower case. `body`: the bytes as received. */
   read(headers: Record<string, string | undefined>, body: Buffer): WebhookReading;

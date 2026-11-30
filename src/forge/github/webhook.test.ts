@@ -81,6 +81,23 @@ test('a delivery id longer than MAX_ID_CHARS is no_delivery_id', () => {
   assert.equal(got.ok && got.delivery, 'd'.repeat(MAX_ID_CHARS));
 });
 
+test("a reading gives its repository's visibility: public only when private is exactly false, internal when visibility says so, absent with no repository", () => {
+  const read = (payload: unknown) => {
+    const body = Buffer.from(JSON.stringify(payload));
+    const got = reader.read(headers(body, { 'x-github-event': 'issue_comment' }), body);
+    assert.ok(got.ok);
+    return got.visibility;
+  };
+  const repo = { name: 'shop', owner: { login: 'acme' } };
+  assert.equal(read({ action: 'created', repository: { ...repo, private: false, visibility: 'public' } }), 'public');
+  assert.equal(read({ action: 'created', repository: { ...repo, private: true, visibility: 'private' } }), 'private');
+  assert.equal(read({ action: 'created', repository: { ...repo, private: true, visibility: 'internal' } }), 'internal');
+  assert.equal(read({ action: 'created', repository: repo }), 'private');
+  assert.equal(read({ action: 'created', repository: { ...repo, private: 'false' } }), 'private');
+  assert.equal(read({ action: 'created' }), undefined);
+  assert.equal(read({ zen: 'x' }), undefined);
+});
+
 test('with publicOnly an event of a repository not marked public reads as ignored private_repository; a ping and a public one read as before', () => {
   const open = createGithubWebhookReader(secret, { publicOnly: true });
   const comment = (repository: unknown) => ({
@@ -91,7 +108,9 @@ test('with publicOnly an event of a repository not marked public reads as ignore
     const body = Buffer.from(JSON.stringify(payload));
     return r.read(headers(body, { 'x-github-event': name }), body);
   };
-  const ignored = { ok: true, delivery: 'd-1', name: 'issue_comment', action: 'created', event: { kind: 'ignored', reason: 'private_repository' } };
+  const ignored = {
+    ok: true, delivery: 'd-1', name: 'issue_comment', action: 'created', event: { kind: 'ignored', reason: 'private_repository' }, visibility: 'private',
+  };
   for (const repository of [
     { name: 'shop', owner: { login: 'acme' }, private: true },
     { name: 'shop', owner: { login: 'acme' } },
@@ -99,8 +118,11 @@ test('with publicOnly an event of a repository not marked public reads as ignore
   ]) {
     assert.deepEqual(read(open, comment(repository)), ignored, JSON.stringify(repository));
   }
-  // With no repository at all the event is malformed already, and stays so.
-  assert.deepEqual(read(open, comment(undefined)), { ...ignored, event: { kind: 'ignored', reason: 'malformed' } });
+  assert.deepEqual(read(open, comment({ name: 'shop', owner: { login: 'acme' }, private: true, visibility: 'internal' })), { ...ignored, visibility: 'internal' });
+  // With no repository at all the event is malformed already, and stays so, with no visibility.
+  assert.deepEqual(read(open, comment(undefined)), {
+    ok: true, delivery: 'd-1', name: 'issue_comment', action: 'created', event: { kind: 'ignored', reason: 'malformed' },
+  });
   const pub = comment({ name: 'shop', owner: { login: 'acme' }, private: false });
   assert.deepEqual(read(open, pub), read(reader, pub));
   assert.equal((read(open, pub) as { event: { kind: string } }).event.kind, 'general_comment');
