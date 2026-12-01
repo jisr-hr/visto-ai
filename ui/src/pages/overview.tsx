@@ -106,14 +106,33 @@ function Legend({ tone, children }: { tone: string; children: string }) {
 /** A part's height: its count over the window's busiest day, as a percent. */
 const height = (count: number, most: number): string => `${(count / most) * 100}%`;
 
+function TipRow({ tone, label, value }: { tone: string; label: string; value: number }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className={`size-2 shrink-0 rounded-[2px] ${tone}`} />
+      <span className="grow text-muted">{label}</span>
+      <span className="font-semibold tabular-nums">{count(value)}</span>
+    </div>
+  );
+}
+
+/** Where the hovered day's card sits: beside its column, on the side with more room, so it never hides the column. */
+function tipPlace(index: number, length: number): { left?: string; right?: string } {
+  if (index < length / 2) return { left: `calc(${((index + 1) / length) * 100}% + 8px)` };
+  return { right: `calc(${((length - index) / length) * 100}% + 8px)` };
+}
+
 function PerDay({ overview }: { overview: Overview }) {
   const { perDay, days } = overview;
+  const [shown, setShown] = useState<number | null>(null);
   const totals = perDay.map((day) => day.published + day.failed + day.other);
   const most = Math.max(1, ...totals);
   const least = totals.length === 0 ? 0 : Math.min(...totals);
   const anyOther = perDay.some((day) => day.other > 0);
   const middle = perDay[Math.floor(perDay.length / 2)];
   const first = perDay[0];
+  const hovered = shown === null ? undefined : perDay[shown];
+  const place = shown === null ? null : tipPlace(shown, perDay.length);
   return (
     <Card className="flex min-w-0 grow-[2] basis-[520px] flex-col gap-4 p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -124,22 +143,40 @@ function PerDay({ overview }: { overview: Overview }) {
           <Legend tone="bg-bad">Failed</Legend>
         </div>
       </div>
-      <div
-        role="img"
-        aria-label={`Reviews per day over the last ${days} days, between ${least} and ${Math.max(0, ...totals)} a day`}
-        className="flex h-[180px] items-end gap-[5px] border-b border-border pt-2"
-      >
-        {perDay.map((day) => (
+      <div className="relative" onMouseLeave={() => setShown(null)}>
+        <div
+          role="img"
+          aria-label={`Reviews per day over the last ${days} days, between ${least} and ${Math.max(0, ...totals)} a day`}
+          className="flex h-[180px] items-end gap-[5px] border-b border-border pt-2"
+        >
+          {perDay.map((day, index) => (
+            <div
+              key={day.day}
+              onMouseEnter={() => setShown(index)}
+              className={`flex h-full flex-1 flex-col justify-end gap-0.5 rounded-t-[4px] ${shown === index ? 'bg-subtle' : ''}`.trim()}
+            >
+              {day.failed > 0 ? <div className="rounded-[3px] bg-bad" style={{ height: height(day.failed, most) }} /> : null}
+              {day.other > 0 ? <div className="rounded-[3px] bg-muted" style={{ height: height(day.other, most) }} /> : null}
+              {day.published > 0 ? <div className="rounded-t-[4px] rounded-b-[2px] bg-accent opacity-90" style={{ height: height(day.published, most) }} /> : null}
+            </div>
+          ))}
+        </div>
+        {hovered === undefined || place === null ? null : (
           <div
-            key={day.day}
-            title={`${shortDay(day.day)}: ${day.published} published, ${day.other} dry run or not posted, ${day.failed} failed, ${dollars(day.cost)} spent`}
-            className="flex h-full flex-1 flex-col justify-end gap-0.5"
+            role="tooltip"
+            style={place}
+            className={`pointer-events-none absolute top-0 z-10 flex w-[210px] flex-col gap-1.5 rounded-[10px] border border-border bg-card p-3 text-xs shadow-card`}
           >
-            {day.failed > 0 ? <div className="rounded-[3px] bg-bad" style={{ height: height(day.failed, most) }} /> : null}
-            {day.other > 0 ? <div className="rounded-[3px] bg-muted" style={{ height: height(day.other, most) }} /> : null}
-            {day.published > 0 ? <div className="rounded-t-[4px] rounded-b-[2px] bg-accent opacity-90" style={{ height: height(day.published, most) }} /> : null}
+            <span className="text-[13px] font-semibold">{shortDay(hovered.day)}</span>
+            <TipRow tone="bg-accent" label="Published" value={hovered.published} />
+            {anyOther ? <TipRow tone="bg-muted" label="Dry run or not posted" value={hovered.other} /> : null}
+            <TipRow tone="bg-bad" label="Failed" value={hovered.failed} />
+            <div className="mt-0.5 flex justify-between border-t border-border pt-1.5 text-muted">
+              <span>{`${count(hovered.published + hovered.other + hovered.failed)} in all`}</span>
+              <span>{`${dollars(hovered.cost)} spent`}</span>
+            </div>
           </div>
-        ))}
+        )}
       </div>
       <div className="flex justify-between text-xs text-muted">
         <span>{first === undefined ? '' : shortDay(first.day)}</span>
