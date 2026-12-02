@@ -39,6 +39,8 @@ const FAILED = 'The sign-in failed.';
 // Cancel does, so that it is never sent again (each wrong try counts, and five make the account wait).
 const DEAD: ReadonlySet<string> = new Set(['refused', 'expired', 'already_chosen']);
 const HEADING = 'm-0 text-2xl font-semibold tracking-[-0.01em]';
+// A field's text is 16 pixels on a phone: Safari zooms in on a focused field under that and stays zoomed, off-centre.
+const PHONE_TEXT = 'text-base sm:text-sm';
 
 /** A text of `texts`, read as the object's own key only (a code such as `__proto__` is any other); else a failed sign-in. */
 const textOf = (texts: Readonly<Record<string, string>>, code: string): string => (Object.hasOwn(texts, code) ? texts[code] ?? FAILED : FAILED);
@@ -202,8 +204,10 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
   );
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-bg px-4 font-sans text-text">
-      <Card className="flex w-full max-w-[400px] flex-col gap-4 p-8">
+    // The height that shows (100dvh: a phone's browser bars shown take their room), not 100vh, which is taller on a phone and
+    // left the card low and the page scrolling; room above and below for a card taller than a small phone's screen.
+    <div className="flex min-h-dvh items-center justify-center bg-bg px-4 py-4 font-sans text-text">
+      <Card className="flex w-full max-w-[400px] flex-col gap-4 p-6 sm:p-8">
         <Brand />
         {/* Each step its own, by its key: no field of one is reused as a field of the other. */}
         {choice === null ? (
@@ -229,6 +233,7 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
             <form aria-label="Sign in with a password" className="flex flex-col gap-3" onSubmit={signIn}>
               <Field id="signin-name" label="Name">
                 <Input
+                  className={PHONE_TEXT}
                   id="signin-name"
                   autoComplete="username"
                   autoCapitalize="none"
@@ -240,6 +245,7 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
               </Field>
               <Field id="signin-password" label="Password">
                 <Input
+                  className={PHONE_TEXT}
                   id="signin-password"
                   type="password"
                   autoComplete="current-password"
@@ -271,6 +277,7 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
               <input type="text" className="sr-only" aria-hidden="true" autoComplete="username" readOnly tabIndex={-1} value={choice.name} />
               <Field id="signin-new" label="New password">
                 <Input
+                  className={PHONE_TEXT}
                   id="signin-new"
                   type="password"
                   autoComplete="new-password"
@@ -282,6 +289,7 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
               </Field>
               <Field id="signin-again" label="New password again">
                 <Input
+                  className={PHONE_TEXT}
                   id="signin-again"
                   type="password"
                   autoComplete="new-password"

@@ -22,6 +22,8 @@ const button =
 const primary = `${without(button, 'border-border', 'bg-card', 'text-text', 'hover:bg-subtle', 'hover:text-text')} border-accent bg-accent text-on-accent hover:bg-accent hover:text-on-accent`;
 const heading = 'm-0 text-2xl font-semibold tracking-[-0.01em]';
 const field = 'min-h-9 rounded-lg border border-border bg-card px-3 text-sm text-text';
+// On a phone a field's text is 16 pixels, so Safari does not zoom in on it; from 640 pixels it is as everywhere else.
+const phoneField = `${without(field, 'text-sm')} text-base sm:text-sm`;
 
 const REFUSED = 'The name or the password is wrong. After five wrong tries in a row, an account waits 15 minutes.';
 const EXPIRED = 'This one-time password has expired. Ask an admin for a new one.';
@@ -213,8 +215,9 @@ test('the sign-in page is a centred card with the brand, its heading, the passwo
   const title = screen.getByRole('heading', { level: 1, name: 'Sign in' });
   expect(classes(title)).toEqual(words(heading));
   const box = title.closest('[data-slot="card"]');
-  expect(classes(box)).toEqual(words(card, 'flex w-full max-w-[400px] flex-col gap-4 p-8'));
-  expect(classes(box?.parentElement)).toEqual(words('flex min-h-screen items-center justify-center bg-bg px-4 font-sans text-text'));
+  expect(classes(box)).toEqual(words(card, 'flex w-full max-w-[400px] flex-col gap-4 p-6 sm:p-8'));
+  // The height that shows (a phone's bars included), with room above and below for a card taller than the screen.
+  expect(classes(box?.parentElement)).toEqual(words('flex min-h-dvh items-center justify-center bg-bg px-4 py-4 font-sans text-text'));
   expect(screen.getByText('Visto AI').tagName).toBe('STRONG');
   expect(screen.getByText('Review service')).toBeInTheDocument();
   const line = screen.getByText('Sign in with your name and password.');
@@ -231,11 +234,11 @@ test('the sign-in page is a centred card with the brand, its heading, the passwo
   expect(name).toHaveAttribute('autocomplete', 'username');
   expect(name).toHaveAttribute('autocapitalize', 'none');
   expect(name).toHaveAttribute('spellcheck', 'false');
-  expect(classes(name)).toEqual(words(field));
+  expect(classes(name)).toEqual(words(phoneField));
   const password = within(form).getByLabelText('Password');
   expect(password).toHaveAttribute('type', 'password');
   expect(password).toHaveAttribute('autocomplete', 'current-password');
-  expect(classes(password)).toEqual(words(field));
+  expect(classes(password)).toEqual(words(phoneField));
   for (const [label, input] of [['Name', name], ['Password', password]] as const) {
     const element = within(form).getByText(label);
     expect(element.tagName).toBe('LABEL');
@@ -485,7 +488,7 @@ test('a one-time password leads to choosing a password, twice, which signs in', 
   expect(typed.map((input) => input.isConnected)).toEqual([false, false]);
   expect(classes(title)).toEqual(words(heading));
   const box = title.closest('[data-slot="card"]');
-  expect(classes(box)).toEqual(words(card, 'flex w-full max-w-[400px] flex-col gap-4 p-8'));
+  expect(classes(box)).toEqual(words(card, 'flex w-full max-w-[400px] flex-col gap-4 p-6 sm:p-8'));
   expect(screen.getByText('Visto AI').tagName).toBe('STRONG');
   const line = screen.getByText('This was a one-time password. Choose the password you will sign in with: 12 to 128 characters.');
   expect(classes(line)).toEqual(words('text-sm text-muted'));
@@ -509,7 +512,7 @@ test('a one-time password leads to choosing a password, twice, which signs in', 
   for (const [label, input] of [['New password', first], ['New password again', again]] as const) {
     expect(input).toHaveAttribute('type', 'password');
     expect(input).toHaveAttribute('autocomplete', 'new-password');
-    expect(classes(input)).toEqual(words(field));
+    expect(classes(input)).toEqual(words(phoneField));
     const element = within(form).getByText(label);
     expect(element.tagName).toBe('LABEL');
     expect(classes(element)).toEqual(words('text-sm font-medium'));
