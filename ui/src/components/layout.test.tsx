@@ -596,6 +596,13 @@ test("a guest's account area says so, and its Sign in leaves guest mode for the 
   expect(screen.queryByRole('link', { name: 'Change password' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
   expect(within(screen.getByRole('navigation', { name: 'Main' })).queryByRole('link', { name: 'Settings' })).toBeNull();
+  // An icon button as Sign out is, so the account area keeps its room: the door's frame, and an arrow going in.
+  const signIn = screen.getByRole('button', { name: 'Sign in' });
+  expect(classes(signIn)).toEqual(words(iconButton));
+  expect([...signIn.querySelectorAll('path')].map((path) => path.getAttribute('d'))).toEqual([
+    'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3', 'M10 7l5 5-5 5', 'M15 12H4',
+  ]);
+  expect(signIn.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   const user = userEvent.setup();
 
   const reads = calls.filter(([name]) => name === 'me').length;

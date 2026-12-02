@@ -11,7 +11,7 @@ import type { AppContextValue } from '../context.tsx';
 import { initials, plural } from '../format.ts';
 import { Link, navigate, useLocation } from '../router.tsx';
 import { chooseTheme, shownTheme, subscribeTheme } from '../theme.ts';
-import { ActivityIcon, BrandMark, MemoryIcon, MoonIcon, OverviewIcon, RepositoriesIcon, SettingsIcon, SignOutIcon } from './icons.tsx';
+import { ActivityIcon, BrandMark, MemoryIcon, MoonIcon, OverviewIcon, RepositoriesIcon, SettingsIcon, SignInIcon, SignOutIcon } from './icons.tsx';
 import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
 
@@ -177,8 +177,8 @@ export function Layout({
                 <MoonIcon />
               </Button>
               {me.kind === 'guest' ? (
-                <Button type="button" onClick={signOut}>
-                  Sign in
+                <Button type="button" size="icon" aria-label="Sign in" onClick={signOut}>
+                  <SignInIcon />
                 </Button>
               ) : (
                 <Button type="button" size="icon" aria-label="Sign out" onClick={signOut}>
