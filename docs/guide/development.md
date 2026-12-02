@@ -54,7 +54,7 @@ npm run dev:send-webhook -- --url http://localhost:8080/webhooks/github --secret
 
 - **Branch from `dev` and open the pull request against `dev`.** `dev` is the default branch. `main` holds releases: merging `dev` into `main` cuts a release and publishes the image.
 - **Use conventional commits** for every commit and for the pull request title: `type(scope)!: subject`, where the scope and `!` are optional and `type` is one of `feat`, `fix`, `docs`, `test`, `chore`, `refactor`, `perf`, `build`, `ci`, `style` or `revert`. A check on each pull request enforces it.
-- **The version follows the commits.** `feat` bumps the minor version, anything else the patch version. A breaking change (`!` or a `BREAKING CHANGE:` footer) bumps the major version, or the minor one while the version is below 1.0.
+- **The version follows the commits.** `feat` bumps the minor version, anything else the patch version. A breaking change (`!` or a `BREAKING CHANGE:` footer) bumps the major version. To set the version outright, put a `Release-As: X.Y.Z` line in a commit body; it must be above the last release.
 
 CI runs the root checks (lint, typecheck, tests) and the UI's (lint, typecheck, tests, build) on every pull request. Run them locally before you push.
 
