@@ -3124,3 +3124,33 @@ test('a started extension and MCP server show with the state the service stored 
   const shown = (JSON.parse(health.body) as { dependencies: Array<{ kind: string; name: string | null; status: string; parts: unknown[] }> }).dependencies;
   assert.deepEqual(shown.filter((d) => d.kind === 'extension' || d.kind === 'mcp').map((d) => [d.kind, d.name, d.status]), [['extension', 'chat', 'working'], ['mcp', 'docs', 'working']]);
 });
+
+test('with guests on a person looks without signing in through the service, and a sign-in clears the guest cookie', async () => {
+  const signIn: ForgeSignIn = {
+    authorizeUrl: (state) => `https://github.example.test/login/oauth/authorize?state=${state}`,
+    signedIn: async (code) => {
+      if (code !== 'code-1') throw new Error('not_expected');
+      return { login: 'octo-guest', isBot: false };
+    },
+    orgInstallation: () => Promise.reject(new Error('not_expected')),
+  };
+  const files: UiFiles = new Map([['/ui/index.html', { body: Buffer.from(INDEX_PAGE), type: 'text/html; charset=utf-8' }]]);
+  const yaml = 'ui:\n  accounts: [octo-lead]\n  openSignIn: true\n  guests: true\n  publicUrl: https://visto.example.test\n';
+  const h = await harness({ uiYaml: yaml, ui: { signIn, files, passwordCost: PASSWORDS_FOR_TESTS } });
+  await (await h.start()).settled;
+  const cleared = '__Host-visto_guest=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict';
+  const page = { origin: 'https://visto.example.test', 'content-type': 'application/json' };
+  assert.equal((await h.request('GET', '/api/auth/ways')).body, '{"github":true,"open":true,"guests":true}');
+  const entered = await h.request('POST', '/api/auth/guest', Buffer.from(''), { origin: 'https://visto.example.test' });
+  assert.deepEqual([entered.status, entered.headers['set-cookie']], [204, '__Host-visto_guest=1; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict']);
+  const guest = JSON.parse((await h.request('GET', '/api/me', Buffer.from(''), { cookie: '__Host-visto_guest=1' })).body) as Me;
+  assert.deepEqual([guest.name, guest.kind, guest.role, guest.csrf], ['Guest', 'guest', 'viewer', '']);
+
+  const start = await h.request('GET', '/api/auth/start');
+  const state = new URL(String(start.headers.location)).searchParams.get('state') ?? '';
+  const back = await h.request('GET', `/api/auth/callback?code=code-1&state=${state}`, Buffer.from(''), { cookie: cookieOf(start.headers['set-cookie']) });
+  assert.ok([back.headers['set-cookie']].flat().includes(cleared));
+  await passwordAccountOf(h.db, 'octo-admin', 'admin');
+  const signed = await h.request('POST', '/api/auth/password', Buffer.from(JSON.stringify({ name: 'octo-admin', password: PASSWORD })), page);
+  assert.deepEqual([signed.status, [signed.headers['set-cookie']].flat()[1]], [200, cleared]);
+});

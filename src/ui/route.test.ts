@@ -85,8 +85,11 @@ interface Harness {
   signIn(): Promise<{ started: UiAnswer; back: UiAnswer; cookie: string }>;
 }
 
-/** `github` false: a route with GitHub sign-in off, and auth given no sign-in. `changesOf`: the account changes the route is given, from the real ones. */
-async function harness(github = true, changesOf: (real: AccountChanges) => AccountChanges = (real) => real, withSettings = false, withInsight = false, open = false): Promise<Harness> {
+/**
+ * `github` false: a route with GitHub sign-in off, and auth given no sign-in. `changesOf`: the account changes the route is given, from the real ones.
+ * `guests`: `ui.guests` on, for auth, the password sign-in and the route.
+ */
+async function harness(github = true, changesOf: (real: AccountChanges) => AccountChanges = (real) => real, withSettings = false, withInsight = false, open = false, guests = false): Promise<Harness> {
   const real = await testDb();
   const logs: Array<Record<string, unknown>> = [];
   const statements: string[] = [];
@@ -113,7 +116,9 @@ async function harness(github = true, changesOf: (real: AccountChanges) => Accou
   const checks: Pick<ForgeChecks, 'isTeamMember'> = { isTeamMember: async () => false };
   const clock = (): Date => new Date(at(0));
   const log = (entry: Record<string, unknown>): void => { logs.push(entry); };
-  const auth = createAuth({ db, ui: { accounts: ['octo-lead'], teams: [], publicUrl: 'https://visto.example.test' }, signIn: github ? signIn : null, checks, clock, log });
+  const auth = createAuth({
+    db, ui: { accounts: ['octo-lead'], teams: [], publicUrl: 'https://visto.example.test', ...(guests ? { guests: true as const } : {}) }, signIn: github ? signIn : null, checks, clock, log,
+  });
   const api: ApiDeps = {
     db, clock, dryRun: true, reviewPlaces: 2, withdrawPlaces: 2, holds: () => true, paused: async () => null,
     pullRequestUrl: (ref) => `https://github.example.test/${ref.owner}/${ref.repo}/pull/${ref.number}`,
@@ -123,8 +128,8 @@ async function harness(github = true, changesOf: (real: AccountChanges) => Accou
   });
   logs.length = 0;
   const route = createUiRoute({
-    auth, passwords: createPasswordAuth({ db, clock, log, cost: COST }), accounts: changesOf(createAccountChanges({ db, clock, log, cost: COST })), api, files: FILES,
-    ui: { publicUrl: 'https://visto.example.test', github, ...(open ? { open: true as const } : {}) }, log,
+    auth, passwords: createPasswordAuth({ db, clock, log, cost: COST, ...(guests ? { guests: true as const } : {}) }), accounts: changesOf(createAccountChanges({ db, clock, log, cost: COST })), api, files: FILES,
+    ui: { publicUrl: 'https://visto.example.test', github, ...(open ? { open: true as const } : {}), ...(guests ? { guests: true as const } : {}) }, log,
     ...(!withInsight ? {} : {
       insight: {
         db, clock, inForce: () => parseConfig('model:\n  apiKey: { env: K }\n  model: vendor/model-a\n', { K: 'model-key-for-tests-only' }),
@@ -1086,5 +1091,136 @@ test('a handler of these routes that fails is internal_error, logged with its ro
     { event: 'ui_failed', route: 'memory', reason: 'db_down' },
   ]);
   h.failing.text = null;
+  await h.db.close();
+});
+
+// -- a guest (the design "Look without signing in", 4.2) ---------------------------------------------------------------
+
+const GUEST = '__Host-visto_guest=1';
+const GUEST_SET = '__Host-visto_guest=1; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict';
+const GUEST_CLEARED = '__Host-visto_guest=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict';
+/** Open sign-in with guests, the insight routes given; the settings routes too with `withSettings`. */
+const guestHarness = (withSettings = false): Promise<Harness> => harness(true, (real) => real, withSettings, true, true, true);
+const setCookies = (answer: UiAnswer): string[] => [answer.headers['set-cookie'] ?? []].flat();
+
+test("with guests on, the ways say so, and a guest comes in from the page's origin only", async () => {
+  const h = await guestHarness();
+  assert.deepEqual(await h.send('GET', '/api/auth/ways'), { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ github: true, open: true, guests: true }) });
+  h.logs.length = 0;
+  assert.deepEqual(await h.send('POST', '/api/auth/guest', { origin: ORIGIN }), {
+    status: 204, headers: { 'set-cookie': GUEST_SET, 'cache-control': 'no-store', ...SECURITY }, body: '',
+  });
+  assert.deepEqual(h.logs, [{ event: 'ui_signin', way: 'guest', outcome: 'ok', reason: null }]);
+  for (const origin of ['https://evil.example.test', undefined]) {
+    h.logs.length = 0;
+    assert.deepEqual(await h.send('POST', '/api/auth/guest', origin === undefined ? {} : { origin }), error(403, 'origin'), String(origin));
+    assert.deepEqual(h.logs, [{ event: 'ui_signin', way: 'guest', outcome: 'bad_request', reason: 'origin' }]);
+  }
+  assert.deepEqual(await h.send('GET', '/api/auth/guest'), error(405, 'method_not_allowed', { allow: 'POST' }));
+  assert.deepEqual(await h.db.query('select count(*)::int as n from visto_ai.ui_sessions'), [{ n: 0 }]);
+  assert.deepEqual(await h.db.query('select count(*)::int as n from visto_ai.ui_accounts'), [{ n: 0 }]);
+  await h.db.close();
+  // Without GitHub sign-in the ways offer no guest either.
+  const closed = await harness(false, undefined, false, false, true, true);
+  assert.deepEqual(await closed.send('GET', '/api/auth/ways'), { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ github: false }) });
+  await closed.db.close();
+});
+
+test('a guest reads every reading route and is refused every other as signed out', async () => {
+  const h = await guestHarness();
+  const run = await oneRun(h);
+  const failed = await recordRun(h.db, {
+    ref: REF, job: null, trigger: 'automatic', mode: 'full', dryRun: false, headSha: HEAD, baseSha: HEAD, baseBranch: 'main',
+    outcome: 'failed', failureStage: 'model', failureCode: 'timeout', needsHuman: false, highestScore: 0, body: '', comments: [], result: null,
+    usage: { calls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, cost: 0 }, startedAt: at(-700), finishedAt: at(-659),
+  });
+  const me = await h.send('GET', '/api/me', { cookie: GUEST });
+  assert.deepEqual({ ...me, body: JSON.parse(String(me.body)) }, {
+    status: 200, headers: JSON_HEADERS, body: { name: 'Guest', kind: 'guest', role: 'viewer', csrf: '', mode: 'dry_run', repositories: ['acme/shop'] },
+  });
+  for (const path of ['/api/activity', '/api/reviews', `/api/reviews/${run}`, '/api/pulls/acme/shop/7/reviews', ...INSIGHT_READS.map(([path]) => path)]) {
+    const answer = await h.send('GET', path, { cookie: GUEST });
+    assert.deepEqual([answer.status, answer.headers], [200, JSON_HEADERS], path);
+  }
+  const changes: Array<[string, string]> = [
+    ['POST', `/api/reviews/${failed}/retry`], ['POST', '/api/me/password'], ['GET', '/api/accounts'], ['POST', '/api/accounts/new'],
+    ['POST', '/api/accounts/role'], ['POST', '/api/accounts/reset'], ['POST', '/api/accounts/remove'], ['PUT', '/api/memory/1'],
+  ];
+  for (const [method, path] of changes) {
+    assert.deepEqual(await h.send(method, path, { cookie: GUEST, csrf: '', origin: ORIGIN, type: JSON_TYPE, body: '{}' }), error(401, 'signed_out'), path);
+  }
+  assert.deepEqual(await h.db.query(`select count(*)::int as n from visto_ai.jobs where kind = 'review'`), [{ n: 0 }]);
+  await h.db.close();
+  const s = await guestHarness(true);
+  for (const [method, path] of [['GET', '/api/settings'], ['PUT', '/api/settings'], ['GET', '/api/settings/changes'], ['GET', '/api/settings/export']] as const) {
+    assert.deepEqual(await s.send(method, path, { cookie: GUEST, csrf: '', origin: ORIGIN, type: JSON_TYPE, body: '{}' }), error(401, 'signed_out'), path);
+  }
+  await s.db.close();
+});
+
+test('the guest cookie counts only as exactly 1, and a session that reads comes first', async () => {
+  const h = await guestHarness();
+  for (const cookie of ['__Host-visto_guest=0', '__Host-visto_guest=11', '__Host-visto_guest=', 'visto_guest=1']) {
+    assert.deepEqual(await h.send('GET', '/api/me', { cookie }), error(401, 'signed_out'), cookie);
+  }
+  const { cookie } = await h.signIn();
+  const id = SESSION_ID_OF.exec(cookie)?.[1] ?? '';
+  const both = `${cookie}; ${GUEST}`;
+  const nameOf = async (sent: string): Promise<unknown> => (JSON.parse(String((await h.send('GET', '/api/me', { cookie: sent })).body)) as { name: unknown }).name;
+  assert.equal(await nameOf(both), 'octo-lead');
+  assert.equal((await h.send('POST', '/api/auth/signout', { cookie, csrf: tokenOf(id) })).status, 204);
+  // The session cookie reads no session now: the guest cookie applies.
+  assert.equal(await nameOf(both), 'Guest');
+  // A session read that rejects is an error, never a guest.
+  h.failing.text = 'from visto_ai.ui_sessions s join';
+  assert.deepEqual(await h.send('GET', '/api/me', { cookie: both }), error(500, 'internal_error'));
+  h.failing.text = null;
+  await h.db.close();
+});
+
+test('a guest leaves through sign-out, and a sign-in or a sign-out clears the guest cookie while guests are on', async () => {
+  const h = await guestHarness();
+  const cleared = { status: 204, headers: { 'set-cookie': GUEST_CLEARED, 'cache-control': 'no-store', ...SECURITY }, body: '' };
+  assert.deepEqual(await h.send('POST', '/api/auth/signout', { cookie: GUEST, csrf: '', origin: ORIGIN }), cleared);
+  assert.deepEqual(await h.send('POST', '/api/auth/signout', { cookie: GUEST, csrf: '', origin: 'https://evil.example.test' }), error(403, 'origin'));
+  assert.deepEqual(await h.send('POST', '/api/auth/signout', { cookie: GUEST, csrf: '' }), error(403, 'origin'));
+  assert.deepEqual(await h.send('POST', '/api/auth/signout', { csrf: '', origin: ORIGIN }), error(401, 'signed_out'));
+
+  const { back, cookie } = await h.signIn();
+  assert.ok(setCookies(back).includes(GUEST_CLEARED));
+  await account(h, 'octo-admin', 'admin');
+  const password = await passwordSignIn(h, 'octo-admin');
+  assert.deepEqual(setCookies(password.answer), [`__Host-visto_session=${password.id}; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict`, GUEST_CLEARED]);
+  await account(h, 'octo-new', 'viewer', { password: ONE_TIME, until: at(3600) });
+  const chosen = await h.send('POST', '/api/auth/first-password', {
+    origin: ORIGIN, type: JSON_TYPE, body: JSON.stringify({ name: 'octo-new', oneTimePassword: ONE_TIME, password: OTHER }),
+  });
+  assert.deepEqual([chosen.status, setCookies(chosen)[1]], [200, GUEST_CLEARED]);
+
+  const id = SESSION_ID_OF.exec(cookie)?.[1] ?? '';
+  assert.deepEqual(await h.send('POST', '/api/auth/signout', { cookie: `${cookie}; ${GUEST}`, csrf: '' }), error(403, 'csrf'));
+  assert.deepEqual(await h.send('POST', '/api/auth/signout', { cookie: `${cookie}; ${GUEST}`, csrf: tokenOf(id) }), {
+    status: 204, headers: { 'set-cookie': [SESSION_CLEARED, GUEST_CLEARED], 'cache-control': 'no-store', ...SECURITY }, body: '',
+  });
+  await h.db.close();
+});
+
+test('with guests off nothing changes', async () => {
+  const h = await harness(true, (real) => real, false, true, true);
+  for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
+    assert.deepEqual(await h.send(method, '/api/auth/guest', { origin: ORIGIN }), error(404, 'not_found'), method);
+  }
+  assert.deepEqual(await h.send('GET', '/api/auth/ways'), { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ github: true, open: true }) });
+  for (const path of ['/api/me', '/api/activity', '/api/overview']) assert.deepEqual(await h.send('GET', path, { cookie: GUEST }), error(401, 'signed_out'), path);
+  assert.deepEqual(await h.send('POST', '/api/auth/signout', { cookie: GUEST, csrf: '', origin: ORIGIN }), error(401, 'signed_out'));
+  const { back, cookie } = await h.signIn();
+  assert.equal(setCookies(back).includes(GUEST_CLEARED), false);
+  await account(h, 'octo-admin', 'admin');
+  const password = await passwordSignIn(h, 'octo-admin');
+  assert.deepEqual(password.answer.headers['set-cookie'], `__Host-visto_session=${password.id}; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict`);
+  const id = SESSION_ID_OF.exec(cookie)?.[1] ?? '';
+  assert.deepEqual(await h.send('POST', '/api/auth/signout', { cookie, csrf: tokenOf(id) }), {
+    status: 204, headers: { 'set-cookie': SESSION_CLEARED, 'cache-control': 'no-store', ...SECURITY }, body: '',
+  });
   await h.db.close();
 });

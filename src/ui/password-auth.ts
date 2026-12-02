@@ -12,7 +12,7 @@ import { createSession, deleteExpired, deleteSessionsOf } from '../db/ui-session
 import { codeOf } from '../shell/codes.ts';
 import type { UiAnswer } from '../shell/http.ts';
 import type { SignInStep } from './api-types.ts';
-import { SWEEP_MS, hashOf, sessionCookie, sessionMs } from './auth.ts';
+import { GUEST_CLEARED, SWEEP_MS, hashOf, sessionCookie, sessionMs } from './auth.ts';
 import type { Session } from './auth.ts';
 import { SECURITY_HEADERS, json } from './headers.ts';
 import { NAME, PASSWORD_COST, hashPassword, passwordLengthOk, verifyPassword } from './passwords.ts';
@@ -26,6 +26,7 @@ export interface PasswordAuthDeps {
   random?: () => string;                                       // a session id: 32 random bytes in base64url; absent: randomBytes(32)
   cost?: PasswordCost;                                         // every hash it makes, the hash made at start included; absent: PASSWORD_COST
   verify?: (password: string, stored: string) => Promise<boolean>;   // absent: verifyPassword (a test records what is compared)
+  guests?: true;                                               // `ui.guests`: a sign-in also clears a guest's cookie
 }
 export interface PasswordAuth {
   signIn(body: Record<string, unknown>): Promise<UiAnswer>;                     // POST /api/auth/password, after the origin and JSON checks; never rejects
@@ -69,7 +70,9 @@ interface Ending { answer: UiAnswer; outcome: Outcome; reason: string | null }
 const ending = (answer: UiAnswer, outcome: Outcome, reason: string | null = null): Ending => ({ answer, outcome, reason });
 const refused = (): Ending => ending(json(401, { error: 'refused' }), 'refused');
 const badRequest = (code: string): Ending => ending(json(400, { error: code }), 'bad_request', code);
-const signedIn = (id: string, remember: boolean): Ending => ending(json(200, step('signed_in'), { 'set-cookie': sessionCookie(id, remember) }), 'ok');
+/** Signed in: the session's cookie, and with guests on a guest's cleared, so a later sign-out leads to the sign-in page. */
+const signedIn = (id: string, remember: boolean, guests: boolean): Ending =>
+  ending(json(200, step('signed_in'), { 'set-cookie': guests ? [sessionCookie(id, remember), GUEST_CLEARED] : sessionCookie(id, remember) }), 'ok');
 const wrongPassword = (): UiAnswer => json(400, { error: 'wrong_password' });
 
 /** One for the service: it makes the hash made at start, again when its last attempt rejected, and keeps when it last deleted expired rows. */
@@ -154,7 +157,7 @@ export function createPasswordAuth(deps: PasswordAuthDeps): PasswordAuth {
         if (!(await rightTry(tx, row.id, hash, iso(now)))) return null;
         return openSession(tx, row.id, name, now, remember);
       });
-      return id === null ? refused() : signedIn(id, remember);
+      return id === null ? refused() : signedIn(id, remember, deps.guests === true);
     } catch (error) {
       return ending(json(500, { error: 'internal_error' }), 'failed', codeOf(error));
     }
@@ -193,7 +196,7 @@ export function createPasswordAuth(deps: PasswordAuthDeps): PasswordAuth {
       });
       if (id === null) return refused();
       deps.log({ event: 'ui_account', change: 'password_changed', role: row.role });
-      return signedIn(id, remember);
+      return signedIn(id, remember, deps.guests === true);
     } catch (error) {
       return ending(json(500, { error: 'internal_error' }), 'failed', codeOf(error));
     }

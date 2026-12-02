@@ -366,7 +366,10 @@ export async function startService(config: ServiceConfig, deps: ServiceDeps): Pr
   // sign-in is on when the file names an account or a team, or opens sign-in, and the service was given a sign-in, which is read only then.
   const ui = config.ui === undefined || deps.ui === undefined ? null : {
     // Who may open it and the address only: the client secret stays with the adapter.
-    access: { accounts: config.ui.accounts, teams: config.ui.teams, publicUrl: config.ui.publicUrl, ...(config.ui.openSignIn ? { openSignIn: true as const } : {}) },
+    access: {
+      accounts: config.ui.accounts, teams: config.ui.teams, publicUrl: config.ui.publicUrl,
+      ...(config.ui.openSignIn ? { openSignIn: true as const } : {}), ...(config.ui.guests ? { guests: true as const } : {}),
+    },
     signIn: githubSignInOn(config.ui) ? deps.ui.signIn : null, files: deps.ui.files,
     cost: deps.ui.passwordCost,
   };
@@ -374,13 +377,18 @@ export async function startService(config: ServiceConfig, deps: ServiceDeps): Pr
   const qualityCache = createQualityCache({ clock, log: say });
   const uiRoute = ui === null ? null : createUiRoute({
     auth: createAuth({ db, ui: ui.access, signIn: ui.signIn, checks: deps.checks, clock, log: say }),
-    passwords: createPasswordAuth({ db, clock, log: say, ...(ui.cost === undefined ? {} : { cost: ui.cost }) }),
+    passwords: createPasswordAuth({ db, clock, log: say, ...(ui.cost === undefined ? {} : { cost: ui.cost }), ...(ui.access.guests === true ? { guests: true as const } : {}) }),
     accounts: createAccountChanges({ db, clock, log: say, ...(ui.cost === undefined ? {} : { cost: ui.cost }) }),
     api: {
       db, clock, dryRun: config.dryRun, reviewPlaces: config.limits.queueConcurrency, withdrawPlaces: WITHDRAW_CONCURRENCY,
       holds: (ref) => runner.holds(ref), paused: pauseCode, pullRequestUrl: deps.pullRequestUrl,
     },
-    files: ui.files, ui: { publicUrl: ui.access.publicUrl, github: ui.signIn !== null, ...(ui.access.openSignIn === true ? { open: true as const } : {}) }, log: say,
+    files: ui.files, log: say,
+    ui: {
+      publicUrl: ui.access.publicUrl, github: ui.signIn !== null, ...(ui.access.openSignIn === true ? { open: true as const } : {}),
+      // A guest only beside open GitHub sign-in, as the ways offer one.
+      ...(ui.access.guests === true && ui.signIn !== null ? { guests: true as const } : {}),
+    },
     // The dependencies are the ones it started with.
     insight: {
       db, clock, inForce,
