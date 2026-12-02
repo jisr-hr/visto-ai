@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
 import {
-  APPROVAL_OFF, ConfigError, GATE_OFF, approvalOf, approvalUseOf, contractFile, gateUseOf, githubSignInOn, parseConfig, parseDocument, readYaml, repoConfigFor, repoSettingsFor, serviceConfig,
+  APPROVAL_OFF, ConfigError, GATE_OFF, approvalOf, approvalTeamsOf, approvalUseOf, contractFile, gateUseOf, githubSignInOn, parseConfig, parseDocument, readYaml, repoConfigFor, repoSettingsFor, serviceConfig,
 } from './load.ts';
 import type { DeploymentConfig, RepoSettings } from './load.ts';
 
@@ -943,6 +943,47 @@ test('a config that writes no audit key has none, and gives the settings it gave
     assert.deepEqual([repoSettingsFor(c, 'acme/shop'), repoSettingsFor(c, 'acme/other')], [shop, plain]);
     assert.equal(approvalUseOf(c), false);
   }
+});
+
+test('autoApproveAuthors is read into approval.authors, as written', () => {
+  const c = parseConfig(repos("  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [Octo-Lead, 'acme/core'] } }\n"), ENV);
+  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/shop')).authors, ['Octo-Lead', 'acme/core']);
+});
+
+test("an override's empty list of authors replaces the default's", () => {
+  const c = parseConfig(repos('  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [acme/core] } }\n  overrides:\n    acme/shop: { score: { autoApproveAuthors: [] } }\n'), ENV);
+  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/shop')).authors, []);
+  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/web')).authors, ['acme/core']);
+});
+
+test('approval off, or a config that writes no list, has no authors', () => {
+  assert.equal('authors' in APPROVAL_OFF, false);
+  const c = parseConfig(repos('  defaults: { score: { autoApprove: true, auditShare: 0 } }\n'), ENV);
+  assert.equal(approvalOf(repoSettingsFor(c, 'acme/shop')).authors, undefined);
+});
+
+test('autoApproveAuthors refuses an entry that is no login and no team, a repeat, more than 50 entries and more than 10 teams', () => {
+  const entry = 'must be a login or <org>/<team-slug>';
+  for (const list of ["['acme/']", "['a b']", "['/core']"]) {
+    const issues = issuesOf(repos(`  defaults: { score: { autoApproveAuthors: ${list} } }\n`));
+    assert.ok(issues.length > 0 && issues.every((i) => i.startsWith('repositories.defaults.score.autoApproveAuthors') && i.includes(entry)), `${list}: ${issues.join()}`);
+  }
+  const many = (n: number, make: (i: number) => string): string => `[${Array.from({ length: n }, (_, i) => make(i)).join(', ')}]`;
+  for (const list of ['[octo-lead, OCTO-LEAD]', '[acme/core, Acme/Core]', many(51, (i) => `user-${i}`), many(11, (i) => `acme/team-${i}`)]) {
+    const issues = issuesOf(repos(`  defaults: { score: { autoApproveAuthors: ${list} } }\n`));
+    assert.ok(issues.length > 0 && issues.every((i) => i.startsWith('repositories.defaults.score.autoApproveAuthors')), `${list}: ${issues.join()}`);
+  }
+  const fine = parseConfig(repos(`  defaults: { score: { autoApproveAuthors: ['renovate[bot]', octo_acme, acme/core.team_x, ${many(9, (i) => `acme/t-${i}`).slice(1, -1)}] } }\n`), ENV);
+  assert.equal(approvalOf(repoSettingsFor(fine, 'acme/shop')).authors?.length, 12);
+});
+
+test('approvalTeamsOf is true only when a repository with approval on lists a team', () => {
+  const of = (body: string): boolean => approvalTeamsOf(parseConfig(repos(body), ENV));
+  assert.equal(of('  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [acme/core] } }\n'), true);
+  assert.equal(of('  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [octo-lead] } }\n'), false);
+  assert.equal(of('  defaults: { score: { autoApprove: false, autoApproveAuthors: [acme/core] } }\n'), false);
+  assert.equal(of('  defaults: { score: { autoApproveAuthors: [acme/core] } }\n  overrides:\n    acme/shop: { score: { autoApprove: true, auditShare: 0 } }\n'), true);
+  assert.equal(of('  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [acme/core] } }\n  overrides:\n    acme/shop: { score: { autoApproveAuthors: [] } }\n'), true);
 });
 
 test('an approval key of the wrong kind is refused by name, and the issue quotes no value', () => {
