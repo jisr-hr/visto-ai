@@ -165,7 +165,7 @@ export function createGithubChecks(opts: { auth: AppAuth; appId: string; fetch: 
       digits(installation);
       const parts = team.split('/');
       if (parts.length !== 2 || !namePart(parts[0]!) || !namePart(parts[1]!)) throw badPath();
-      if (!/^[A-Za-z0-9-]{1,39}$/.test(login)) throw badPath();
+      if (!/^[A-Za-z0-9_-]{1,39}$/.test(login)) throw badPath();
       const { http } = await httpFor(installation);
       const res = await http.send('GET', `${apiBase}/orgs/${parts[0]}/teams/${parts[1]}/memberships/${login}`, JSON_ACCEPT);
       if (res.status === 404) return false;

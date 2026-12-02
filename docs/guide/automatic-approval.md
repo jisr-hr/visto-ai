@@ -9,6 +9,8 @@ A small share of the pull requests it would approve, 5% by default, is drawn for
 
 Automatic approval is off unless you switch it on for a repository.
 
+On a public repository, a stranger's pull request comes from a fork, and a pull request from a fork is never approved. Only people and bots that can push branches to the repository itself can get an approval. To narrow that further, list the accounts and teams whose pull requests may be approved (see [Limit approval to some authors](#limit-approval-to-some-authors)).
+
 ## When it approves
 
 The decision is made after the review is computed and recorded, just before it is posted, with the repository's settings as they read at that moment. The service checks these conditions in order, and every one must hold:
@@ -20,13 +22,14 @@ The decision is made after the review is computed and recorded, just before it i
 5. **This review has no major or blocker finding**, whether on the diff, not placed on it, or on code unchanged since the last review.
 6. **No earlier finding is stuck.** No published review of the pull request left a major or blocker finding without a thread that a later review can clear.
 7. **It is a normal pull request.** It is not a draft, and its branch is in the repository itself, not in a fork.
-8. **No blocking thread is open.** No major or blocker thread of the app's own is open, as GitHub's review threads read now (see [Which threads hold it back](#which-threads-hold-it-back)).
-9. **The base branch protects the approval.** The base branch dismisses stale approvals when new commits are pushed, or, where the [merge gate](merge-gate.md) enforces on it, requires the gate's check from this app (see [Turn it on](#turn-it-on)).
-10. **It is not drawn for the audit sample** (see [The audit sample](#the-audit-sample)).
+8. **Its author is listed.** When a list of approved authors is written, the account that opened the pull request is on it, or is a member of a team on it (see [Limit approval to some authors](#limit-approval-to-some-authors)). With no list, any author qualifies.
+9. **No blocking thread is open.** No major or blocker thread of the app's own is open, as GitHub's review threads read now (see [Which threads hold it back](#which-threads-hold-it-back)).
+10. **The base branch protects the approval.** The base branch dismisses stale approvals when new commits are pushed, or, where the [merge gate](merge-gate.md) enforces on it, requires the gate's check from this app (see [Turn it on](#turn-it-on)).
+11. **It is not drawn for the audit sample** (see [The audit sample](#the-audit-sample)).
 
 Each condition is checked only when the ones before it held, and the review's paragraph names the first that failed. A person who fixes that one may meet the next one only at the next review.
 
-The service reads GitHub in the same order: the threads only when conditions 1 to 7 held, the base branch's rule only when condition 8 did, and the audit draw is made only when condition 9 did. A pull request drawn for the audit is therefore always one the service would otherwise have approved.
+The service reads GitHub in the same order: the author's teams only when conditions 1 to 7 held and the author is not listed by login, the threads only when condition 8 did, the base branch's rule only when condition 9 did, and the audit draw is made only when condition 10 did. A pull request drawn for the audit is therefore always one the service would otherwise have approved.
 
 ### Reasons for not approving
 
@@ -42,6 +45,8 @@ Every decision has a code, stored with the review and shown in its last paragrap
 | `draft` | The pull request is a draft |
 | `from_fork` | Its branch is in a fork. A pull request from a fork is never approved automatically |
 | `origin_unknown` | GitHub's answer does not tell whether its branch is in this repository |
+| `author_not_listed` | A list of approved authors is written, and the account that opened the pull request is neither on it nor a member of a team on it |
+| `author_unreadable` | The account that opened the pull request is not listed, and a listed team's membership could not be read; the paragraph gives the read's code |
 | `threads_unreadable` | The review threads could not be read; the paragraph gives the read's code |
 | `open_thread` | A major or blocker thread of the app's own is open, or its comment is gone |
 | `rule_off` | The base branch neither dismisses stale approvals nor requires the gate's check from this app |
@@ -52,7 +57,7 @@ Every decision has a code, stored with the review and shown in its last paragrap
 
 ## Turn it on
 
-You need four things: a branch rule on GitHub that withdraws a stale approval, a branch rule that requires an approving review, the `Administration` read permission for the app, and the `autoApprove` switch.
+You need four things: a branch rule on GitHub that withdraws a stale approval, a branch rule that requires an approving review, the `Administration` read permission for the app, and the `autoApprove` switch. A list of approved authors that names a team also needs the `Members` read permission (see [Limit approval to some authors](#limit-approval-to-some-authors)).
 
 ### Make the base branch dismiss stale approvals
 
@@ -74,7 +79,7 @@ Out of dry run, when any repository has approval on, the service checks at start
 
 ### Switch it on
 
-Three keys of the `score` block control it, under `repositories.defaults.score` for every repository or under `repositories.overrides.<owner/name>.score` for one. Each key written in an override replaces the default's.
+Four keys of the `score` block control it, under `repositories.defaults.score` for every repository or under `repositories.overrides.<owner/name>.score` for one. Each key written in an override replaces the default's.
 
 ```yaml
 repositories:
@@ -84,6 +89,7 @@ repositories:
         autoApprove: true
         approvalThreads: strict   # or gate
         auditShare: 5             # percent; 0 switches the sample off
+        autoApproveAuthors: [octo-lead, acme/core]   # optional; empty or absent: any author
 ```
 
 | Key | Default | What it does |
@@ -91,10 +97,38 @@ repositories:
 | `autoApprove` | `false` | Posts a review as an approval when every condition holds |
 | `approvalThreads` | `strict` | Which threads hold approval back: `strict` or `gate` (see [Which threads hold it back](#which-threads-hold-it-back)) |
 | `auditShare` | `5` | Of the pull requests it would approve, the percentage sent to a person anyway, from 0 to 100, fractions allowed. `0` switches the sample off |
+| `autoApproveAuthors` | none | Only pull requests opened by these accounts, or by members of these teams, are approved. Empty or absent: any author (see [Limit approval to some authors](#limit-approval-to-some-authors)) |
 
 These are the deployment's settings. Nothing in a reviewed repository, `.visto-ai.yml` included, can set them. Once the service has started, an admin can also change them in the UI's Settings, under Repositories (see [Configuration](configuration.md)). A change saved there is read at each pull request's next publication, but the app's `Administration` read is checked only at the next start.
 
 You do not need an audit key: with none written, the service generates one (see [The audit key](#the-audit-key)).
+
+### Limit approval to some authors
+
+`autoApproveAuthors` lists who may be approved. An entry written `<org>/<team-slug>` is a team; any other entry is an account's login. A pull request is approved only when the account that opened it is listed, or is a member of a listed team. Every other condition still applies.
+
+```yaml
+repositories:
+  defaults:
+    score:
+      autoApprove: true
+      autoApproveAuthors:
+        - octo-lead
+        - "renovate[bot]"
+        - acme/core
+```
+
+- **Accounts.** A login matches without regard to letter case. A bot is listed by its login, such as `renovate[bot]`; quote it, as `"renovate[bot]"`, since YAML reads its brackets as a list otherwise. A login may hold an underscore, as an Enterprise Managed User's does.
+- **Teams.** Only an active member counts: a pending invitation does not. Members of a child team count. A team that does not exist reads as one the author is not in.
+- **Teams of another organization.** A team is read only when its organization is the repository's owner, as the repository's installation cannot read another organization's teams. In the defaults, a team of `acme` therefore never admits anyone to a repository of another owner.
+- **Bots and deleted accounts.** A bot is never a member of a team, so no team is read for one. The account GitHub shows as `ghost`, a deleted one or one it could not tell, is never approved, even when listed.
+- **Empty means any author.** With the key absent, or written `[]`, any author qualifies, as before. An override that writes the list replaces the defaults' list whole, so an override's `[]` lifts the defaults' limit for that repository.
+- **Limits.** At most 50 entries, of which at most 10 teams. An entry may not repeat, ignoring case.
+- **Who is checked.** Only the account that opened the pull request, as GitHub reports it. Who pushed each commit is not checked: a person who can push to a listed author's branch can have their commits approved with it.
+- **A team that cannot be read.** Accounts are matched first. Then each listed team is read in turn until one admits the author. When none does and a read failed, the review gives `author_unreadable` with the first failure's code, and is not approved.
+- **A change of the list** is read at each pull request's next publication. It withdraws nothing on its own.
+
+Reading a team needs the app's `Members` read permission, an organization permission. An app made by `npm run app:create` already has it. Out of dry run, when a repository with approval on lists a team, the service checks at start that the app has it. If not, it logs `feature_off` with the feature `approval` and `members:read`, raises that alert, and keeps running; each team read then fails, and a pull request whose author is not listed by login gets `author_unreadable`.
 
 ## Which threads hold it back
 
@@ -177,6 +211,8 @@ finding_without_thread: a review of this pull request raised a major or blocker 
 draft:                  this pull request is a draft.
 from_fork:              its branch is in a fork, and a pull request from a fork is never approved automatically.
 origin_unknown:         the reviewer could not tell whether its branch is in this repository.
+author_not_listed:      the account that opened it is not one of the accounts or teams whose pull requests this reviewer may approve.
+author_unreadable:      the reviewer could not read whether the account that opened it is in a team whose pull requests this reviewer may approve (`<code>`).
 threads_unreadable:     the review threads of this pull request could not be read (`<code>`).
 open_thread, strict:    a major or blocker thread of this reviewer is still open, or its comment is gone. Here a thread counts as closed when a review verified a fix in changed code, or when it is resolved and someone other than the author, with access to the repository, replied in it.
 open_thread, gate:      a major or blocker thread of this reviewer is still open, or its comment is gone.
@@ -386,7 +422,7 @@ In dry run nothing is decided, nothing is drawn and nothing is posted as an appr
 
 | Alert | When |
 |---|---|
-| `feature_off` | At start, with the feature `approval`, for each permission or event the app lacks |
+| `feature_off` | At start, with the feature `approval`, for each permission or event the app lacks, `members:read` included when a team is listed among the approved authors |
 | `dismissal_failed` | A withdrawal failed for the first time on an approval, or its failure could not be recorded. Carries `reason`, `repo` and `number` |
 | `stale_approval_merged` | A pull request was merged while an approval that no longer held still stood. Carries `repo` and `number` |
 | `gate_check_failed` | The gate's check could not be evaluated, for example because recorded failures could not be read |
@@ -427,7 +463,7 @@ where owner = 'acme' and repo = 'shop' and number = 7 and published order by id;
 ## What it costs
 
 - **Database reads.** Every publication with approval on reads the pull request's runs and stored comments from the database before it reads the pull request from GitHub, whether or not it then posts: also for one that then ends `closed` or `head_moved`, one held for the wait after a failed post, and one that adopts a review already posted.
-- **GitHub reads.** A publication that gets to condition 8 reads the review threads: one request for each 100 threads, and one more for each 100 comments of a thread past its first 50. One that gets to condition 9 reads the rule: the rulesets list, one request for each 100 rules up to 10, then, when the list does not say the rule is on, the branch protection. A server error, or no answer, is tried once more.
+- **GitHub reads.** A publication that gets to condition 8 with a list of approved authors and an author not listed by login reads the listed teams of the repository's organization, one request for each, up to 10. One that gets to condition 9 reads the review threads: one request for each 100 threads, and one more for each 100 comments of a thread past its first 50. One that gets to condition 10 reads the rule: the rulesets list, one request for each 100 rules up to 10, then, when the list does not say the rule is on, the branch protection. A server error, or no answer, is tried once more.
 - **Audited pull requests.** A pull request drawn for the audit sample has made every read above, as one that is approved, and is posted as a comment. The draw itself makes no read and no request. A condition that fails before the draw is named instead, so a pull request drawn at a head where another condition fails shows only that reason.
 - **Withdraw jobs.** A withdraw job runs after each publication on a pull request with a standing approval, the approving one included, and usually finds nothing to do. Each start reads the pull request and, on an open one, every standing approval, so the job after an approving publication reads that approval once. An approval withdrawn takes two or three calls.
 - **The paragraph.** Every review of a repository with approval on carries one more paragraph.

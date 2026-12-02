@@ -15,7 +15,7 @@ export const GLOBAL_PATHS: readonly string[] = [
 
 export const REPOSITORY_PATHS: readonly string[] = [
   'primaryBranches', 'ignoredAuthors', 'baseBranches', 'newHead', 'score.threshold', 'score.inlineNotes', 'score.autoApprove', 'score.approvalThreads',
-  'score.auditShare', 'gate.enabled', 'gate.branches', 'gate.checkName', 'gate.mode', 'gate.clearByReply', 'gate.skipTeam', 'gate.requiredChecks',
+  'score.auditShare', 'score.autoApproveAuthors', 'gate.enabled', 'gate.branches', 'gate.checkName', 'gate.mode', 'gate.clearByReply', 'gate.skipTeam', 'gate.requiredChecks',
 ];
 
 /** Global paths read once when the service starts (call 19); whether the scorer is on is start-time too. */
@@ -230,7 +230,8 @@ function repositoryValues(scope: string, s: RepoSettings, out: Map<string, Setti
   const values: Array<[string, SettingValue]> = [
     ['primaryBranches', s.primaryBranches], ['ignoredAuthors', s.ignoredAuthors], ['baseBranches', s.baseBranches], ['newHead', s.newHead],
     ['score.threshold', s.scoreThreshold], ['score.inlineNotes', s.inlineNotes], ['score.autoApprove', approval.enabled],
-    ['score.approvalThreads', approval.threads], ['score.auditShare', approval.auditShare], ['gate.enabled', s.gate.enabled],
+    ['score.approvalThreads', approval.threads], ['score.auditShare', approval.auditShare], ['score.autoApproveAuthors', approval.authors ?? []],
+    ['gate.enabled', s.gate.enabled],
     ['gate.branches', s.gate.branches], ['gate.checkName', s.gate.checkName], ['gate.mode', s.gate.mode], ['gate.clearByReply', s.gate.clearByReply],
     ['gate.skipTeam', s.gate.skipTeam], ['gate.requiredChecks', s.gate.requiredChecks],
   ];

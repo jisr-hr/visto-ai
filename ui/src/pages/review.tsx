@@ -3,7 +3,7 @@
 // each try, and the list of the pull request's reviews once for each pull request (call 20); neither is polled.
 import { Fragment, useEffect, useId, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
-import { usePoll } from '../api.ts';
+import { RequestFailed, usePoll } from '../api.ts';
 import type { ApprovalEntry, GateShown, OneReview, ReviewDependency, ReviewFile, ReviewFinding } from '../api-types.ts';
 import { PageHeader } from '../components/layout.tsx';
 import { AlertIcon } from '../components/icons.tsx';
@@ -182,6 +182,41 @@ function bannerOf(review: OneReview): Banner {
   }
 }
 
+/**
+ * A failed review asked again, by any role: the service queues a review of the pull request's live head, as /review would.
+ * Once queued the button gives way to a pointer to Activity; a refusal is said with its code and the button stays.
+ */
+function ReviewAgain({ run }: { run: number }): ReactElement {
+  const { api, me } = useApp();
+  const [state, setState] = useState<{ kind: 'idle' | 'sending' | 'queued' } | { kind: 'refused'; code: string }>({ kind: 'idle' });
+  if (state.kind === 'queued') {
+    return (
+      <span role="status" className="flex-none text-sm text-muted">
+        {'Queued. Follow it on '}
+        <Link to="/ui/activity">Activity</Link>
+        {'.'}
+      </span>
+    );
+  }
+  const ask = async (): Promise<void> => {
+    setState({ kind: 'sending' });
+    try {
+      await api.reviewAgain(me.csrf, run);
+      setState({ kind: 'queued' });
+    } catch (error) {
+      setState({ kind: 'refused', code: error instanceof RequestFailed ? error.code : 'unknown' });
+    }
+  };
+  return (
+    <div className="flex flex-none flex-col items-end gap-1.5">
+      <Button type="button" disabled={state.kind === 'sending'} onClick={() => void ask()}>
+        Review again
+      </Button>
+      {state.kind === 'refused' ? <span role="alert" className="text-xs text-bad">{'It could not be asked again ('}{mono(state.code)}{').'}</span> : null}
+    </div>
+  );
+}
+
 function ApprovalBanner({ review }: { review: OneReview }): ReactElement {
   const banner = bannerOf(review);
   const tone = TONES[banner.tone];
@@ -190,7 +225,7 @@ function ApprovalBanner({ review }: { review: OneReview }): ReactElement {
       <span className={`mt-0.5 flex-none ${tone.icon}`}>
         <AlertIcon />
       </span>
-      <div className="flex flex-col gap-1 text-sm text-text">
+      <div className="flex grow flex-col gap-1 text-sm text-text">
         <strong className="font-semibold">{banner.title}</strong>
         <span>
           {banner.body}
@@ -202,6 +237,7 @@ function ApprovalBanner({ review }: { review: OneReview }): ReactElement {
           )}
         </span>
       </div>
+      {review.approval.decision === 'failed' ? <ReviewAgain key={review.run} run={review.run} /> : null}
     </section>
   );
 }

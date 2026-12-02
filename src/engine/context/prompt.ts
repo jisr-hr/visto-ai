@@ -25,7 +25,7 @@ const LAST_OVERVIEW_LINE = 'The last review of this pull request summarized it a
 export function pullRequestHeader(pr: PullRequestInfo, fileCount: number, token: string, lastOverview?: string): string {
   return [
     `Repository: ${inlineText(pr.ref.owner)}/${inlineText(pr.ref.repo)}`,
-    `Pull request: #${pr.ref.number}`,
+    pr.localBranch === true ? 'Pull request: none yet (a local branch)' : `Pull request: #${pr.ref.number}`,
     `Base branch: ${inlineText(pr.baseBranch)}`,
     `Head branch: ${inlineText(pr.headBranch)}`,
     `Author: ${inlineText(pr.author)}`,

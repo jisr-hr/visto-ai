@@ -1,7 +1,7 @@
 // The UI's route: the built files, the sign-in routes, the JSON reads of the frame and Activity, and the accounts, under one
 // group (UI design 3.1, 3.2 and 5; calls 12, 13, 17, 23, 27 and 30; the password design 4.1, 4.3 and 4.5, calls 19 to 21); the
 // two routes of the page of one review, GET /api/reviews/<run> and GET /api/pulls/<owner>/<repo>/<number>/reviews (the plan "The
-// UI, One Review", calls 18 and 19); the four of Settings (the plan "The UI's Settings"); and the six of the plan "The UI's
+// UI, One Review", calls 18 and 19), and POST /api/reviews/<run>/retry, which asks a failed review again; the four of Settings (the plan "The UI's Settings"); and the six of the plan "The UI's
 // Overview, Repositories and Memory" (call 34): GET /api/overview, /api/health, /api/repositories,
 // /api/repositories/<owner>/<repo>/quality and /api/memory, and PUT /api/memory/<id>, an admin's change. Every answer is built by
 // headers.ts or files.ts. No log line holds a name, a login, a password or a hash. A name or a login is in the accounts' answers,
@@ -18,7 +18,7 @@ import { memory, switchMemory, switchOf } from './memory.ts';
 import { health, overview } from './overview.ts';
 import { quality, repositories } from './quality.ts';
 import type { InsightDeps } from './insight.ts';
-import { pullReviews, review } from './review.ts';
+import { pullReviews, review, reviewAgain } from './review.ts';
 import type { ApiDeps } from './api.ts';
 import type { AccountAnswer, Accounts, OneTime, Role, Ways } from './api-types.ts';
 import { CSRF_HEADER, cookiesOf, csrfOk } from './auth.ts';
@@ -32,7 +32,7 @@ import type { SettingsApiDeps } from './settings.ts';
 
 /** The fixed name a failed handler is logged with (call 30). */
 type Handler = 'me' | 'activity' | 'reviews' | 'signout' | 'ways' | 'own_password' | 'accounts' | 'account_new' | 'account_role' | 'account_reset' | 'account_remove' | 'review' | 'pull_reviews'
-  | 'settings' | 'settings_save' | 'settings_changes' | 'settings_export' | 'overview' | 'health' | 'repositories' | 'quality' | 'memory' | 'memory_switch';
+  | 'review_again' | 'settings' | 'settings_save' | 'settings_changes' | 'settings_export' | 'overview' | 'health' | 'repositories' | 'quality' | 'memory' | 'memory_switch';
 
 /** The API's paths, each with the methods it answers (one, or several as `GET, PUT`). A path here with no case of its own below is not found. */
 export const METHODS: ReadonlyMap<string, string> = new Map([
@@ -51,6 +51,8 @@ const INSIGHT_PATHS: ReadonlySet<string> = new Set(['/api/overview', '/api/healt
 
 /** The paths of one review and of a pull request's reviews: a run, and an owner, a repo and a number, written as a person types them. */
 export const ONE_REVIEW = /^\/api\/reviews\/([1-9][0-9]{0,9})$/;
+/** A failed review asked again: POST, behind a session and the token, by any role. */
+export const REVIEW_AGAIN = /^\/api\/reviews\/([1-9][0-9]{0,9})\/retry$/;
 export const REPOSITORY_QUALITY = /^\/api\/repositories\/([^/]+)\/([^/]+)\/quality$/;
 export const MEMORY_RECORD = /^\/api\/memory\/([1-9][0-9]{0,9})$/;
 export const PULL_REVIEWS = /^\/api\/pulls\/([^/]+)\/([^/]+)\/([1-9][0-9]{0,9})\/reviews$/;
@@ -201,6 +203,19 @@ export function createUiRoute(deps: {
     if (path === '/') return method === 'GET' ? redirect('/ui/') : fileAnswer(files, method, path);
     if (path === '/ui' || path.startsWith('/ui/')) return fileAnswer(files, method, path);
     if (path.startsWith('/api/reviews/') || path.startsWith('/api/pulls/')) {
+      const again = REVIEW_AGAIN.exec(path);
+      if (again !== null) {
+        const id = Number(again[1]);
+        if (id > MAX_ID) return refused(404, 'not_found');
+        if (method !== 'POST') return refused(405, 'method_not_allowed', { allow: 'POST' });
+        return behindSession(request, 'review_again', CHANGE, async (session) => {
+          // The posted review names who asked as @login: a password account's name is no GitHub login and could name a stranger, so it names nobody.
+          const asked = await reviewAgain(api, id, session.kind === 'github' ? session.login : null);
+          if (asked === 'not_found') return refused(404, 'not_found');
+          if (asked === 'not_failed') return refused(409, 'not_failed');
+          return json(200, { queued: true });
+        });
+      }
       const run = ONE_REVIEW.exec(path);
       const pull = run === null ? PULL_REVIEWS.exec(path) : null;
       const number = pull === null ? 0 : Number(pull[3]);

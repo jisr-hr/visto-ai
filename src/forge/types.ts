@@ -9,6 +9,7 @@ export interface PullRequestInfo {
   headSha: string;
   draft: boolean;
   fromFork?: boolean;         // whether the head branch lies in another repository than the base; absent: not known
+  localBranch?: true;         // a local branch with no pull request yet: ref.number is then 0 and means nothing
 }
 export type FileStatus = 'added' | 'modified' | 'removed' | 'renamed';
 export interface ChangedFile {
@@ -128,8 +129,8 @@ export interface FeatureOff { feature: 'reviews' | 'publishing' | 'resolving' | 
 export interface AppIdentity {
   read(): Promise<AppInfo>;
   /** What the app lacks: one entry for each permission or event a feature needs and the app has not got. `approval`: whether any repository has approval on.
-   *  `uiTeam`: whether the UI lets in the members of a team. */
-  lacks(dryRun: boolean, gate?: GateNeeds, approval?: boolean, uiTeam?: boolean): Promise<FeatureOff[]>;
+   *  `uiTeam`: whether the UI lets in the members of a team. `approvalTeams`: whether a repository with approval on lists a team among its authors. */
+  lacks(dryRun: boolean, gate?: GateNeeds, approval?: boolean, uiTeam?: boolean, approvalTeams?: boolean): Promise<FeatureOff[]>;
   /** True when the app may resolve a review thread: its `contents` permission is write or admin. */
   canResolve(): Promise<boolean>;
 }

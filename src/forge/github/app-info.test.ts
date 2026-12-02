@@ -131,6 +131,20 @@ test('with approval on and out of dry run the app needs administration read, pul
   ]);
   assert.deepEqual(missingFor(bare, true, undefined, true), missingFor(bare, true));
 });
+test('with approval on, out of dry run, and a team among its authors, the app needs members read', () => {
+  const permissions: Record<string, string> = { ...manifest.default_permissions };
+  delete permissions.members;
+  const noMembers: AppInfo = { botLogin: 'visto-test[bot]', permissions, events: manifest.default_events };
+  assert.deepEqual(missingFor(noMembers, false, undefined, true, undefined, true), [{ feature: 'approval', missing: 'members:read' }]);
+  assert.deepEqual(missingFor(noMembers, false, undefined, true, undefined, false), []);
+  assert.deepEqual(missingFor(noMembers, false, undefined, false, undefined, true), []);
+  assert.deepEqual(missingFor(noMembers, true, undefined, true, undefined, true), []);
+  assert.deepEqual(missingFor({ ...noMembers, permissions: { ...permissions, members: 'read' } }, false, undefined, true, undefined, true), []);
+});
+test('lacks passes a team among the authors', async () => {
+  const { info } = setup([new Response(JSON.stringify({ ...APP, events: FULL.events, permissions: { ...TODAYS.permissions, administration: 'read' } }))]);
+  assert.deepEqual((await info.lacks(false, NOTHING, true, false, true)).map((m) => [m.feature, m.missing]), [['approval', 'members:read']]);
+});
 test('lacks passes approval on', async () => {
   const { info } = setup([new Response(JSON.stringify({ ...APP, events: FULL.events, permissions: TODAYS.permissions }))]);
   assert.deepEqual((await info.lacks(false, NOTHING, true)).map((m) => [m.feature, m.missing]), [['approval', 'administration:read']]);

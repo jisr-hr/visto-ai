@@ -25,45 +25,49 @@ function textOf(v: unknown): string {
   return v;
 }
 
-export function createGithubAccess(opts: { auth: AppAuth; fetch: typeof fetch; apiBase?: string }): ForgeAccess {
-  const httpFor = async (installation: string) => {
-    const token = await opts.auth.installationToken(installation);
-    return createGithubHttp({ token, fetch: opts.fetch, ...(opts.apiBase === undefined ? {} : { apiBase: opts.apiBase }) });
+/** Reads a pull request as the git service has it now, with a plain token. null when it is not there. Rejects with a short code. */
+export function createGithubPullRequestReader(opts: { token: string; fetch: typeof fetch; apiBase?: string }): (ref: PullRequestRef) => Promise<LivePullRequest | null> {
+  const http = createGithubHttp(opts);
+  return async (ref) => {
+    const repo = http.repoUrl(ref);
+    const res = await http.send('GET', `${repo}/pulls/${ref.number}`, 'application/vnd.github+json');
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`github_${res.status}`);
+    const body = await jsonOf(res);
+    if (!isObject(body)) throw bad();
+    const base = objectAt(body, 'base');
+    const head = objectAt(body, 'head');
+    const { draft, merged, state } = body;
+    if (typeof draft !== 'boolean' || typeof merged !== 'boolean') throw bad();
+    if (state !== 'open' && state !== 'closed') throw bad();
+    if (body.body !== null && typeof body.body !== 'string') throw bad();
+    const baseSha = textOf(base.sha);
+    const headSha = textOf(head.sha);
+    const info = {
+      ref, title: textOf(body.title), description: body.body ?? '', author: authorOf(body.user).author,
+      baseBranch: textOf(base.ref), headBranch: textOf(head.ref), baseSha, headSha, draft, fromFork: fromForkOf(base, head),
+    };
+    if (merged || state !== 'open') return { info, state: merged ? 'merged' : 'closed' };
+    // The engine reads a file's old side at the merge base, not at the base branch's tip.
+    const url = `${repo}/compare/${encodeURIComponent(baseSha)}...${encodeURIComponent(headSha)}?per_page=1`;
+    const compare = await http.send('GET', url, 'application/vnd.github+json');
+    if (!compare.ok) throw new Error(`github_${compare.status}`);
+    info.baseSha = textOf(objectAt(await jsonOf(compare), 'merge_base_commit').sha);
+    return { info, state: 'open' };
   };
+}
 
+export function createGithubAccess(opts: { auth: AppAuth; fetch: typeof fetch; apiBase?: string }): ForgeAccess {
+  const withApi = opts.apiBase === undefined ? {} : { apiBase: opts.apiBase };
   return {
     async readPullRequest(ref: PullRequestRef, installation: string): Promise<LivePullRequest | null> {
-      const http = await httpFor(installation);
-      const repo = http.repoUrl(ref);
-      const res = await http.send('GET', `${repo}/pulls/${ref.number}`, 'application/vnd.github+json');
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`github_${res.status}`);
-      const body = await jsonOf(res);
-      if (!isObject(body)) throw bad();
-      const base = objectAt(body, 'base');
-      const head = objectAt(body, 'head');
-      const { draft, merged, state } = body;
-      if (typeof draft !== 'boolean' || typeof merged !== 'boolean') throw bad();
-      if (state !== 'open' && state !== 'closed') throw bad();
-      if (body.body !== null && typeof body.body !== 'string') throw bad();
-      const baseSha = textOf(base.sha);
-      const headSha = textOf(head.sha);
-      const info = {
-        ref, title: textOf(body.title), description: body.body ?? '', author: authorOf(body.user).author,
-        baseBranch: textOf(base.ref), headBranch: textOf(head.ref), baseSha, headSha, draft, fromFork: fromForkOf(base, head),
-      };
-      if (merged || state !== 'open') return { info, state: merged ? 'merged' : 'closed' };
-      // The engine reads a file's old side at the merge base, not at the base branch's tip.
-      const url = `${repo}/compare/${encodeURIComponent(baseSha)}...${encodeURIComponent(headSha)}?per_page=1`;
-      const compare = await http.send('GET', url, 'application/vnd.github+json');
-      if (!compare.ok) throw new Error(`github_${compare.status}`);
-      info.baseSha = textOf(objectAt(await jsonOf(compare), 'merge_base_commit').sha);
-      return { info, state: 'open' };
+      const token = await opts.auth.installationToken(installation);
+      return createGithubPullRequestReader({ token, fetch: opts.fetch, ...withApi })(ref);
     },
 
     async sourceFor(installation: string) {
       const token = await opts.auth.installationToken(installation);
-      return createGithubReadSource({ token, fetch: opts.fetch, ...(opts.apiBase === undefined ? {} : { apiBase: opts.apiBase }) });
+      return createGithubReadSource({ token, fetch: opts.fetch, ...withApi });
     },
   };
 }

@@ -111,6 +111,11 @@ export interface ApprovalSettings {
   threads: ApprovalThreads;
   /** 6.5: of the pull requests approval would approve, the percentage (0 to 100) sent to a person anyway; 0 switches the sample off. */
   auditShare: number;
+  /**
+   * Who may be approved: logins, and teams as <org>/<team-slug>, as written. Absent or empty: any author. An override that writes
+   * the list replaces the default's whole.
+   */
+  authors?: string[];
 }
 
 export const APPROVAL_OFF: ApprovalSettings = { enabled: false, threads: 'strict', auditShare: 5 };
@@ -200,11 +205,15 @@ function gateBranchIssues(repositories: { defaults: { gate: GateSettings }; over
 }
 
 /** The approval keys of a `score` block, as the schema gives them. */
-interface ApprovalKeys { autoApprove?: boolean | undefined; approvalThreads?: ApprovalThreads | undefined; auditShare?: number | undefined }
+interface ApprovalKeys {
+  autoApprove?: boolean | undefined; approvalThreads?: ApprovalThreads | undefined; auditShare?: number | undefined; autoApproveAuthors?: string[] | undefined;
+}
 
 /** `{ approval }` with the keys a `score` block writes, under the settings' names; nothing when it writes none. */
 function approvalWritten(score: ApprovalKeys | undefined): { approval?: Partial<ApprovalSettings> } {
-  const approval = definedOnly({ enabled: score?.autoApprove, threads: score?.approvalThreads, auditShare: score?.auditShare });
+  const approval = definedOnly({
+    enabled: score?.autoApprove, threads: score?.approvalThreads, auditShare: score?.auditShare, authors: score?.autoApproveAuthors,
+  });
   return Object.keys(approval).length === 0 ? {} : { approval };
 }
 
@@ -526,6 +535,16 @@ export function approvalUseOf(config: DeploymentConfig): boolean {
   const { defaults, overrides } = config.repositories;
   const merged = [defaults, ...Object.keys(overrides).map((name) => repoSettingsFor(config, name))];
   return merged.some((s) => approvalOf(s).enabled);
+}
+
+/** Whether the defaults or some override, once merged, has automatic approval on and lists a team among its authors. */
+export function approvalTeamsOf(config: DeploymentConfig): boolean {
+  const { defaults, overrides } = config.repositories;
+  const merged = [defaults, ...Object.keys(overrides).map((name) => repoSettingsFor(config, name))];
+  return merged.some((s) => {
+    const approval = approvalOf(s);
+    return approval.enabled && (approval.authors ?? []).some((entry) => entry.includes('/'));
+  });
 }
 
 /** The two keys the engine reads. */
