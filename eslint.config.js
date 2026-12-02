@@ -25,11 +25,11 @@ const evalSeed = ['src/eval/history/seed.ts', 'src/eval/history/seed.test.ts', '
 
 // Flat config does not merge a rule's options across blocks: each block carries every restriction for its files.
 export default tseslint.config(
-  { ignores: ['node_modules/', 'runs/', '.superpowers/', 'ui/'] },
+  { ignores: ['node_modules/', 'runs/', '.superpowers/', 'ui/', 'dist/'] },
   ...tseslint.configs.recommended,
   {
     files: ['src/**/*.ts'],
-    ignores: ['src/forge/github/**', 'src/eval/**', 'src/mcp/**', 'src/main.ts', 'src/db/**', 'src/memory/**'],
+    ignores: ['src/forge/github/**', 'src/eval/**', 'src/mcp/**', 'src/main.ts', 'src/db/**', 'src/memory/**', 'src/cli/**'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [githubAdapter, ...mcpPart], paths: postgresClients }],
     },
@@ -80,6 +80,13 @@ export default tseslint.config(
     files: ['src/eval/cli.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: evalForbidden, paths: postgresClients }],
+    },
+  },
+  {
+    // The visto-ai command reads GitHub, as the eval's command line does; it builds no MCP client and reaches no database.
+    files: ['src/cli/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: ['**/mcp/**', '**/db/**', '**/shell/**', '../main.ts', '../service.ts'], paths: postgresClients }],
     },
   },
   {
