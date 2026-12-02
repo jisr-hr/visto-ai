@@ -342,6 +342,21 @@ test('on a narrow screen the menu button shows the entries, and a link in them h
   await user.keyboard('{Escape}');
   expect(button).toHaveAttribute('aria-expanded', 'false');
   expect(button).toHaveFocus();
+
+  // From the page too, where the focus stays; but not when a field of the page took the key to close itself.
+  const onPage = screen.getByRole('main').querySelector<HTMLElement>('a[href], button, input, select');
+  expect(onPage).not.toBeNull();
+  await user.click(button);
+  onPage?.focus();
+  const taken = (event: KeyboardEvent): void => event.preventDefault();
+  onPage?.addEventListener('keydown', taken);
+  await user.keyboard('{Escape}');
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+  onPage?.removeEventListener('keydown', taken);
+  await user.keyboard('{Escape}');
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(classes(menu)).toEqual(words(menuClosed));
+  expect(onPage).toHaveFocus();
 });
 
 test('sign out sends the token for changes and shows the sign-in page', async () => {

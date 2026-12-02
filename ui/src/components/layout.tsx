@@ -1,8 +1,8 @@
 // The layout of the approved mockups (Activity.dc.html, lines 48 to 73): the sidebar with the brand, the entries, the mode, who
 // is signed in, the theme switch and sign-out (call 24), around the page in the main box (Task 10, rules 3 and 5 to 8). Settings
 // is an admin's entry only, and the user block says how the person signed in (the password design 4.7).
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { usePoll } from '../api.ts';
 import type { Api } from '../api.ts';
 import type { Me } from '../api-types.ts';
@@ -112,18 +112,26 @@ export function Layout({
   );
   const running = polled.data === null ? 0 : reviewCounts(polled.data.jobs).running;
   const theme = useSyncExternalStore(subscribeTheme, shownTheme);
-  // The narrow screen's menu: closed at first, and closed again by any link in it, the page's own included. Escape closes it
-  // too and puts the focus back on its button; opening leaves the focus on the button, and Tab goes on into the menu.
+  // The narrow screen's menu: closed at first, and closed again by any link in it, the page's own included. Opening leaves the
+  // focus on the button, and Tab goes on into the menu.
   const [open, setOpen] = useState(false);
+  const bar = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   function menuClicked(event: MouseEvent<HTMLDivElement>): void {
     if (event.target instanceof Element && event.target.closest('a') !== null) setOpen(false);
   }
-  function keyDown(event: KeyboardEvent<HTMLElement>): void {
-    if (event.key !== 'Escape' || !open) return;
-    setOpen(false);
-    menuButton.current?.focus();
-  }
+  // While it is open, Escape closes it wherever the focus is, unless a field of the page took the key to close itself. From
+  // inside the bar the focus goes back to the button; on the page it stays where it is.
+  useEffect(() => {
+    if (!open) return undefined;
+    function escape(event: KeyboardEvent): void {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      setOpen(false);
+      if (bar.current?.contains(document.activeElement) === true) menuButton.current?.focus();
+    }
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [open]);
 
   function signOut(): void {
     api.signOut(me.csrf).then(
@@ -147,7 +155,7 @@ export function Layout({
             a short page does not stretch the closed bar. */}
         <aside
           className="sticky top-0 z-20 flex max-h-dvh max-w-full shrink grow basis-[232px] flex-col gap-6 overflow-y-auto border-r border-border bg-card px-3.5 py-5 max-[819px]:basis-full max-[819px]:border-b min-[820px]:h-screen min-[820px]:self-start"
-          onKeyDown={keyDown}
+          ref={bar}
         >
           <div className="flex items-center justify-between gap-2">
             <Brand />
