@@ -14,7 +14,8 @@ A map of the repository, for finding your way before a change. The service's cod
 | `src/engine` | The review engine: building the context, the model call, the checks on the answer, and rendering the review. |
 | `src/engine/score` | Blocks, the rules that score without the model, and the floors from `.visto-ai.yml`. |
 | `src/engine/scorer` | The optional second scorer and its client. |
-| `src/forge` | The boundary to git services. `src/forge/github` holds the GitHub sources, the webhook reader, the writer that posts, and `npm run app:create`. |
+| `src/forge` | The boundary to git services. `src/forge/github` holds the GitHub sources, the webhook reader, the writer that posts, and `npm run app:create`. `src/forge/git` reads a local repository's branch for the `visto-ai` command, with `git` and never writing. |
+| `src/cli` | The `visto-ai` command: a review run on your own machine and printed ([Review on your machine](local-review.md)). |
 | `src/shell` | Around the engine: receiving a webhook, the queue of review jobs, running, publishing and following up a review, the daily spend limit and the model's health, alerts, the learning pass and the nightly lessons judge, and the health of extension modules, MCP servers and memory. |
 | `src/gate` | The merge gate: which pull requests are gated, the check it writes, and the `/done` and skip commands. |
 | `src/approval` | Automatic approval: which threads are closed for it, the decision, the audit sample's draw, its texts, and the withdrawal job. |

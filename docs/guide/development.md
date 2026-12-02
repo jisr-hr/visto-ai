@@ -18,6 +18,12 @@ npm run lint
 
 Tests need no database and no network. Database tests run against an in-process Postgres (PGlite). The test setup blocks sockets and `fetch` and clears credential variables from the environment, so a test that tries to reach GitHub or a model fails.
 
+## The npm package
+
+The `visto-ai` command ([Review on your machine](local-review.md)) is published to npm as `visto-ai`. Node does not run TypeScript from inside `node_modules`, so the package holds JavaScript: `npm run build` compiles `src/cli/main.ts` and what it imports into `dist/`, and `npm pack` runs it first. From a checkout, `node src/cli/main.ts review ...` needs no build. The check on every pull request builds the package, runs the built command and lists what the package would hold.
+
+Each release publishes it: the release workflow's `npm` job checks out the release's tag and runs `npm publish`, with npm's trusted publishing (GitHub's OIDC token, no npm token stored), and npm adds a provenance statement. npm lets a trusted publisher be set only on a package that exists, so the first version is published once by hand, by a member of the `visto-ai` npm organisation, from a checkout of `main` (`npm publish --access public`), and the package is then given to the organisation. Then, on the package's settings on npmjs.com, add a trusted publisher: GitHub Actions, organisation `visto-ai`, repository `visto-ai`, workflow `release.yml`, no environment, with direct `npm publish` allowed. A trusted publisher that has not published within 2 days of being made expires, so release within 2 days.
+
 ## The UI package
 
 The web UI lives in `ui/`, a package of its own: React, TypeScript, Vite and Tailwind CSS, tested with Vitest and Testing Library. It has its own exact versions, lock file, lint config and `node_modules`. The root lint ignores it, and nothing in `src/` imports from it; the one file it shares with the service is `src/ui/api-types.ts`, read as types.
