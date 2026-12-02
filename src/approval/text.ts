@@ -22,6 +22,8 @@ const REASONS: Record<Exclude<ApprovalCode, 'approved'>, (meta: Meta) => string>
   draft: () => 'this pull request is a draft.',
   from_fork: () => 'its branch is in a fork, and a pull request from a fork is never approved automatically.',
   origin_unknown: () => 'the reviewer could not tell whether its branch is in this repository.',
+  author_not_listed: () => 'the account that opened it is not one of the accounts or teams whose pull requests this reviewer may approve.',
+  author_unreadable: (m) => `the reviewer could not read whether the account that opened it is in a team whose pull requests this reviewer may approve (\`${shown(m.code)}\`).`,
   threads_unreadable: (m) => `the review threads of this pull request could not be read (\`${shown(m.code)}\`).`,
   // The strict rule says how a thread closes; any other rule gives only what holds under every rule.
   open_thread: (m) => (m.rule === 'strict' ? OPEN_STRICT : OPEN_GATE),
