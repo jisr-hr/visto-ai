@@ -281,7 +281,7 @@ test('the period is sent to the server, and the overview is read again every min
   if (state !== undefined) Object.defineProperty(Document.prototype, 'visibilityState', state);
 });
 
-test('reviews per day draw one column a day with its counts and spend in its title', async () => {
+test('reviews per day draw one column a day, and hovering one shows its counts and spend', async () => {
   const days = perDay((i) => (i === 5 ? { published: 22 } : i === 14 ? { published: 12, failed: 1, cost: 3.1 } : {}));
   const { api } = fakeApi({ overview: () => Promise.resolve({ ...OVERVIEW, perDay: days }), health: () => Promise.resolve(HEALTH) });
   const first = open(api);
@@ -289,8 +289,8 @@ test('reviews per day draw one column a day with its counts and spend in its tit
   const chart = await screen.findByRole('img', { name: 'Reviews per day over the last 30 days, between 6 and 22 a day' });
   expect(classes(chart)).toEqual(words('flex h-[180px] items-end gap-[5px] border-b border-border pt-2'));
   expect(chart.children).toHaveLength(30);
-  const column = within(chart).getByTitle('Feb 14: 12 published, 0 dry run or not posted, 1 failed, $3.10 spent');
-  expect(classes(column)).toEqual(words('flex h-full flex-1 flex-col justify-end gap-0.5'));
+  const column = chart.children[14] as HTMLElement;
+  expect(classes(column)).toEqual(words('flex h-full flex-1 flex-col justify-end gap-0.5 rounded-t-[4px]'));
   // The failed part is on top of the published one, each as tall as its share of the busiest day.
   expect([...column.children].map((part) => classes(part))).toEqual([
     words('rounded-[3px] bg-bad'), words('rounded-t-[4px] rounded-b-[2px] bg-accent opacity-90'),
@@ -300,6 +300,20 @@ test('reviews per day draw one column a day with its counts and spend in its tit
   const tallest = chart.children[5] as HTMLElement;
   expect(tallest.children).toHaveLength(1);
   expect((tallest.firstElementChild as HTMLElement).style.height).toBe('100%');
+
+  // Hovering a column marks it and shows its day beside it; leaving the chart hides it.
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  const user = userEvent.setup();
+  await user.hover(column);
+  const tip = screen.getByRole('tooltip');
+  expect(classes(column)).toContain('bg-subtle');
+  expect(tip.textContent).toBe('Feb 14Published12Failed113 in all$3.10 spent');
+  expect(tip.style.left).toBe('calc(50% + 8px)');
+  await user.hover(chart.children[24] as HTMLElement);
+  expect(screen.getByRole('tooltip').style.right).toBe('calc(20% + 8px)');
+  expect(classes(column)).not.toContain('bg-subtle');
+  await user.unhover(chart.parentElement as HTMLElement);
+  expect(screen.queryByRole('tooltip')).toBeNull();
 
   // The legend and the axis.
   const card = cardOf('Reviews per day');
@@ -319,6 +333,8 @@ test('reviews per day draw one column a day with its counts and spend in its tit
   open(second);
   const again = await screen.findByRole('img', { name: /^Reviews per day over the last 30 days/ });
   expect(within(cardOf('Reviews per day')).getByText('Dry run or not posted')).toBeInTheDocument();
+  await userEvent.setup().hover(again.children[3] as HTMLElement);
+  expect(screen.getByRole('tooltip').textContent).toBe('Feb 3Published6Dry run or not posted1Failed07 in all$1.00 spent');
   expect([...again.children[3]!.children].map((part) => classes(part))).toEqual([
     words('rounded-[3px] bg-muted'), words('rounded-t-[4px] rounded-b-[2px] bg-accent opacity-90'),
   ]);
