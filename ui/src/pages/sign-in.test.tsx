@@ -63,6 +63,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['ways']);
       return over.ways ? over.ways() : Promise.resolve({ github: true });
     },
+    guest: () => {
+      calls.push(['guest']);
+      return over.guest ? over.guest() : notExpected();
+    },
     accounts: () => {
       calls.push(['accounts']);
       return notExpected();
@@ -828,4 +832,41 @@ test('neither form lets its submit reload the page, also while it is sent', asyn
   expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine', false]]);
   await act(async () => chosen.resolve({ next: 'signed_in' }));
   expect(onSignedIn).toHaveBeenCalledTimes(1);
+});
+
+test('with guests, a button after the way through GitHub lets a person look without signing in', async () => {
+  let answer: () => Promise<void> = () => Promise.reject(new RequestFailed(503, 'busy'));
+  const onSignedIn = vi.fn();
+  const { api, sent } = fakeApi({ ways: () => Promise.resolve({ github: true, open: true, guests: true }), guest: () => answer() });
+  const { unmount } = render(<SignIn api={api} error={null} onSignedIn={onSignedIn} />);
+  const link = await screen.findByRole('link', { name: 'Sign in with GitHub' });
+  const look = screen.getByRole('button', { name: 'Continue without signing in' });
+  expect(classes(look)).toEqual(words(button, 'self-start'));
+  const or = screen.getByText(OR_PASSWORD);
+  expect(link.compareDocumentPosition(look) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(look.compareDocumentPosition(or) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  // A refusal is said, and the button can be pressed again.
+  for (const [failure, text] of [[new RequestFailed(503, 'busy'), BUSY], [new RequestFailed(0, 'network'), UNREACHABLE], [new RequestFailed(403, 'origin'), FAILED]] as const) {
+    answer = () => Promise.reject(failure);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without signing in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(text);
+    expect(screen.getByRole('button', { name: 'Continue without signing in' })).toBeEnabled();
+  }
+  expect(onSignedIn).not.toHaveBeenCalled();
+  answer = () => Promise.resolve();
+  fireEvent.click(screen.getByRole('button', { name: 'Continue without signing in' }));
+  await act(async () => {});
+  expect(onSignedIn).toHaveBeenCalledTimes(1);
+  expect(sent('guest')).toEqual([['guest'], ['guest'], ['guest'], ['guest']]);
+  unmount();
+
+  // Without guests, or with a guests that is not a yes, no such button.
+  for (const ways of [{ github: true, open: true }, { github: true, open: true, guests: 'true' }] as unknown as Ways[]) {
+    const fake = fakeApi({ ways: () => Promise.resolve(ways) });
+    const shown = render(<SignIn api={fake.api} error={null} onSignedIn={() => {}} />);
+    await screen.findByRole('link', { name: 'Sign in with GitHub' });
+    expect(screen.queryByRole('button', { name: 'Continue without signing in' })).toBeNull();
+    shown.unmount();
+  }
 });

@@ -65,6 +65,7 @@ function fakeApi(view: SettingsView, over: Partial<Api> = {}) {
     reviews: () => Promise.resolve(REVIEWS),
     signOut: () => Promise.resolve(),
     ways: () => Promise.resolve({ github: true }),
+    guest: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     passwordSignIn: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     firstPassword: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     changePassword: () => Promise.reject(new RequestFailed(500, 'not_expected')),

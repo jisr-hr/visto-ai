@@ -78,6 +78,8 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
   const [github, setGithub] = useState(false);
   // Anyone may sign in through GitHub (as a viewer): GitHub's way in comes first.
   const [open, setOpen] = useState(false);
+  // Anyone may look without signing in, as a guest: a button after GitHub's way in.
+  const [guests, setGuests] = useState(false);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   // The choice of a password: the name and the one-time password the first step sent, kept together; null on the first step.
@@ -97,6 +99,7 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
       if (live && ways.github === true) {
         setGithub(true);
         setOpen(ways.open === true);
+        setGuests(ways.open === true && ways.guests === true);
       }
     }).catch(() => {});
     return () => {
@@ -129,6 +132,19 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
       setChosen('');
       setAgain('');
       setSending(false);
+    } catch (failure) {
+      refuse(refusalOf(failure));
+    }
+  }
+
+  /** Look without signing in: the service sets a guest's cookie, then the app reads who is signed in, as after a sign-in. */
+  async function look(): Promise<void> {
+    if (sending) return;
+    setSending(true);
+    setSaid({ text: null });
+    try {
+      await api.guest();
+      return onSignedIn();
     } catch (failure) {
       refuse(refusalOf(failure));
     }
@@ -201,6 +217,11 @@ export function SignIn({ api, error, onSignedIn }: { api: Api; error: string | n
               <>
                 {keep}
                 {githubLink}
+                {guests ? (
+                  <Button type="button" className="self-start" disabled={sending} onClick={() => void look()}>
+                    Continue without signing in
+                  </Button>
+                ) : null}
                 <p className="text-sm text-muted">Or with your name and password:</p>
                 {byForm ? alertLine : null}
               </>

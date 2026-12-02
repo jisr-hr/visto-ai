@@ -35,6 +35,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['ways']);
       return over.ways ? over.ways() : Promise.resolve({ github: true });
     },
+    guest: () => {
+      calls.push(['guest']);
+      return over.guest ? over.guest() : Promise.resolve();
+    },
     accounts: () => {
       calls.push(['accounts']);
       return over.accounts ? over.accounts() : Promise.resolve({ now: NOW, accounts: [] });
@@ -573,5 +577,36 @@ test('a read again after a 403 forbidden that is answered 401 signs out, one tha
   await act(async () => again.resolve(ME));
   expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
   expect(screen.getByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
+  expect(window.location.pathname).toBe('/ui/signin');
+});
+
+test("a guest's account area says so, and its Sign in leaves guest mode for the sign-in page", async () => {
+  at('/ui/');
+  let tries = 0;
+  const guest: Me = { ...ME, name: 'Guest', kind: 'guest', role: 'viewer', csrf: '' };
+  const { api, calls } = fakeApi({
+    me: () => Promise.resolve(guest),
+    // Refused first: the browser signed in in another tab, so the empty token is no longer its session's.
+    signOut: () => (++tries === 1 ? Promise.reject(new RequestFailed(403, 'csrf')) : Promise.resolve()),
+  });
+  render(<App api={api} />);
+  expect(await screen.findByText('Not signed in')).toBeInTheDocument();
+  expect(screen.getByText('Guest')).toBeInTheDocument();
+  expect(screen.queryByText('Signed in with GitHub')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Change password' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+  expect(within(screen.getByRole('navigation', { name: 'Main' })).queryByRole('link', { name: 'Settings' })).toBeNull();
+  const user = userEvent.setup();
+
+  const reads = calls.filter(([name]) => name === 'me').length;
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  await act(async () => {});
+  // Who is signed in is read again, and the page stays.
+  expect(calls.filter(([name]) => name === 'me').length).toBe(reads + 1);
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute('href', '/api/auth/start');
+  expect(calls.filter(([name]) => name === 'signOut')).toEqual([['signOut', ''], ['signOut', '']]);
   expect(window.location.pathname).toBe('/ui/signin');
 });
