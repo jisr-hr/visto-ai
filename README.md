@@ -184,7 +184,7 @@ The rules the review model follows are in [contract/review-contract.md](contract
 
 ## Releases
 
-Visto AI follows [semantic versioning](https://semver.org) and is released as `0.x`. Each release is published on the [releases page](https://github.com/visto-ai/visto-ai/releases) with notes built from the commit messages, and as a Docker image tagged with its version and `latest`. Pin a version in production. Until `1.0`, a breaking change bumps the minor version, so read the release notes before you upgrade.
+Visto AI follows [semantic versioning](https://semver.org). Each release is published on the [releases page](https://github.com/visto-ai/visto-ai/releases) with notes built from the commit messages, and as a Docker image tagged with its version and `latest`. Pin a version in production. A breaking change bumps the major version, so read the release notes before you upgrade.
 
 ## Development
 

@@ -24,7 +24,7 @@ services:
     image: vistoaichecker/visto-ai:0.6.0
 ```
 
-To upgrade, read the [release notes](https://github.com/visto-ai/visto-ai/releases) first: before 1.0, a breaking change bumps the minor version. Then change the tag (or run `docker compose pull` if you track `latest`) and restart:
+To upgrade, read the [release notes](https://github.com/visto-ai/visto-ai/releases) first: a breaking change bumps the major version. Then change the tag (or run `docker compose pull` if you track `latest`) and restart:
 
 ```bash
 docker compose pull
