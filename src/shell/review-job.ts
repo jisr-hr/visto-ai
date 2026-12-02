@@ -92,6 +92,8 @@ export interface ReviewJobDeps {
   scorerHealth?: { noted(ok: boolean, code: string): void };
   /** The base branch's rule on stale approvals, for the decision at publish; absent: it cannot be read, and nothing is approved. */
   approvals?: ForgeApprovals;
+  /** Whether a login is an active member of a team, for the author check at publish; absent: no team can be read, and nothing is approved by one. */
+  isTeamMember?: (installation: string, team: string, login: string) => Promise<boolean>;
   /** Called after a withdraw job was stored, so that its runner starts it at once. */
   onWithdraw?: () => void;
   /** The deployment's audit key; absent: a share above 0 draws every pull request. Never logged, stored or posted. */
@@ -924,6 +926,11 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
           enforcedCheck: (base) => (gatingOf(settings, base) === 'enforce' ? settings.gate.checkName : null),
           // The audit sample (6.5), with the share as the settings read now and the deployment's key: asked by the decision last.
           drawn: () => drawnForAudit(deps.auditKey, job.ref, approval.auditShare),
+          // The author check, with the list as the settings read now; a team is read with this job's installation.
+          authors: approval.authors ?? [],
+          isTeamMember: (team, login) => (deps.isTeamMember === undefined
+            ? Promise.reject(new Error('internal_error'))
+            : deps.isTeamMember(installation, team, login)),
         };
       };
       let out: PublishOutcome;

@@ -1,3 +1,4 @@
+import { authorRefusal } from '../approval/authors.ts';
 import type { ApprovalCode } from '../approval/rule.ts';
 import { liveRefusal, storedRefusal } from '../approval/rule.ts';
 import { approvalParagraph } from '../approval/text.ts';
@@ -42,6 +43,10 @@ export interface ApprovalContext {
   /** The gate's check name where the gate enforces on this base branch; null elsewhere. A branch that requires it holds condition 8. */
   enforcedCheck: (baseBranch: string) => string | null;
   drawn: () => boolean;   // 6.5: asked once, last, only when every other condition held; a throw or any answer but false is drawn
+  /** Who may be approved: logins, and teams as <org>/<team-slug>; empty: any author. */
+  authors: readonly string[];
+  /** Whether a login is an active member of a team, with the repository's installation. Rejects with a short code. */
+  isTeamMember: (team: string, login: string) => Promise<boolean>;
 }
 
 /** A decision, with the short code of the read that failed when it names one. */
@@ -51,8 +56,8 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'obj
 
 /**
  * The decision on automatic approval at the moment of posting (6.4): each condition only when the ones before it held, so that a
- * read is made only when needed: the stored runs and comments, the live pull request, its threads, the base branch's rule, and
- * last the audit sample (6.5). What cannot be read, or told, is never approved.
+ * read is made only when needed: the stored runs and comments, the live pull request, the author's teams, its threads, the base
+ * branch's rule, and last the audit sample (6.5). What cannot be read, or told, is never approved.
  */
 async function decide(deps: PublishDeps, ref: PullRequestRef, installation: string, run: StoredRun, info: PullRequestInfo, ctx: ApprovalContext): Promise<Decision> {
   const runs = ctx.runs;
@@ -63,6 +68,9 @@ async function decide(deps: PublishDeps, ref: PullRequestRef, installation: stri
   if (stored !== null) return { code: stored };
   const live = liveRefusal(info);
   if (live !== null) return { code: live };
+  // The author check: the list of authors, its teams read only when no account admits.
+  const author = await authorRefusal(ctx.authors, info.author, ref.owner, ctx.isTeamMember);
+  if (author !== null) return author;
 
   let threads: ReviewThread[];
   try {

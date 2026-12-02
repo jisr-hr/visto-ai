@@ -172,6 +172,7 @@ async function harness(options: Options = {}) {
   const approvalCalls: unknown[] = [];
   /** The fourth argument of each call of `lacks`. */
   const uiTeamCalls: unknown[] = [];
+  const approvalTeamsCalls: unknown[] = [];
   /** Every call of the checks, as [name, ...args]. */
   const checked: unknown[][] = [];
   /** The checks GitHub holds, by commit. */
@@ -184,7 +185,7 @@ async function harness(options: Options = {}) {
   const appInfo: AppIdentity = {
     read: () => Promise.reject(new Error('not_used')),
     canResolve: () => Promise.resolve(false),
-    lacks: (dryRun, gate, approval, uiTeam) => (order.push('lacks'), lacksCalls.push(dryRun), gateCalls.push(gate), approvalCalls.push(approval), uiTeamCalls.push(uiTeam), options.lacks instanceof Error ? Promise.reject(options.lacks) : Promise.resolve(options.lacks ?? [])),
+    lacks: (dryRun, gate, approval, uiTeam, approvalTeams) => (order.push('lacks'), lacksCalls.push(dryRun), gateCalls.push(gate), approvalCalls.push(approval), uiTeamCalls.push(uiTeam), approvalTeamsCalls.push(approvalTeams), options.lacks instanceof Error ? Promise.reject(options.lacks) : Promise.resolve(options.lacks ?? [])),
   };
 
   const db: Db = {
@@ -211,7 +212,7 @@ async function harness(options: Options = {}) {
   const lock: InstanceLock = { release: async () => { events.push('release'); } };
 
   const h = {
-    db, queries, allQueries, reviewDeps, engineSettings, modelRequests, events, order, lacksCalls, gateCalls, approvalCalls, uiTeamCalls, checked, held, timers, inputs, fetched, listedSince, logged, writes,
+    db, queries, allQueries, reviewDeps, engineSettings, modelRequests, events, order, lacksCalls, gateCalls, approvalCalls, uiTeamCalls, approvalTeamsCalls, checked, held, timers, inputs, fetched, listedSince, logged, writes,
     port: 0,
     /** What the clock reads; a test may move it. */
     now: options.now ?? at(0),
@@ -2216,6 +2217,34 @@ test('the app is asked what it lacks for approval when a repository has it on', 
     const h = await harness({ dryRun: false, ...(yaml === undefined ? {} : { repositoriesYaml: yaml }) });
     await (await h.start()).settled;
     assert.deepEqual([h.lacksCalls, h.approvalCalls], [[false], [approval]], String(yaml));
+  }
+});
+
+test('the app is asked for members read for approval only when a repository with approval on lists a team', async () => {
+  const teams = 'repositories:\n  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [acme/core] } }\n';
+  for (const [yaml, expected] of [
+    [teams, true],
+    ['repositories:\n  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [octo-lead] } }\n', false],
+    ['repositories:\n  defaults: { score: { autoApprove: false, autoApproveAuthors: [acme/core] } }\n', false],
+  ] as const) {
+    const h = await harness({ dryRun: false, repositoriesYaml: yaml });
+    await (await h.start()).settled;
+    assert.deepEqual(h.approvalTeamsCalls, [expected], yaml);
+  }
+});
+
+test("a team among the authors is read with the gate's team lookup, and only a member is approved", async () => {
+  const yaml = 'repositories:\n  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [acme/core] } }\n';
+  for (const [member, approved, code] of [[true, true, 'approved'], [false, false, 'author_not_listed']] as const) {
+    const seen = approvalsFake();
+    const h = await harness({ dryRun: false, repositoriesYaml: yaml, threads: [], result: approvable(), approvals: seen.approvals, member });
+    h.live = liveAt('h1');
+    await (await h.start()).settled;
+    await h.webhook(pr('opened'), 'd1');
+    const decided = () => h.db.query<{ approved: boolean; approval_code: string | null }>('select approved, approval_code from visto_ai.review_runs where published');
+    await h.until(async () => (await decided()).length > 0);
+    assert.deepEqual((await decided()).map((r) => [r.approved, r.approval_code]), [[approved, code]], String(member));
+    assert.ok(h.checked.some((c) => c[0] === 'isTeamMember'), String(member));
   }
 });
 
