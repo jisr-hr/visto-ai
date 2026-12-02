@@ -15,6 +15,7 @@ From the conversation of 2026-12-01:
 - **O-LR-3.** The branch form reviews committed changes only; uncommitted changes get a warning.
 - **O-LR-4.** Installed and run with npm, with no service set up.
 - **O-LR-5.** "We have to include in the CI the build and publish of the npm package."
+- **O-LR-6.** It is published to npmjs under the owner's npm organisation `visto-ai`, as the unscoped package `visto-ai` (chosen over `@visto-ai/cli`), so it runs as `npx visto-ai review`.
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -90,7 +91,7 @@ model:
 
 ### 4.6 The package
 
-- The npm package `visto-ai` (the name is free on the registry as of 2026-12-01), with one command, `visto-ai`: a `bin` entry, and a `#!/usr/bin/env node` line at the top of `src/cli/main.ts`.
+- The unscoped npm package `visto-ai` (O-LR-6; the name is free on the registry as of 2026-12-01), with one command, `visto-ai`: a `bin` entry, and a `#!/usr/bin/env node` line at the top of `src/cli/main.ts`.
 - **Compiled.** Node refuses to strip types from `.ts` files under `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, checked on Node 26.12), so the package ships JavaScript. `tsc` compiles the files the command imports (from `src/cli/main.ts`), rewriting the `.ts` import extensions, with `rootDir` `src` and `outDir` `dist`, so `dist/cli/main.js` sits as deep as `src/cli/main.ts` and reads `../../contract/` alike. `npm run build` makes `dist/`, and `npm pack` runs it first. Node 26 or later, as today.
 - **What it holds.** A `files` list: `dist/` and `contract/*.md` (npm adds the README, the licence and `package.json`). `dist/` is added to `.gitignore`, to the lint's ignores and to `.dockerignore`.
 - **From a checkout**, `node src/cli/main.ts review --base dev` works with no build, as every other script here does.
@@ -98,8 +99,8 @@ model:
 - **CI builds it** (O-LR-5): the check on every pull request builds the package, runs the built command once and lists what `npm pack` would hold, so a broken build fails the check.
 - **Each release publishes it** (O-LR-5): a job `npm` in the release workflow, after the `tag` job, checks out the release's tag (its `package.json` holds the new version), installs, and runs `npm publish --access public`, which builds first. It authenticates with npm's trusted publishing (the builder's): GitHub's OIDC token, with `id-token: write` on that job only, and no npm token stored anywhere; npm adds a provenance statement on its own. The image and the GitHub release do not wait on it, so an npm failure does not hold them; it shows as a failed job of the release run.
 - **The owner's one-time setup**, before the first release that carries this change. npm lets a trusted publisher be set only on a package that exists, and one that has not published within 2 days of being made expires:
-  1. An npm account (or organisation) that will own `visto-ai`, with two-factor sign-in.
-  2. The first version published by hand from a checkout of `main`: `npm publish --access public`.
+  1. Signed in to npm as a member of the organisation `visto-ai`, with two-factor sign-in.
+  2. The first version published by hand from a checkout of `main`: `npm publish --access public`. An unscoped package belongs to the account that first publishes it, so the package is then given to the organisation from its settings on npmjs.com, so that it is listed under the organisation's packages (O-LR-6).
   3. On the package's settings on npmjs.com, a trusted publisher: GitHub Actions, organisation `visto-ai`, repository `visto-ai`, workflow `release.yml`, no environment, with direct `npm publish` allowed (npm allows only `npm stage publish` unless this is ticked).
   4. A release within 2 days of step 3.
 
