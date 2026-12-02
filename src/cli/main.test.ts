@@ -30,6 +30,8 @@ function harness(over: Partial<CliIo> = {}): Harness {
     fetch: (async (url: string | URL | Request) => { requests.push(String(url)); throw new Error('no network'); }) as typeof fetch,
     sleep: async () => {},
     clock: () => new Date('2026-01-02T03:04:05Z'),
+    terminal: false,
+    every: () => () => {},
     out: (text) => { out.push(text); },
     err: (text) => { err.push(text); },
     ...over,
@@ -241,9 +243,15 @@ test('reviews an open pull request and prints its body', async () => {
     assert.equal(await main(['review', 'acme/shop#7'], h.io), 0);
     assert.match(h.out(), /^# acme\/shop#7\n\n/);
     assert.match(h.out(), /## Summary\n\nsrc\/a\.ts looks fine\./);
-    assert.match(h.err(), /^acme\/shop#7: 1 changed file\n/m);
-    assert.match(h.err(), /^acme\/shop#7: cost 0\.0010, models vendor\/model-a\n/m);
-    assert.match(h.err(), /Total cost: 0\.0010\n$/);
+    assert.equal(h.err(), [
+      'acme/shop#7: reading the pull request',
+      'acme/shop#7: 1 changed file',
+      'acme/shop#7: sending 1 batch to vendor/model-a',
+      'acme/shop#7: batch 1 of 1 done (0:00)',
+      'acme/shop#7: done in 0:00, cost 0.0010, models vendor/model-a',
+      'Total cost: 0.0010',
+      '',
+    ].join('\n'));
     assert.ok(s.github.length > 0 && s.github.every((r) => r.method === 'GET'));
     assert.equal(s.model.length, 1);
   } finally {
@@ -292,6 +300,106 @@ test('a failed review prints its body and ends with 1', async () => {
     assert.equal(await main(['review', 'acme/shop#7'], h.io), 1);
     assert.match(h.out(), /The review could not be completed/);
     assert.match(h.err(), /^acme\/shop#7: the review failed \(model: [a-z_]+\)\.\n/m);
+  } finally {
+    h.done();
+  }
+});
+
+/** A clock moved by hand, and the timer the run asks for, ticked by hand. */
+function timer(): { clock: () => Date; advance: (ms: number) => void; every: CliIo['every']; tick: () => void; asked: number[] } {
+  let now = Date.parse('2026-01-02T03:04:05Z');
+  const asked: number[] = [];
+  let tick = (): void => {};
+  return {
+    clock: () => new Date(now),
+    advance: (ms) => { now += ms; },
+    every: (ms, fn) => { asked.push(ms); tick = fn; return () => { tick = () => {}; }; },
+    tick: () => { tick(); },
+    asked,
+  };
+}
+
+test('away from a terminal, a line is added after 30 seconds of quiet', async () => {
+  const t = timer();
+  const s = stub(pullRoutes(7), () => {
+    t.advance(31_000);
+    t.tick();
+    return json(modelAnswer('src/a.ts looks fine.'));
+  });
+  const h = harness({ fetch: s.fetch, clock: t.clock, every: t.every });
+  try {
+    writeConfig(h.home);
+    h.io.env.GITHUB_TOKEN = 'tok-plain';
+    assert.equal(await main(['review', 'acme/shop#7'], h.io), 0);
+    assert.deepEqual(t.asked, [1000]);
+    assert.match(h.err(), /^acme\/shop#7: sending 1 batch to vendor\/model-a\nacme\/shop#7: still waiting on the model \(0:31\)\nacme\/shop#7: batch 1 of 1 done \(0:31\)\n/m);
+    assert.match(h.err(), /^acme\/shop#7: done in 0:31, cost/m);
+    assert.doesNotMatch(h.err(), new RegExp(ESC));
+  } finally {
+    h.done();
+  }
+});
+
+test('in a terminal, a spinner names what the run waits on, and is erased before the review is printed', async () => {
+  const t = timer();
+  const s = stub(pullRoutes(7), () => {
+    t.advance(2_000);
+    t.tick();
+    return json(modelAnswer('src/a.ts looks fine.'));
+  });
+  const writes: Array<{ to: 'out' | 'err'; text: string }> = [];
+  const h = harness({
+    fetch: s.fetch, clock: t.clock, every: t.every, terminal: true,
+    out: (text) => { writes.push({ to: 'out', text }); },
+    err: (text) => { writes.push({ to: 'err', text }); },
+  });
+  try {
+    writeConfig(h.home);
+    h.io.env.GITHUB_TOKEN = 'tok-plain';
+    assert.equal(await main(['review', 'acme/shop#7'], h.io), 0);
+    assert.deepEqual(t.asked, [80]);
+    const err = writes.filter((w) => w.to === 'err').map((w) => w.text);
+    assert.ok(err.includes('⠋ reading the pull request 0:00'));
+    assert.ok(err.includes('⠙ waiting on the model 0:02'));
+    assert.ok(!err.some((text) => text.includes('still')));
+    // Whenever the review is printed, the spinner is not on the line: the last write to stderr erased it or ended a line.
+    let shown = false;
+    for (const w of writes) {
+      if (w.to === 'out') assert.ok(!shown, `the spinner is on the line when ${JSON.stringify(w.text.slice(0, 20))} is printed`);
+      else shown = !w.text.endsWith('\n') && w.text !== `\r${ESC}[2K`;
+    }
+    assert.ok(!shown, 'the spinner is erased at the end');
+    assert.ok(writes.some((w) => w.to === 'out' && w.text.startsWith('# acme/shop#7\n')));
+  } finally {
+    h.done();
+  }
+});
+
+test('a terminal named dumb gets lines, not a spinner', async () => {
+  const t = timer();
+  const s = stub(pullRoutes(7));
+  const h = harness({ fetch: s.fetch, clock: t.clock, every: t.every, terminal: true });
+  try {
+    writeConfig(h.home);
+    h.io.env.GITHUB_TOKEN = 'tok-plain';
+    h.io.env.TERM = 'dumb';
+    assert.equal(await main(['review', 'acme/shop#7'], h.io), 0);
+    assert.deepEqual(t.asked, [1000]);
+    assert.doesNotMatch(h.err(), new RegExp(ESC));
+  } finally {
+    h.done();
+  }
+});
+
+test('with a scorer, a line says the scorer is asked once every batch has ended', async () => {
+  const s = stub(pullRoutes(7));
+  const h = harness({ fetch: s.fetch });
+  try {
+    writeConfig(h.home, `${CONFIG}scorer:\n  apiKey: { env: SCORER_KEY }\n  model: vendor/scorer-b\nrepositories:\n  defaults:\n    score:\n      threshold: 65\n`);
+    h.io.env.GITHUB_TOKEN = 'tok-plain';
+    h.io.env.SCORER_KEY = 'key-2';
+    await main(['review', 'acme/shop#7'], h.io);
+    assert.match(h.err(), /^acme\/shop#7: batch 1 of 1 done \(0:00\)\nacme\/shop#7: scoring with vendor\/scorer-b\n/m);
   } finally {
     h.done();
   }
