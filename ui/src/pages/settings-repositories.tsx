@@ -273,7 +273,8 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
               <strong className="text-[13px] font-semibold">How it works</strong>
               <span>
                 Visto AI posts the review as an approval only when every file is reviewed, nothing is at or above the threshold, no major or blocker finding it
-                raised is still open, the pull request is not a draft or from a fork, and the base branch&apos;s rules on GitHub dismiss old approvals when new
+                raised is still open, the pull request is not a draft or from a fork, its author is listed when a list of approved authors is written, and the
+                base branch&apos;s rules on GitHub dismiss old approvals when new
                 commits are pushed, or the merge gate enforces on the branch and its rules require the gate&apos;s check. Any new commit takes the approval back.
               </span>
             </div>
@@ -309,8 +310,20 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
                 {keyInFile ? 'Audit key from config.yml' : 'Audit key generated'}
               </Badge>
             </Row>
+            <Row
+              {...row}
+              path="score.autoApproveAuthors"
+              id="r-authors"
+              label={LABELS['score.autoApproveAuthors']!}
+              help={`Only pull requests opened by these accounts, or by members of these teams (org/team), are approved. Leave it empty to approve any author.${
+                scope === DEFAULTS ? '' : ' Empty here means any author, whatever the defaults list.'
+              }`}
+            >
+              <List form={form} scope={scope} path="score.autoApproveAuthors" label="Approved authors" add="Add an author" empty="Any author" />
+            </Row>
             <p className="mt-1 mb-2 text-[13px] text-muted">
-              It approves only where the base branch&apos;s rules dismiss stale approvals or require the enforced gate&apos;s check, and never a draft or a pull request from a fork.
+              It approves only where the base branch&apos;s rules dismiss stale approvals or require the enforced gate&apos;s check, never a draft or a pull request from a
+              fork, and, when a list of approved authors is written, only their pull requests.
             </p>
           </>
         ) : null}

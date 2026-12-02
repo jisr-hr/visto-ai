@@ -243,7 +243,7 @@ Other features need more:
 | Feature | Needs |
 |---|---|
 | [Merge gate](merge-gate.md) | `checks` write and the event `check_run`; `statuses` read when `requiredChecks` are named; the organisation permission `members` read when a skip team is named |
-| [Automatic approval](automatic-approval.md) | `administration` read, to read whether the base branch's protection dismisses stale approvals |
+| [Automatic approval](automatic-approval.md) | `administration` read, to read whether the base branch's protection dismisses stale approvals; the organisation permission `members` read when a team is listed in `autoApproveAuthors` |
 
 The manifest asks for these too. At start the service logs `feature_off` once for each thing a feature lacks, raises an alert of that name, and keeps running.
 

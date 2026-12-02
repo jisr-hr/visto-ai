@@ -120,6 +120,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['memory', query]);
       return over.memory ? over.memory(query) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
+    reviewAgain: (csrf, run) => {
+      calls.push(['reviewAgain', csrf, run]);
+      return over.reviewAgain ? over.reviewAgain(csrf, run) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    },
     switchMemory: (csrf, id, on) => {
       calls.push(['switchMemory', csrf, id, on]);
       return over.switchMemory ? over.switchMemory(csrf, id, on) : Promise.reject(new RequestFailed(500, 'not_expected'));

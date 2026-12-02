@@ -9,6 +9,14 @@ export function mayCommand(association: string | null): boolean {
 
 export type Command = 'review' | 'done' | 'skip';
 
+/**
+ * Whether a manual job's reason is one whose asker was let in before it was stored, so no comment's association is asked: a
+ * re-run of the check (GitHub decided) and a review asked again in the UI (a signed-in account did), and their retries.
+ */
+export function askedWithoutComment(reason: string): boolean {
+  return reason === 'rerun' || reason === 'rerun_retry' || reason === 'ui' || reason === 'ui_retry';
+}
+
 function firstLineOf(body: string): string | undefined {
   return body.split(/\r\n|\r|\n/).map((line) => line.trim()).find((line) => line !== '');
 }

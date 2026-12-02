@@ -129,6 +129,7 @@ export function App({ api }: { api: Api }) {
       resetPassword: (csrf, id) => watch(api.resetPassword(csrf, id)),
       removeAccount: (csrf, id) => watch(api.removeAccount(csrf, id)),
       review: (run) => watch(api.review(run)),
+      reviewAgain: (csrf, run) => watch(api.reviewAgain(csrf, run)),
       pullReviews: (repository, number) => watch(api.pullReviews(repository, number)),
       settings: () => watch(api.settings()),
       saveSettings: (csrf, save) => watch(api.saveSettings(csrf, save)),

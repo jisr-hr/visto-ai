@@ -114,7 +114,7 @@ interface Options {
   /** A manual job's comment; '31' when not given. */
   commentId?: string | null;
   /** A manual job's requester; 'octo-lead' when not given. */
-  requestedBy?: string;
+  requestedBy?: string | null;
   /** The association of a manual job's requester; 'member' when not given. */
   association?: string | null;
   /** react and comment reject. */
@@ -160,7 +160,7 @@ async function harness(options: Options = {}) {
   } else if (options.manual === true) {
     await enqueueJob(db, {
       ref, reason: options.reason ?? 'command', headSha: '', runAt: at(0), now: at(0), delivery: 'd1', replace: true, trigger: 'manual',
-      requestedBy: options.requestedBy ?? 'octo-lead', commentId: 'commentId' in options ? options.commentId ?? null : '31',
+      requestedBy: 'requestedBy' in options ? options.requestedBy ?? null : 'octo-lead', commentId: 'commentId' in options ? options.commentId ?? null : '31',
       association: 'association' in options ? options.association ?? null : 'member', installation: '99',
     });
     const jobs = await unfinishedJobs(db);
@@ -1883,6 +1883,10 @@ test('a /done review and a re-run start over once when the head moved, with the 
   const [again] = await pendingOf(8);
   assert.deepEqual([again!.trigger, again!.reason, again!.requestedBy, again!.commentId, again!.association, again!.installation],
     ['manual', 'rerun_retry', 'octo-dev', null, null, '99']);
+  const asked = await manualJob({ reason: 'ui', settings: GATED, pullRequest: 11, requestedBy: 'octo-dev', commentId: null, association: null, liveAfter: MOVED });
+  await runReviewJob(asked.job, asked.deps);
+  assert.equal((await getJob(db, asked.job.id))?.outcome, 'head_moved');
+  assert.deepEqual((await pendingOf(11)).map((j) => [j.trigger, j.reason, j.requestedBy, j.commentId, j.association]), [['manual', 'ui_retry', 'octo-dev', null, null]]);
 
   // A retry whose head moved again does not start over: the live head gets a push's job, and the one who asked is told.
   const second = await manualJob({ reuseJob: retry!.id, settings: GATED, live: MOVED, liveAfter: MOVED_AGAIN });
@@ -1974,8 +1978,8 @@ test('a manual review that fails at the stored head, with no stored row, as a re
   await runReviewJob(push.job, push.deps);
   assert.deepEqual(await pendingOf(10), []);
 });
-test('a re-run and its retry are not asked who commented, get no reaction and no sentence, and the review names who asked', async () => {
-  for (const [reason, number] of [['rerun', 7], ['rerun_retry', 8]] as const) {
+test('a re-run, a review asked again in the UI and their retries are not asked who commented, get no reaction and no sentence, and the review names who asked', async () => {
+  for (const [reason, number] of [['rerun', 7], ['rerun_retry', 8], ['ui', 11], ['ui_retry', 12]] as const) {
     const h = await manualJob({ reason, settings: GATED, pullRequest: number, requestedBy: 'octo-dev', commentId: null, association: null });
     await runReviewJob(h.job, h.deps);
     assert.deepEqual([(await getJob(db, h.job.id))?.outcome, h.inputs.length], ['published', 1], reason);
@@ -1989,6 +1993,11 @@ test('a re-run and its retry are not asked who commented, get no reaction and no
   await runReviewJob(failing.job, failing.deps);
   assert.deepEqual([(await getJob(db, failing.job.id))?.outcome, failing.writes.filter((w) => w[0] === 'react' || w[0] === 'comment')], ['failed', []]);
   assert.equal(failing.logged.some((e) => e.event === 'answer_failed'), false);
+  // One asked again in the UI by a password account names nobody.
+  const nameless = await manualJob({ reason: 'ui', settings: GATED, pullRequest: 13, requestedBy: null, commentId: null, association: null });
+  await runReviewJob(nameless.job, nameless.deps);
+  assert.equal((await getJob(db, nameless.job.id))?.outcome, 'published');
+  assert.ok((await listRuns(db, { ...REF, number: 13 }))[0]!.body.includes('**Full review** requested.'));
   // Every other manual job is still asked who commented.
   const stranger = await manualJob({ reason: 'done', settings: GATED, pullRequest: 10, association: 'none' });
   await runReviewJob(stranger.job, stranger.deps);
@@ -2754,6 +2763,27 @@ test("the rule is read with the gate's check where the gate enforces on the base
     await runReviewJob(h.job, h.deps);
     assert.deepEqual([seen.calls, h.drafts[0]?.event], [expected, 'approve'], mode);
   }
+});
+
+test('the list of authors reaches the decision, and a team is read with the job\'s installation', async () => {
+  const asked: unknown[][] = [];
+  const settings: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
+  const h = await live({ settings, live: LIVE_OK, result: approvable() });
+  approving(h);
+  h.deps.isTeamMember = async (installation, team, login) => { asked.push([installation, team, login]); return true; };
+  await runReviewJob(h.job, h.deps);
+  assert.deepEqual(asked, [['99', 'acme/core', LIVE_OK.info.author]]);
+  assert.deepEqual((await approvalRows()).map((r) => [r.approved, r.approval_code]), [[true, 'approved']]);
+});
+
+test('a team that cannot be read, with no team lookup at hand, is never an approval', async () => {
+  const settings: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
+  const h = await live({ settings, live: LIVE_OK, result: approvable() });
+  const seen = approving(h);
+  delete h.deps.isTeamMember;
+  await runReviewJob(h.job, h.deps);
+  assert.deepEqual([h.drafts[0]?.event, seen.calls], [undefined, []]);
+  assert.deepEqual((await approvalRows()).map((r) => [r.approved, r.approval_code]), [[false, 'author_unreadable']]);
 });
 
 test('an approval is recorded with its code, and a withdraw job is stored with it', async () => {

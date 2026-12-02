@@ -58,6 +58,7 @@ export const LABELS: Readonly<Record<string, string>> = {
   'score.autoApprove': 'Automatic approval',
   'score.approvalThreads': 'Thread rule',
   'score.auditShare': 'Audit share',
+  'score.autoApproveAuthors': 'Approved authors',
   'gate.enabled': 'Merge gate',
   'gate.branches': 'Gated branches',
   'gate.checkName': 'Check name',

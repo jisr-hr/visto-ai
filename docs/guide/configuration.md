@@ -240,6 +240,7 @@ repositories:
 | `score.autoApprove` | `false` | Posts the review as an approval when nothing needs a person. See [Automatic approval](automatic-approval.md). |
 | `score.approvalThreads` | `strict` | When a thread counts as closed for approval: `strict` or `gate`. |
 | `score.auditShare` | `5` | The percentage (0 to 100) of would-be approvals sent to a person anyway. `0` switches the sample off. |
+| `score.autoApproveAuthors` | none | The accounts, and teams as `<org>/<team-slug>`, whose pull requests may be approved. Empty or absent: any author. A team needs the app's `members` read. |
 | `gate` | off | The merge gate. See [The merge gate](merge-gate.md). |
 
 #### `newHead`

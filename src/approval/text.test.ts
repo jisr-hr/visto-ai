@@ -7,7 +7,7 @@ import { approvalParagraph, dismissMessage } from './text.ts';
 const META = { head: 'abcdef1234567890', threshold: 70, rule: 'strict', code: 'github_403' } as const;
 const CODES: ApprovalCode[] = [
   'approved', 'record_unreadable', 'not_covered', 'needs_human', 'blocking_finding', 'finding_without_thread',
-  'draft', 'from_fork', 'origin_unknown', 'threads_unreadable', 'open_thread', 'rule_unreadable', 'rule_off', 'refused',
+  'draft', 'from_fork', 'origin_unknown', 'author_not_listed', 'author_unreadable', 'threads_unreadable', 'open_thread', 'rule_unreadable', 'rule_off', 'refused',
 ];
 const NOT = '**Not approved automatically:** ';
 
@@ -22,6 +22,8 @@ test('each code has its sentence, pinned whole', () => {
   assert.equal(said('draft'), `${NOT}this pull request is a draft.`);
   assert.equal(said('from_fork'), `${NOT}its branch is in a fork, and a pull request from a fork is never approved automatically.`);
   assert.equal(said('origin_unknown'), `${NOT}the reviewer could not tell whether its branch is in this repository.`);
+  assert.equal(said('author_not_listed'), `${NOT}the account that opened it is not one of the accounts or teams whose pull requests this reviewer may approve.`);
+  assert.equal(said('author_unreadable'), `${NOT}the reviewer could not read whether the account that opened it is in a team whose pull requests this reviewer may approve (\`github_403\`).`);
   assert.equal(said('threads_unreadable'), `${NOT}the review threads of this pull request could not be read (\`github_403\`).`);
   assert.equal(said('open_thread', 'strict'), `${NOT}a major or blocker thread of this reviewer is still open, or its comment is gone. Here a thread counts as closed when a review verified a fix in changed code, or when it is resolved and someone other than the author, with access to the repository, replied in it.`);
   assert.equal(said('open_thread', 'gate'), `${NOT}a major or blocker thread of this reviewer is still open, or its comment is gone.`);
@@ -40,11 +42,12 @@ test('a code shown is a short code, else internal_error, and the commit is cut t
   for (const code of [undefined, '', 'Not a code', `a${'b'.repeat(40)}`, '`x`', '403', 'github-403', '@octo-lead']) {
     assert.ok(shown(code).endsWith('(`internal_error`).'), String(code));
     assert.ok(approvalParagraph('rule_unreadable', { ...META, code }).endsWith('(`internal_error`).'), String(code));
+    assert.ok(approvalParagraph('author_unreadable', { ...META, code }).endsWith('(`internal_error`).'), String(code));
     assert.ok(approvalParagraph('refused', { ...META, code }).includes('(`internal_error`), so it'), String(code));
   }
   assert.ok(approvalParagraph('refused', { head: META.head, threshold: 70, rule: 'strict' }).includes('(`internal_error`), so it'));
-  // Only three sentences show a code.
-  for (const code of CODES.filter((c) => !['threads_unreadable', 'rule_unreadable', 'refused'].includes(c))) {
+  // Only four sentences show a code.
+  for (const code of CODES.filter((c) => !['author_unreadable', 'threads_unreadable', 'rule_unreadable', 'refused'].includes(c))) {
     assert.equal(approvalParagraph(code, META).includes('github_403'), false, code);
   }
   // The commit: its first 12 characters, with everything but letters and digits taken out; a shorter one whole.

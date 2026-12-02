@@ -152,6 +152,12 @@ test('an active member of the team is a member; a pending one, and one GitHub do
   const absent = github({});
   assert.equal(await absent.checks.isTeamMember('99', 'acme/release-managers', 'octo-lead'), false);
 });
+test('a login with an underscore, as an Enterprise Managed User has, is looked up', async () => {
+  const PATH = '/orgs/acme/teams/core/memberships/octo_acme';
+  const active = github({ [`GET ${PATH}`]: () => json({ state: 'active' }) });
+  assert.equal(await active.checks.isTeamMember('99', 'acme/core', 'octo_acme'), true);
+  assert.deepEqual(active.seen.map((s) => [s.method, s.path]), [['GET', PATH]]);
+});
 test('a lookup GitHub refuses or fails is an error, never "not a member"', async () => {
   const PATH = '/orgs/acme/teams/release-managers/memberships/octo-lead';
   const refused = github({ [`GET ${PATH}`]: () => json({}, 403) });
