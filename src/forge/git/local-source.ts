@@ -1,5 +1,6 @@
 // The branch form's reader: a local repository's changes between two commits, read with git and never written.
 import { execFile } from 'node:child_process';
+import { basename } from 'node:path';
 import type { ChangedFile, FileStatus, PullRequestInfo, Source } from '../types.ts';
 
 /** A failure of the local reader; its message is a short code. */
@@ -143,5 +144,87 @@ export function createLocalSource(git: Git, teamCommit: string): Source {
       if (entry.type !== 'blob' || entry.size === null || entry.size > MAX_CONTENT_BYTES) throw new LocalGitError('team_file_unreadable');
       return cutText(new TextDecoder().decode(await blob(entry.oid)), MAX_CONTENT_CHARS);
     },
+  };
+}
+
+/** A local branch as the engine's pull request, its source, and whether the work tree holds changes not committed. */
+export interface LocalBranch {
+  info: PullRequestInfo;
+  source: Source;
+  uncommitted: boolean | null;   // null when the head is not HEAD
+}
+
+const MAX_DESCRIPTION_CHARS = 8000;
+const NAME = /^[A-Za-z0-9_.-]+$/;
+
+// owner/repo from the path of a remote's address: after the host of a URL, or after the first ':' of user@host:path.
+function repositoryOf(address: string): { owner: string; repo: string } | null {
+  const url = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*(\/[^]*)?$/.exec(address);
+  const colon = address.indexOf(':');
+  const path = url !== null ? (url[1] ?? '') : colon >= 0 ? address.slice(colon + 1) : address;
+  const segments = path.replace(/\/+$/, '').replace(/\.git$/, '').split('/').filter((s) => s !== '');
+  if (segments.length < 2) return null;
+  const [owner, repo] = segments.slice(-2) as [string, string];
+  return NAME.test(owner) && NAME.test(repo) ? { owner, repo } : null;
+}
+
+const text = (stdout: Buffer): string => stdout.toString('utf8').trim();
+
+/**
+ * The branch `head` against `base`, in the repository that holds `cwd`. Rejects with a LocalGitError: not_a_repository,
+ * bad_base, bad_head, no_merge_base, or a code of the runner.
+ */
+export async function openLocalBranch(opts: { cwd: string; base: string; head: string; env: NodeJS.ProcessEnv }): Promise<LocalBranch> {
+  const found = await createGit(opts.cwd, opts.env)(['rev-parse', '--show-toplevel'], { okCodes: [0, 128] });
+  const top = text(found.stdout);
+  if (found.code !== 0 || top === '') throw new LocalGitError('not_a_repository');
+  const git = createGit(top, opts.env);
+
+  const commitOf = async (ref: string, code: string): Promise<string> => {
+    const r = await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], { okCodes: [0, 1, 128] });
+    const id = text(r.stdout);
+    if (r.code !== 0 || !/^[0-9a-f]{40,64}$/.test(id)) throw new LocalGitError(code);
+    return id;
+  };
+  const baseTip = await commitOf(opts.base, 'bad_base');
+  const headId = await commitOf(opts.head, 'bad_head');
+  const mb = await git(['merge-base', baseTip, headId], { okCodes: [0, 1] });
+  const mergeBase = text(mb.stdout);
+  if (mb.code !== 0 || mergeBase === '') throw new LocalGitError('no_merge_base');
+
+  // A branch's name, from its full name: refs/heads/<n>, or refs/remotes/<remote>/<n> for a remote git lists (the longest
+  // that matches, since a remote's name may hold a slash). null for anything else.
+  const remotes = text((await git(['remote'])).stdout).split('\n').filter((r) => r !== '').sort((a, b) => b.length - a.length);
+  const branchOf = async (ref: string): Promise<string | null> => {
+    const full = text((await git(['rev-parse', '--verify', '--symbolic-full-name', '--end-of-options', ref], { okCodes: [0, 1, 128] })).stdout);
+    if (full.startsWith('refs/heads/')) return full.slice('refs/heads/'.length);
+    if (!full.startsWith('refs/remotes/')) return null;
+    const rest = full.slice('refs/remotes/'.length);
+    const remote = remotes.find((r) => rest.startsWith(`${r}/`));
+    return remote === undefined ? null : rest.slice(remote.length + 1);
+  };
+  const baseBranch = (await branchOf(opts.base)) ?? opts.base;
+  const headBranch = (await branchOf(opts.head)) ?? text((await git(['rev-parse', '--short', headId])).stdout);
+
+  const origin = await git(['config', '--get', 'remote.origin.url'], { okCodes: [0, 1] });
+  const named = origin.code === 0 ? repositoryOf(text(origin.stdout)) : null;
+  const { owner, repo } = named ?? { owner: 'local', repo: basename(top) };
+
+  const log = await git(['log', '-z', '--no-merges', '--reverse', '--format=%B', `${mergeBase}..${headId}`]);
+  const messages = log.stdout.toString('utf8').split('\0').map((m) => m.trim()).filter((m) => m !== '');
+  const description = cutText(messages.join('\n\n'), MAX_DESCRIPTION_CHARS);
+  const author = text((await git(['log', '-1', '--format=%an', headId])).stdout);
+
+  const uncommitted = opts.head === 'HEAD'
+    ? (await git(['status', '--porcelain', '-z', '--untracked-files=normal'])).stdout.length > 0
+    : null;
+
+  return {
+    info: {
+      ref: { service: 'github', owner, repo, number: 0 },
+      title: headBranch, description, author, baseBranch, headBranch, baseSha: mergeBase, headSha: headId, draft: false, localBranch: true,
+    },
+    source: createLocalSource(git, baseTip),
+    uncommitted,
   };
 }
