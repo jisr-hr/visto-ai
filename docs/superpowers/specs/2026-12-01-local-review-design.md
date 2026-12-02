@@ -1,6 +1,6 @@
 # Local review from the command line: design
 
-Status: direction approved by the owner in conversation on 2026-12-01. It builds on `dev` as of `cfc76d3`. The calls marked "the builder's" were not put to him one by one; the design's review checks them.
+Status: direction approved by the owner in conversation on 2026-12-01. It builds on `dev` as of `cfc76d3`. The calls marked "the builder's" were not put to him one by one; the design's review (Fable 5.2, 2026-12-01) checked them, and its findings are written in.
 
 ## 1. What it is for
 
@@ -18,7 +18,7 @@ From the conversation of 2026-12-01:
 ## 3. Goals, non-goals, anti-goals
 
 - **Goals.** `npx visto-ai review owner/repo#12` and `npx visto-ai review --base dev` print the review the service would post for the same change: the summary, the human-review section with its scores, the findings and the overall line. They use the same engine, contract and score. What a person must set up: a config file naming the model and its key, and for the pull request form a GitHub token.
-- **Non-goals.** Posting anything. Uncommitted changes. What needs the service's database or a pull request's history: memory, lessons, scores reused across pull requests, incremental reviews, re-checks and earlier threads, the merge gate, automatic approval and learning. Extension modules. Git services other than github.com in the pull request form. JSON output. Publishing the package to the npm registry (the owner's step, section 4.6).
+- **Non-goals.** Posting anything. Uncommitted changes. What needs the service's database or a pull request's history: memory, lessons, scores reused across pull requests, incremental reviews, re-checks and earlier threads, the merge gate, automatic approval and learning. Extension modules and MCP servers. Git services other than github.com in the pull request form. Closed and merged pull requests. JSON output. Publishing the package to the npm registry (the owner's step, section 4.6).
 - **Anti-goals.** A write of any kind to GitHub. A token or a key in any output. A change to the person's repository: no checkout, fetch, commit or file written, in the work tree or under `.git`. Any change to what the service does.
 
 ## 4. The design
@@ -34,82 +34,91 @@ options: --config <file>
 - One form for each run: references, or `--base`. Both, or neither, is a usage error. `visto-ai`, `visto-ai --help` and `visto-ai review --help` print the usage.
 - `--head` is `HEAD` when it is not given (the builder's).
 - Several pull requests are reviewed one after another, in the order given. A reference given twice is reviewed once.
-- **Exit codes** (the builder's): 0 when every review completed, whatever it found; 1 when any review failed or any target could not be read (the others still run); 2 for a usage or config error, before any review starts. The verdict does not set the exit code, so the command is not a gate until someone asks for one.
+- The command reviews what it is asked to: the service's skips (drafts, `ignoredAuthors`, `baseBranches`) do not apply.
+- **Exit codes** (the builder's): 0 when every review completed, whatever it found, and when there was nothing to review; 1 when any review failed or any target could not be read (the others still run); 2 for a usage or config error (a bad option, a missing token, no config, a folder that is not a git repository, a ref that is not a commit), before any review starts. The verdict does not set the exit code, so the command is not a gate until someone asks for one.
 
 ### 4.2 The config
 
-- The same YAML file format as the service, read by the same loader with the same checks. The command uses only `model`, `scorer`, `limits.inputTokensPerCall`, `limits.batchesPerReview`, `repositories` (each repository's threshold and primary branches) and `mcpServers`. Every other block is checked as usual and has no effect. The loader reads every environment variable the file names, the database's included, so the guide recommends a small file of its own over the service's.
-- **Where it is read** (the builder's): `--config <file>`; else `$XDG_CONFIG_HOME/visto-ai/config.yml` when `XDG_CONFIG_HOME` is set; else `~/.config/visto-ai/config.yml`. When no file is there, the command exits 2 and prints the smallest file that works:
+- The same YAML file format as the service, read by the same loader with the same checks. The command uses only `model`, `scorer`, `limits.inputTokensPerCall`, `limits.batchesPerReview` and `repositories` (each repository's threshold and primary branches). Every other block is checked as usual and has no effect. The loader reads every environment variable the file names, the database's included, so the guide recommends a small file of its own over the service's.
+- **Where it is read** (the builder's): `--config <file>`, else `~/.config/visto-ai/config.yml`. When neither is there, the command exits 2 and prints the smallest file that works, with a comment saying to write a model the endpoint serves:
 
 ```yaml
 model:
   apiKey: { env: OPENROUTER_API_KEY }
-  model: vendor/model-a
+  model: vendor/model-a   # a model id your endpoint serves
 ```
 
-- The review is built as the service builds it: the same model client with its fallbacks, the same contract file (the scorer's contract when `scorer` is set), the scorer and the MCP servers when the file names them. To keep the two identical, the service's `engineBase` moves out of `src/main.ts` into a module both use (a move, no change of behaviour).
+- **The review is built as the eval commands build it** (`prepareRun` in `src/eval/cli.ts`): the model client with its fallbacks, the contract file (the scorer's contract when `scorer` is set), the scorer when the file names one, and the tool choice the file writes. No MCP server is opened: the MCP client is built only by the service's entry, a rule the lint enforces, and the branch form's commits may be anyone's. The service's `src/main.ts` is not touched. The few lines that build these are written once more in the command, as the eval writes its own.
+- The trigger the engine and the renderer are given is `automatic`, so the body does not open with "Full review requested".
 
 ### 4.3 The pull request form
 
 - Reads GitHub with `GITHUB_TOKEN`, any token GitHub accepts that can read the repository (`GITHUB_TOKEN=$(gh auth token)` works). Without it the command exits 2 before reading anything.
-- The pull request is read as the service reads it: title, description, author, branches, head and merge base, then its files and their contents through the reader the service uses. The service's read is made callable with a plain token instead of an app installation (a refactor, same requests).
-- Only open pull requests (the builder's): the service's read finds the merge base only for an open one. A closed or merged one is reported as not open and skipped.
+- The pull request is read as the service reads it: title, description, author, branches, head and merge base, then its files and their contents through the reader the service uses (`createGithubReadSource`, which takes a plain token). The service's read of the pull request (`readPullRequest` in `src/forge/github/access.ts`) is made callable with a plain token instead of an app installation: a refactor, the same requests.
+- **Open pull requests only.** The service's read finds the merge base only for an open one. A closed or merged one is skipped with `owner/repo#12 is merged: only open pull requests are reviewed` (or `closed`), and the run ends with 1.
 - github.com only, as the service.
 - `.visto-ai.yml` is read from the repository's default branch, as the service reads it.
 - The body's links point to the lines on GitHub, as in a posted review.
 
 ### 4.4 The branch form
 
-- Runs in the current directory, which must be inside a git work tree, with the `git` found on `PATH`. It only reads: it never checks out, fetches or writes.
-- **The commits.** The head is the commit `--head` names. The base is the merge base of the `--base` commit and the head, as a pull request's base is. `--base` is used as given: a local `dev` may be behind `origin/dev`, and the guide says to pass `origin/dev` after a fetch. The command does not fetch (the builder's).
-- **The files.** The files changed between the base and the head, with renames found as git finds them by default. Each file's diff has three lines of context, as GitHub's does. A binary file has no diff. A file's contents are read at each commit, with the GitHub reader's limits: a binary file, or one over 2,000,000 characters, reads as absent. A submodule entry has no contents.
-- **The team file.** `.visto-ai.yml` is read at the tip of `--base`, not at the head, so the branch's own change to it cannot lower its floors. That is the service's rule (the default branch's copy), applied to the branch the work will go into.
+- Runs in the current directory, which must be inside a git work tree, with the `git` found on `PATH`, run from the repository's top folder. It only reads: it never checks out, fetches or writes, in the work tree or under `.git`.
+- **How git is run.** Without a shell, its arguments a list. Every call has `--no-optional-locks` and `-c core.fsmonitor=false`, and the environment `GIT_NO_LAZY_FETCH=1`, `GIT_TERMINAL_PROMPT=0` and `GIT_LITERAL_PATHSPECS=1`, so no call writes the index, runs a monitor, fetches a missing object of a partial clone or reads a path as a pattern. A ref the person gives is checked as a commit with `--end-of-options` before any use, so it cannot be read as an option; paths are passed after `--`.
+- **The commits.** The head is the commit `--head` names. The base is the merge base of the `--base` commit and the head, as a pull request's base is. `--base` is used as given: a local `dev` may be behind `origin/dev`, and the guide says to pass `origin/dev` after a fetch. The command does not fetch. When the two have no merge base (unrelated histories, or a shallow clone that does not reach it), the command says so, names the shallow case, and exits 1.
+- **The files.** Listed with `git diff -z --name-status -M` between the base and the head. `A`, `M`, `D` and `R` map to added, modified, removed and renamed; `T` (a type change) reads as modified and `C` as added. More than 3,000 files fails the review with `too_many_files`, as the GitHub reader does.
+- **Each file's diff** is asked of git on its own, with the options that make it what GitHub shows whatever the person's git settings: `-U3 --inter-hunk-context=0 --no-relative --no-ext-diff --no-textconv --no-color --submodule=short --diff-algorithm=default -M`, and `-c diff.suppressBlankEmpty=false -c core.quotePath=false`. The patch is git's text from the first `@@` line on, and null when there is none (a binary file, a submodule, a change of mode only); the engine then treats it as it treats a file GitHub sent no patch for. A file's additions and deletions are counted from its patch.
+- **A file's contents** are read at a commit by its entry in that commit's tree: no entry is absent (null); an entry that is not a file (a folder, a submodule) is null; a file is read whole. As in the GitHub reader, a file whose first 8,000 bytes hold a NUL, or longer than 2,000,000 characters, reads as null. Any other failure of git fails the review.
+- **The team file.** `.visto-ai.yml` is read at the tip of `--base`, not at the head, so the branch's own change to it cannot lower its floors. That is the service's rule (the default branch's copy), applied to the branch the work will go into. As in the GitHub reader, only a missing file is null: a binary or oversized one is returned as text, cut to 2,000,000 characters, so that the parser refuses it and every file needs a person.
 - **What the engine is told** (the builder's):
-  - repository: `owner/repo` taken from the `origin` remote's address when it ends in `owner/repo` (with or without `.git`); otherwise `local/<folder name>`. The `repositories` config is matched by this name.
-  - title: the head's branch name, or its short commit id when the head is not on a branch.
-  - description: the full messages of the commits from the base to the head, oldest first, cut at 65,536 characters (GitHub's limit for a pull request's description).
-  - author: the head commit's author name. Not a draft.
-  - The prompt's line `Pull request: #N` reads `Pull request: none yet (a local branch)`. This needs one optional field on the engine's pull request type; every existing caller leaves it out, so the service's prompt does not change.
-- **Uncommitted changes.** When `--head` is `HEAD` and the work tree differs from it (untracked files included), a warning on stderr says they are not reviewed; the review goes on.
-- **Nothing to review.** When the base and the head have no changed file, the command prints that, asks no model and exits 0.
+  - repository: `owner/repo` taken from the `origin` remote's address when it ends in `owner/repo` (with or without `.git`) and both names match the GitHub adapter's name rule (`[A-Za-z0-9_.-]+`); otherwise `local/<folder name>`. The address itself is never printed: it may hold a token. The `repositories` config is matched by this name.
+  - base branch: `--base` as a branch name, a remote's name taken off (`origin/main` is `main`), so that the primary branches choose the effort as the service would. A ref that is not a branch is used as written.
+  - head branch: the head's branch name, or its short commit id when the head is not on a branch.
+  - title: the head branch, as above.
+  - description: the messages of the commits from the base to the head, merges left out, oldest first, cut at 8,000 characters.
+  - author: the head commit's author name. Not a draft. The number is 0 and means nothing.
+  - The prompt's line `Pull request: #N` reads `Pull request: none yet (a local branch)`. This needs one optional field on the engine's pull request type, `localBranch?: true`; every existing caller leaves it out, so the service's prompt does not change.
+- **Uncommitted changes.** When `--head` is `HEAD` and `git status --porcelain` lists anything (untracked files included), a warning on stderr says they are not reviewed; the review goes on.
+- **Nothing to review.** When the base and the head have no changed file, the command prints that, asks no model, and the review counts as completed.
 
 ### 4.5 What is printed
 
-- **stdout**: for each review, a heading line naming what was reviewed (`# owner/repo#123`, or `# feat/x against dev`), then the review body exactly as the service renders it, with every finding written in the body (as the service writes them when it cannot post inline comments). In the branch form the body has no links; lines are named by number.
+- **stdout**: for each review, a heading line naming what was reviewed (`# owner/repo#123`, or `# feat/x against dev`), then the review body exactly as the service renders it, with every finding written in the body (as the service writes them when it cannot post inline comments). The body keeps the service's words, such as the note on findings that could not be placed and the cut at GitHub's length limit. In the branch form the body has no links; lines are named by number.
 - **stderr** (the builder's): a line as each review starts, with its file count; a line as each batch of the review ends; the uncommitted warning; a failed review's short code; and at the end each review's cost and the models that answered, then the total. The engine's own log lines are not printed.
+- **Control characters.** Everything printed, on either stream, has its C0 and C1 control characters removed but the newline and the tab, so text from a model, a commit or a file name cannot drive the terminal.
 - Nothing is written anywhere else, and nothing is kept between runs.
 
 ### 4.6 The package
 
-- The npm package `visto-ai` (the name is free on the registry as of 2026-12-01), with one command, `visto-ai`.
-- **Compiled.** Node refuses to strip types from `.ts` files under `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, checked on Node 26.12), so the package ships JavaScript: `tsc` compiles the files the command imports, rewriting the `.ts` import extensions, into `dist/`, and `contract/*.md` is copied beside them. `npm run build` makes `dist/`, and `npm pack` runs it first. Node 26 or later, as today.
+- The npm package `visto-ai` (the name is free on the registry as of 2026-12-01), with one command, `visto-ai`: a `bin` entry, and a `#!/usr/bin/env node` line at the top of `src/cli/main.ts`.
+- **Compiled.** Node refuses to strip types from `.ts` files under `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, checked on Node 26.12), so the package ships JavaScript. `tsc` compiles the files the command imports (from `src/cli/main.ts`), rewriting the `.ts` import extensions, with `rootDir` `src` and `outDir` `dist`, so `dist/cli/main.js` sits as deep as `src/cli/main.ts` and reads `../../contract/` alike. `npm run build` makes `dist/`, and `npm pack` runs it first. Node 26 or later, as today.
+- **What it holds.** A `files` list: `dist/` and `contract/*.md` (npm adds the README, the licence and `package.json`). `dist/` is added to `.gitignore`, to the lint's ignores and to `.dockerignore`.
 - **From a checkout**, `node src/cli/main.ts review --base dev` works with no build, as every other script here does.
 - `private: true` is removed so that the package can be packed and published. Publishing it (an npm account, then `npm publish` by hand or a step in the release workflow with a token) is the owner's, and not part of this change.
 - CI builds the package and runs the built command once, so a broken build fails the check.
 
 ### 4.7 Where the code goes (the builder's)
 
-- `src/cli/main.ts`, new: the arguments, the config, building the review, the output.
-- `src/forge/git/local-source.ts`, new: the branch form's reader of files and contents, and the pull request it describes.
+- `src/cli/main.ts`, new: the arguments, the config, building the review, the output. A lint block of its own lets it import the GitHub adapter, as the eval's command line may, and keeps out the MCP part, the database, the service's entry and the Postgres clients.
+- `src/forge/git/local-source.ts`, new: the branch form's reader of files and contents, and the pull request it describes. It is the only place `git` is run.
 - `src/forge/github/access.ts`: the pull request read made callable with a plain token.
 - `src/forge/types.ts` and `src/engine/context/prompt.ts`: the optional field and its line.
-- `src/main.ts`: `engineBase` moved to its own module.
+- `package.json`, a build config for `tsc`, `.gitignore`, `.dockerignore`, `eslint.config.js`, `.github/workflows/ci.yml`.
 - `docs/guide/local-review.md`, new, linked from the README and the guide's sidebar.
 
 ## 5. Security and privacy
 
 - The code under review goes to the model endpoint the config names, as with the service. Files that look like secrets are skipped by the engine, as today.
-- The GitHub token and the model key are read from the environment only, and never printed; errors are short codes.
-- `git` is run without a shell, its arguments a list. A ref the person gives is checked as a commit with `--end-of-options` before any use, so a ref cannot be read as an option; paths from git's own output are passed after `--`. Every diff is asked with `--no-ext-diff --no-textconv --no-color`, so the repository's own diff settings cannot run a program or change the text.
-- The title, the description and the commit messages are untrusted text, handled by the engine as the pull request's are today.
+- The GitHub token and the model key are read from the environment only, and never printed; errors are short codes. The `origin` address is never printed.
+- Git is run as section 4.4 says, so the repository's own settings cannot run a program, write a file or change the diff the engine reads.
+- The title, the description and the commit messages are untrusted text, handled by the engine as the pull request's are today; everything printed is cleaned of control characters (4.5).
 
 ## 6. Tests
 
-- The branch reader against git repositories each test makes in a temporary folder (git is local; no network): added, changed, removed, renamed and binary files; the team file read at the base's tip; an empty range; uncommitted changes; a ref that is not a commit; a folder that is not a repository.
-- The command: its arguments, where the config is read, the exit codes and what is printed, with the model and GitHub stubbed at `fetch`, as every test here.
+- The branch reader against git repositories each test makes in a temporary folder (git is local; no network): added, changed, removed, renamed, type-changed and binary files; a blank context line under `diff.suppressBlankEmpty=true` and a `diff.context` setting in the repository's config, both without effect on the patch; a path with characters outside ASCII; a run from a subfolder; the team file read at the base's tip, and an oversized one returned as text; an empty range; unrelated histories; uncommitted changes, with `.git/index` unchanged after the run; a ref that is not a commit, and one that starts with `-`; a folder that is not a repository.
+- The command: its arguments, where the config is read, the exit codes, what is printed and the removal of control characters, with the model and GitHub stubbed at `fetch`, as every test here.
 - The prompt's line with and without the new field.
 - In CI, the build and one run of the built command.
 
 ## 7. Left out
 
-Each could be a later change if asked: JSON output, uncommitted changes, posting a review, an exit code by verdict, extension modules, other git services. Publishing to npm is the owner's step.
+Each could be a later change if asked: JSON output, uncommitted changes, closed and merged pull requests, posting a review, an exit code by verdict, extension modules and MCP servers, other git services. Publishing to npm is the owner's step.
