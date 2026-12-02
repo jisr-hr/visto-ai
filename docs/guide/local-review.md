@@ -30,7 +30,7 @@ From a checkout of this repository, `node src/cli/main.ts review ...` runs the s
 
 ## The config file
 
-The command reads `~/.config/visto-ai/config.yml`, or the file you pass with `--config <file>`. The smallest file that works names the model and the environment variable that holds its key:
+The command reads `~/.config/visto-ai/config.yml`, or the file you pass with `--config <file>`. The smallest file that works names the model and its key:
 
 ```yaml
 model:
@@ -38,7 +38,9 @@ model:
   model: vendor/model-a   # a model id your endpoint serves
 ```
 
-It is the service's config format, read by the same loader with the same checks, so `baseUrl`, `fallbacks`, `effort`, `prices` and `toolChoice` work as they do there ([Configuration](configuration.md)). The command also uses `scorer` ([A second scorer](second-scorer.md)), `limits.inputTokensPerCall`, `limits.batchesPerReview` and `repositories` (each repository's threshold and primary branches). It ignores every other block.
+`apiKey` takes either form: `{ env: NAME }` names the environment variable that holds the key, and a plain value is the key itself (`apiKey: <your key>`). The same goes for `scorer.apiKey`. A key written in the file is read by anyone who can read the file, so keep it to yourself (`chmod 600 ~/.config/visto-ai/config.yml`).
+
+It is the service's config format, read by the same loader with the same checks, but for that one difference: the service takes every secret as `{ env: NAME }`. So `baseUrl`, `fallbacks`, `effort`, `prices` and `toolChoice` work as they do there ([Configuration](configuration.md)). The command also uses `scorer` ([A second scorer](second-scorer.md)), `limits.inputTokensPerCall`, `limits.batchesPerReview` and `repositories` (each repository's threshold and primary branches). It ignores every other block.
 
 Keep a small file of its own rather than pointing it at your service's config: the loader reads every environment variable a file names, the database's included, and refuses the file when one is not set.
 

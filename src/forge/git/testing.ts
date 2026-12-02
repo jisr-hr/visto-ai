@@ -32,6 +32,9 @@ export function makeRepo(): Repo {
   };
   const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, env, encoding: 'utf8' }).trimEnd();
   git('init', '-q', '-b', 'main');
+  // Git tidies a repository in the background after a commit; done() would then race it and fail with ENOTEMPTY.
+  git('config', 'gc.auto', '0');
+  git('config', 'maintenance.auto', 'false');
   return {
     dir,
     env,
