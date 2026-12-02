@@ -72,6 +72,10 @@ test('a pull request is owner/repo#n or its address on github.com', () => {
   for (const text of ['acme/shop#7', 'https://github.com/acme/shop/pull/7', 'https://github.com/acme/shop/pull/7/files', 'https://github.com/acme/shop/pull/7?w=1', 'https://github.com/acme/shop/pull/7#top']) {
     assert.deepEqual(parsePullRequestRef(text), ref, text);
   }
+  const named = { service: 'github', owner: 'acme-co', repo: 'shop.web_2', number: 7 };
+  for (const text of ['acme-co/shop.web_2#7', 'https://github.com/acme-co/shop.web_2/pull/7']) {
+    assert.deepEqual(parsePullRequestRef(text), named, text);
+  }
   for (const text of ['acme/shop#0', 'acme/shop#07', 'acme#7', 'http://github.com/acme/shop/pull/7', 'https://example.com/acme/shop/pull/7', 'acme/sh op#7']) {
     assert.equal(parsePullRequestRef(text), null, text);
   }
