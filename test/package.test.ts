@@ -20,6 +20,11 @@ test('the package can be published, with one command and only what it needs', ()
   assert.match((pkg.scripts as Record<string, string>).prepack ?? '', /^npm run build$/);
 });
 
+test("the package has a description of its own, so npm does not take the README's first lines", () => {
+  assert.equal(typeof pkg.description, 'string');
+  assert.match(pkg.description as string, /^[^<>]{20,200}$/);
+});
+
 test('the build compiles the command into dist, with its imports rewritten', () => {
   const build = JSON.parse(read('tsconfig.build.json')) as { extends: string; include: unknown[]; files: string[]; compilerOptions: Record<string, unknown> };
   assert.equal(build.extends, './tsconfig.json');
