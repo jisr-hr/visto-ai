@@ -159,10 +159,12 @@ export interface LocalBranch {
 const MAX_DESCRIPTION_CHARS = 8000;
 const NAME = /^[A-Za-z0-9_.-]+$/;
 
-// owner/repo from the path of a remote's address: after the host of a URL, or after the first ':' of user@host:path.
+// owner/repo from the path of a remote's address: after the host of a URL, or after the first ':' of user@host:path that
+// follows the host, which may be in brackets with colons of its own (user@[::1]:path).
 function repositoryOf(address: string): { owner: string; repo: string } | null {
   const url = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*(\/[^]*)?$/.exec(address);
-  const colon = address.indexOf(':');
+  const bracketed = /^(?:[^@/]*@)?\[[^\]]*\]/.exec(address);
+  const colon = address.indexOf(':', bracketed === null ? 0 : bracketed[0].length);
   const path = url !== null ? (url[1] ?? '') : colon >= 0 ? address.slice(colon + 1) : address;
   const segments = path.replace(/\/+$/, '').replace(/\.git$/, '').split('/').filter((s) => s !== '');
   if (segments.length < 2) return null;

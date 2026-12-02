@@ -78,6 +78,9 @@ test("the repository is read from origin's address", async () => {
     const withPassword = (await open(r, 'main')).info;
     assert.deepEqual([withPassword.ref.owner, withPassword.ref.repo], ['acme', 'shop']);
     assert.doesNotMatch(JSON.stringify(withPassword), /pa55word/);
+    r.git('remote', 'set-url', 'origin', 'git@[::1]:acme/shop.git');
+    const ipv6 = (await open(r, 'main')).info.ref;
+    assert.deepEqual([ipv6.owner, ipv6.repo], ['acme', 'shop']);
     r.git('remote', 'set-url', 'origin', 'https://github.com/shop.git');
     const one = (await open(r, 'main')).info.ref;
     assert.deepEqual([one.owner, one.repo], local);
