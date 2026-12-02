@@ -34,7 +34,7 @@ const PULL: PullReviews = {
   ],
 };
 
-interface Over { review?: (run: number) => Promise<OneReview>; pullReviews?: (repository: string, number: number) => Promise<PullReviews> }
+interface Over { review?: (run: number) => Promise<OneReview>; pullReviews?: (repository: string, number: number) => Promise<PullReviews>; reviewAgain?: (csrf: string, run: number) => Promise<void> }
 function fakeApi(over: Over = {}) {
   const calls: unknown[][] = [];
   const nope = (): Promise<never> => Promise.reject(new RequestFailed(500, 'not_expected'));
@@ -87,6 +87,10 @@ function fakeApi(over: Over = {}) {
     memory: (query) => {
       calls.push(['memory', query]);
       return nope();
+    },
+    reviewAgain: (csrf, run) => {
+      calls.push(['reviewAgain', csrf, run]);
+      return over.reviewAgain ? over.reviewAgain(csrf, run) : nope();
     },
     switchMemory: (csrf, id, on) => {
       calls.push(['switchMemory', csrf, id, on]);
@@ -333,6 +337,36 @@ const FINDING: OneReview['findings'][number] = {
   kind: 'placed', severity: 'major', path: 'src/cart/price.ts', side: 'RIGHT', line: 42, body: 'Rounding each line before tax can move a total.',
   thread: { state: 'open', by: null },
 };
+test('a failed review is asked again from its banner, by a viewer too, and a refusal keeps the button', async () => {
+  vi.useFakeTimers();
+  const FAILED = withApproval({ decision: 'failed', code: null, text: null }, null, { stage: 'model', code: 'timeout' });
+  let answer: () => Promise<void> = () => Promise.reject(new RequestFailed(409, 'not_failed'));
+  const { api, named } = fakeApi({ ...FAILED, reviewAgain: () => answer() });
+  api.me = () => Promise.resolve({ ...ME, role: 'viewer' });
+  const view = open(api);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const button = within(banner()).getByRole('button', { name: 'Review again' });
+
+  fireEvent.click(button);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(named('reviewAgain')).toEqual([['reviewAgain', ME.csrf, 9001]]);
+  expect(within(banner()).getByRole('alert')).toHaveTextContent('It could not be asked again (not_failed).');
+  expect(within(banner()).getByText('not_failed')).toHaveClass('font-mono');
+
+  answer = () => Promise.resolve();
+  fireEvent.click(within(banner()).getByRole('button', { name: 'Review again' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(within(banner()).queryByRole('button', { name: 'Review again' })).toBeNull();
+  expect(within(banner()).getByRole('status')).toHaveTextContent('Queued. Follow it on Activity.');
+  expect(within(banner()).getByRole('link', { name: 'Activity' })).toHaveAttribute('href', '/ui/activity');
+  view.unmount();
+
+  // Any other outcome has no button.
+  open(fakeApi(withApproval({ decision: 'approved', code: null, text: null })).api);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(within(banner()).queryByRole('button', { name: 'Review again' })).toBeNull();
+});
+
 function withParts(parts: Partial<OneReview>): Over {
   return { review: (run) => Promise.resolve({ ...REVIEW, run, ...parts }) };
 }

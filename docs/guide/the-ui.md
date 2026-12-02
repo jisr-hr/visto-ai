@@ -67,7 +67,7 @@ ui:
   openSignIn: true
 ```
 
-With `ui.openSignIn: true`, anyone with a GitHub user account may sign in, as a viewer: they see every screen a viewer sees, for every repository the service has stored.
+With `ui.openSignIn: true`, anyone with a GitHub user account may sign in, as a viewer: they see every screen a viewer sees, for every repository the service has stored, and can ask a failed review again, which spends model calls (the daily spend limit still holds, and a pull request has at most one review waiting).
 
 **It needs a second, public GitHub App for sign-in.** GitHub lets only members of the owning organisation authorise a private app, and the reviewing app must stay private, or anyone could install it on their own repositories and have them reviewed on your model and shown here. So create a second app on GitHub (Settings, Developer settings, GitHub Apps, New GitHub App) that does nothing but sign people in:
 
@@ -173,7 +173,7 @@ Each person who signs in is an account, at most 1,000 of both kinds:
 - A **password account** has a name of 1 to 39 lower-case letters, digits, dots, underscores and hyphens, starting with a letter or digit, unique among password accounts.
 - A **GitHub account**'s name is its login, unique among GitHub accounts, letter case aside. It may share a name with a password account; Accounts marks it `GitHub`.
 
-An account is an `admin` or a `viewer`. A **viewer** sees every screen but Settings and cannot switch memory records: the sidebar has no Settings entry, `/ui/settings` shows the not-found page, and every admin route answers 403 `forbidden`. An **admin** also edits settings, keeps accounts and switches memory records.
+An account is an `admin` or a `viewer`. A **viewer** sees every screen but Settings, cannot switch memory records, and can ask a failed review again (see [Why it approved or not](#why-it-approved-or-not)): the sidebar has no Settings entry, `/ui/settings` shows the not-found page, and every admin route answers 403 `forbidden`. An **admin** also edits settings, keeps accounts and switches memory records.
 
 When a page gets 403 `forbidden` it reads who is signed in again. An admin made a viewer loses the Settings entry at their next admin request; a viewer made an admin sees it after a reload.
 
@@ -293,6 +293,8 @@ The header shows the pull request's title, author, branches, the review's short 
 ### Why it approved or not
 
 The banner shows the first decision that holds: `Review failed`; `Not decided in dry run`; `Nothing new` (not posted, nothing new found); `Not posted`; `Approved automatically`; `Not approved automatically` (the review carries an approval code); `No approval decided` (posted with neither, because approval was off or the review was adopted from GitHub).
+
+A `Review failed` banner has **Review again**, for viewers and admins. It queues a full review of the pull request's live head, as a `/review` comment would, and replaces a review already waiting for that pull request. Nothing is written on GitHub until that review ends. The page then says **Queued. Follow it on Activity.**; a refusal is shown with its code and the button stays. The new review names who asked with their GitHub login, or nobody when a password account asked, since the posted review writes the name with an `@`. Activity shows it as **Asked again in the UI**.
 
 For the two automatic decisions, the banner quotes the closing paragraph of the posted review, or says `Posted as an approval.` or `Decided as <code>.` when the review has none.
 
@@ -578,6 +580,7 @@ The UI is a React app over a JSON API under `/api/`. Every route but `/api/auth/
 | `GET /api/activity` | **In review now** |
 | `GET /api/reviews?repo=&outcome=&q=&before=` | A page of Recent reviews; `outcome` is `approved`, `needs_person` or `failed`, `before` the run to page from |
 | `GET /api/reviews/<run>` | One review |
+| `POST /api/reviews/<run>/retry` | Token. Asks a failed review again: 200 `{ "queued": true }`; 409 `not_failed` when the run did not fail |
 | `GET /api/pulls/<owner>/<name>/<number>/reviews` | A pull request's reviews, at most 200, with their place and the total |
 | `GET /api/accounts` | Admin. Every account |
 | `POST /api/accounts/new` | Admin, token. `{ "name", "role" }`: 201 with the account and its one-time password |
@@ -607,7 +610,7 @@ Checks run in this order, and nothing is read after a refusal: the session (401 
 | 401 | `signed_out` (no session, or it ended), `refused` (wrong name or password, a waiting account, or a first password beaten by a reset), `expired` (an expired one-time password) |
 | 403 | `csrf` (no CSRF token), `forbidden` (a viewer at an admin route), `origin` (a password sign-in from another origin) |
 | 404 | `not_found` (no such account, run, record or route) |
-| 409 | `already_chosen`, `name_taken`, `full` (1,000 accounts), `last_admin`, `github_account` (a password action on a GitHub account), `own_account` (resetting your own account), `changed` (someone saved the settings first) |
+| 409 | `already_chosen`, `name_taken`, `full` (1,000 accounts), `last_admin`, `github_account` (a password action on a GitHub account), `own_account` (resetting your own account), `changed` (someone saved the settings first), `not_failed` (asking again for a review that did not fail) |
 | 413 | `payload_too_large` (a body over 64 KiB) |
 | 415 | `not_json` |
 | 422 | `invalid` (a settings save with issues) |

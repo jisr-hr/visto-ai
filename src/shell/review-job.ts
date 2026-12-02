@@ -29,7 +29,7 @@ import type { McpHealth } from './mcp-health.ts';
 import type { MemoryHealth } from './memory-health.ts';
 import { sendNotice } from './notify.ts';
 import type { Notifier } from './notify.ts';
-import { failureText, mayCommand, refusalText } from './commands.ts';
+import { askedWithoutComment, failureText, mayCommand, refusalText } from './commands.ts';
 import { earlierOf, missedComments } from './earlier.ts';
 import { matchPosted, notedOf } from './posted.ts';
 import { publishRun } from './publish.ts';
@@ -243,12 +243,12 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
   const repo = `${job.ref.owner}/${job.ref.repo}`;
   const manual = job.trigger === 'manual';
   const requestedBy = manual ? job.requestedBy : null;
-  /** A re-run of the check: GitHub decided who may ask, and it has no comment. */
-  const rerun = manual && (job.reason === 'rerun' || job.reason === 'rerun_retry');
+  /** A re-run of the check or a review asked again in the UI: GitHub or a signed-in account decided who may ask, and it has no comment. */
+  const rerun = manual && askedWithoutComment(job.reason);
   /** A /done: the gate job gave its comment the eyes. */
   const done = manual && (job.reason === 'done' || job.reason === 'done_retry');
   /** The reason of the job that starts this one over when the head moves; null for a job that started over already, and for a push's. */
-  const retryReason = manual && (job.reason === 'command' || job.reason === 'done' || job.reason === 'rerun') ? `${job.reason}_retry` : null;
+  const retryReason = manual && (job.reason === 'command' || job.reason === 'done' || job.reason === 'rerun' || job.reason === 'ui') ? `${job.reason}_retry` : null;
   const log: Log = (entry) => {
     try {
       deps.log(entry);
