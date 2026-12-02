@@ -142,10 +142,10 @@ function words(...parts: string[]): string[] {
 }
 
 // The classes of rules 5 and 6.
-const root = 'flex min-h-screen flex-wrap bg-bg font-sans text-text';
+const root = 'flex min-h-screen flex-wrap content-start bg-bg font-sans text-text';
 // Beside the page (from 820 pixels wide) the sidebar stays in view while the page scrolls; stacked above it, it scrolls away.
 const aside =
-  'flex max-w-full shrink grow basis-[232px] flex-col gap-6 border-r border-border bg-card px-3.5 py-5 min-[820px]:sticky min-[820px]:top-0 min-[820px]:h-screen min-[820px]:self-start min-[820px]:overflow-y-auto';
+  'flex max-w-full shrink grow basis-[232px] flex-col gap-6 max-[819px]:basis-full border-r border-border bg-card px-3.5 py-5 min-[820px]:sticky min-[820px]:top-0 min-[820px]:h-screen min-[820px]:self-start min-[820px]:overflow-y-auto';
 const brand = 'flex items-center gap-2.5 px-1.5';
 const mark = 'shrink-0 rounded-[7px] ring-1 ring-border';
 const nav = 'flex flex-col gap-0.5';
@@ -159,6 +159,9 @@ const avatar = 'flex size-[30px] items-center justify-center rounded-full bg-sub
 const iconButton =
   'inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-2.5 text-sm font-medium text-text no-underline hover:bg-subtle hover:text-text disabled:cursor-default disabled:opacity-55';
 const main = 'flex min-w-0 shrink grow-[999] basis-[560px] flex-col gap-6 px-8 pb-12 pt-7';
+// The entries and the foot: shown beside the page from 820 pixels wide, and on a narrow screen only once the menu is open.
+const menuOpen = 'flex grow flex-col gap-6';
+const menuClosed = 'hidden grow flex-col gap-6 min-[820px]:flex';
 const header = 'flex flex-wrap items-end justify-between gap-4';
 const heading = 'm-0 text-2xl font-semibold tracking-[-0.01em]';
 const subLine = 'mt-1 mb-0 text-sm text-muted';
@@ -276,6 +279,52 @@ test('the theme switch stores the choice and switches the class on the page', as
   expect(document.documentElement.className).toBe('light');
   expect(localStorage.getItem('visto-theme')).toBe('light');
   expect(button).toHaveAccessibleName('Switch to dark theme');
+});
+
+test('on a narrow screen the menu button shows the entries, and a link in them hides them again', async () => {
+  at('/ui/activity');
+  render(<App api={fakeApi().api} />);
+  const button = await screen.findByRole('button', { name: 'Menu' });
+  const paths = (): (string | null)[] => [...button.querySelectorAll('path')].map((path) => path.getAttribute('d'));
+  const menu = document.getElementById('main-menu');
+  const sidebar = screen.getByRole('navigation', { name: 'Main' });
+  // Beside the brand, hidden from 820 pixels wide; it names what it opens.
+  expect(classes(button)).toEqual(words(iconButton, 'min-[820px]:hidden'));
+  expect(classes(button.parentElement)).toEqual(words('flex items-center justify-between gap-2'));
+  expect(button.parentElement).toContainElement(screen.getByText('Visto AI'));
+  expect(button).toHaveAttribute('aria-controls', 'main-menu');
+  // The entries and the foot are in what it opens.
+  expect(sidebar.parentElement).toBe(menu);
+  expect(menu).toContainElement(screen.getByRole('button', { name: 'Sign out' }));
+  expect(menu?.parentElement?.tagName).toBe('ASIDE');
+
+  // Closed at first.
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(paths()).toEqual(['M4 6h16M4 12h16M4 18h16']);
+  expect(classes(menu)).toEqual(words(menuClosed));
+  const user = userEvent.setup();
+
+  await user.click(button);
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+  expect(paths()).toEqual(['M6 6l12 12M18 6L6 18']);
+  expect(classes(menu)).toEqual(words(menuOpen));
+  // A button in it leaves it open; the menu button closes it.
+  await user.click(screen.getByRole('button', { name: 'Switch to dark theme' }));
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+  await user.click(button);
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(classes(menu)).toEqual(words(menuClosed));
+
+  // A link to another page closes it, and so does the link to the page shown.
+  await user.click(button);
+  await user.click(within(sidebar).getByRole('link', { name: 'Memory' }));
+  expect(window.location.pathname).toBe('/ui/memory');
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(classes(menu)).toEqual(words(menuClosed));
+  await user.click(button);
+  await user.click(within(sidebar).getByRole('link', { name: 'Memory' }));
+  expect(window.location.pathname).toBe('/ui/memory');
+  expect(button).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('sign out sends the token for changes and shows the sign-in page', async () => {
