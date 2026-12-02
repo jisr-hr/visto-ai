@@ -1,6 +1,7 @@
 {
   "name": "visto-ai",
   "version": "0.10.0",
+  "description": "The self-hosted AI code reviewer that tells you which changes still need a human. This command runs its review on your machine, on pull requests or a branch.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
