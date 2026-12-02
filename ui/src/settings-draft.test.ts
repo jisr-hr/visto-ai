@@ -71,6 +71,8 @@ test('numbers, effort and values read as pinned', () => {
   expect(valueText('baseBranches', [])).toBe('*');
   expect(valueText('primaryBranches', ['main', 'master'])).toBe('main, master');
   expect(valueText('ignoredAuthors', [])).toBe('none');
+  expect(valueText('score.autoApproveAuthors', [])).toBe('any author');
+  expect(valueText('score.autoApproveAuthors', ['acme/core'])).toBe('acme/core');
   expect(valueText('learning', true)).toBe('On');
   expect(valueText('learning', false)).toBe('Off');
   expect(valueText('x', null)).toBe('none');

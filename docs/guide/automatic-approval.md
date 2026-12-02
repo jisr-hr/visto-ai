@@ -112,10 +112,13 @@ repositories:
   defaults:
     score:
       autoApprove: true
-      autoApproveAuthors: [octo-lead, renovate[bot], acme/core]
+      autoApproveAuthors:
+        - octo-lead
+        - "renovate[bot]"
+        - acme/core
 ```
 
-- **Accounts.** A login matches without regard to letter case. A bot is listed by its login, such as `renovate[bot]`. A login may hold an underscore, as an Enterprise Managed User's does.
+- **Accounts.** A login matches without regard to letter case. A bot is listed by its login, such as `renovate[bot]`; quote it, as `"renovate[bot]"`, since YAML reads its brackets as a list otherwise. A login may hold an underscore, as an Enterprise Managed User's does.
 - **Teams.** Only an active member counts: a pending invitation does not. Members of a child team count. A team that does not exist reads as one the author is not in.
 - **Teams of another organization.** A team is read only when its organization is the repository's owner, as the repository's installation cannot read another organization's teams. In the defaults, a team of `acme` therefore never admits anyone to a repository of another owner.
 - **Bots and deleted accounts.** A bot is never a member of a team, so no team is read for one. The account GitHub shows as `ghost`, a deleted one or one it could not tell, is never approved, even when listed.

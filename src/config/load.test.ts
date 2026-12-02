@@ -977,6 +977,16 @@ test('autoApproveAuthors refuses an entry that is no login and no team, a repeat
   assert.equal(approvalOf(repoSettingsFor(fine, 'acme/shop')).authors?.length, 12);
 });
 
+test('every repositories example of the automatic approval guide loads', () => {
+  const guide = readFileSync(new URL('../../docs/guide/automatic-approval.md', import.meta.url), 'utf8');
+  // The repositories examples; the guide's other YAML shows a top-level key alone.
+  const blocks = [...guide.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1]!).filter((b) => b.startsWith('repositories:\n'));
+  assert.ok(blocks.length >= 2 && blocks.some((b) => b.includes('autoApproveAuthors')), 'the examples show the list');
+  for (const block of blocks) {
+    assert.doesNotThrow(() => parseConfig(`${SERVICE_YAML}${block}`, ENV), block);
+  }
+});
+
 test('approvalTeamsOf is true only when a repository with approval on lists a team', () => {
   const of = (body: string): boolean => approvalTeamsOf(parseConfig(repos(body), ENV));
   assert.equal(of('  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [acme/core] } }\n'), true);
