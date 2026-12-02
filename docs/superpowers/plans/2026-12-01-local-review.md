@@ -230,28 +230,31 @@ What it does (spec 4.2–4.5):
 - [ ] **Step 4:** Run the file; all pass. Run `npm test`, typecheck and lint.
 - [ ] **Step 5:** Commit `feat(cli): run and print local reviews`.
 
-### Task 7: the package
+### Task 7: the package, built in CI and published by each release
 
 **Files:**
 - Create: `tsconfig.build.json`
-- Modify: `package.json`, `.gitignore`, `.dockerignore`, `.github/workflows/ci.yml`
+- Modify: `package.json`, `.gitignore`, `.dockerignore`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`
 - Test: `test/package.test.ts`
 
 **Interfaces:**
 - Consumes: `src/cli/main.ts` (Tasks 5–6).
 - Produces: `npm run build` writes `dist/` with `dist/cli/main.js`; `npm pack` holds `dist/`, `contract/*.md`, `NOTICE`, the README, the licence and `package.json`.
 
-- [ ] **Step 1: Failing test** `test/package.test.ts`: `package.json` has no `private`, `bin` is `{ "visto-ai": "dist/cli/main.js" }`, `files` is `["dist/", "contract/*.md", "NOTICE"]` (npm adds the README, the licence and `package.json` on its own, not `NOTICE`), `scripts.prepack` runs the build; `tsconfig.build.json` has `rootDir` `src`, `outDir` `dist`, `noEmit` false, `rewriteRelativeImportExtensions` true and `files` `["src/cli/main.ts"]`; `src/cli/main.ts` starts with `#!/usr/bin/env node\n`.
+- [ ] **Step 1: Failing test** `test/package.test.ts`: `package.json` has no `private`, `bin` is `{ "visto-ai": "dist/cli/main.js" }`, `files` is `["dist/", "contract/*.md", "NOTICE"]` (npm adds the README, the licence and `package.json` on its own, not `NOTICE`), `scripts.prepack` runs the build, `repository` is `{ "type": "git", "url": "git+https://github.com/visto-ai/visto-ai.git" }`; `tsconfig.build.json` has `rootDir` `src`, `outDir` `dist`, `noEmit` false, `rewriteRelativeImportExtensions` true and `files` `["src/cli/main.ts"]`; `src/cli/main.ts` starts with `#!/usr/bin/env node\n`. Then, parsing the workflows with `yaml` as `test/guide/workflow.test.ts` does:
+  - `ci.yml`'s job runs `npm run build`, `node dist/cli/main.js --help` and `npm pack --dry-run`, in that order, after `npm test`.
+  - `release.yml` has a job `npm` that `needs: tag`, with `permissions` exactly `{ contents: 'read', 'id-token': 'write' }`; its checkout's `ref` is `${{ needs.tag.outputs.tag }}`; its `run` lines are `npm ci` then `npm publish --access public`; no step of it names a secret or `NODE_AUTH_TOKEN`; no `run` line interpolates an expression.
+  - `release.yml`'s top-level `permissions` stay `{ contents: 'read' }`, and the `github-release` job's `needs` stay `[tag, image]`.
 - [ ] **Step 2:** Run it; it fails.
-- [ ] **Step 3:** Write `tsconfig.build.json` (extends `./tsconfig.json`, `include: []`); in `package.json` remove `private`, add `bin`, `files`, `"build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json"` and `"prepack": "npm run build"`. Add `dist/` to `.gitignore` and `.dockerignore`. In `ci.yml`, after `npm test`: `npm run build`, then `node dist/cli/main.js --help`, then `npm pack --dry-run`.
+- [ ] **Step 3:** Write `tsconfig.build.json` (extends `./tsconfig.json`, `include: []`); in `package.json` remove `private`, add `repository`, `bin`, `files`, `"build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json"` and `"prepack": "npm run build"`. Add `dist/` to `.gitignore` and `.dockerignore`. In `ci.yml`, after `npm test`: `npm run build`, then `node dist/cli/main.js --help`, then `npm pack --dry-run`. In `release.yml`, a job `npm` after `tag`: `actions/checkout@v4` at the tag, `actions/setup-node@v4` with `node-version: '26'` (no `registry-url`, so no token file is written), `npm --version` (trusted publishing needs 11.5.1 or later), `npm ci`, `npm publish --access public`.
 - [ ] **Step 4:** Run the test; it passes. Run `npm run build`, `node dist/cli/main.js --help` (prints `USAGE`, exit 0) and `npm pack --dry-run` (lists `dist/cli/main.js` and `contract/review-contract.md`, no `src/`, no test file). Then `npm pack`, install the `.tgz` into a temporary folder outside the repository with `npm install --prefix <tmp> <tgz>`, and run `<tmp>/node_modules/.bin/visto-ai --help` (prints `USAGE`, exit 0). Remove `dist/`, the `.tgz` and the temporary folder.
-- [ ] **Step 5:** Commit `build: package the visto-ai command for npm`.
+- [ ] **Step 5:** Commit `build: package the visto-ai command, build it in CI and publish it on release`.
 
 ### Task 8: the guide
 
 **Files:**
 - Create: `docs/guide/local-review.md`
-- Modify: `docs/guide/sidebar.json` (`"local-review"` after `"quick-start"`), `README.md` (a short "Review locally" paragraph and the link the guide check requires), `docs/guide/repository-layout.md` (rows for `src/cli` and `src/forge/git`), `docs/guide/development.md` (`npm run build` and running from a checkout)
+- Modify: `docs/guide/sidebar.json` (`"local-review"` after `"quick-start"`), `README.md` (a short "Review locally" paragraph and the link the guide check requires), `docs/guide/repository-layout.md` (rows for `src/cli` and `src/forge/git`), `docs/guide/development.md` (`npm run build`, running from a checkout, and that each release publishes the package to npm through the release workflow's `npm` job with trusted publishing, with the owner's one-time setup of design 4.6)
 
 - [ ] **Step 1:** Write the page, with the front matter the guide check requires (`title`, `description`): what it is for; install (`npm install -g visto-ai`, or `npx visto-ai`, and from a checkout `node src/cli/main.ts`); the config file and its default path with the three-line example, and why a small file of its own is better than the service's (the loader reads every environment variable a file names, the database's included); the pull request form and `GITHUB_TOKEN=$(gh auth token)`; the branch form, `--base origin/dev` after a fetch, and the uncommitted warning; what is printed and the exit codes; what a local review does not do (spec section 3's non-goals, in a person's words). No line saying a feature was or was not tried.
 - [ ] **Step 2:** Run `node --import ./test/setup.ts --test test/guide/check.test.ts` and `npm test`; all pass.

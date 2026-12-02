@@ -14,11 +14,12 @@ From the conversation of 2026-12-01:
 - **O-LR-2.** The review stays local: nothing is posted to GitHub.
 - **O-LR-3.** The branch form reviews committed changes only; uncommitted changes get a warning.
 - **O-LR-4.** Installed and run with npm, with no service set up.
+- **O-LR-5.** "We have to include in the CI the build and publish of the npm package."
 
 ## 3. Goals, non-goals, anti-goals
 
 - **Goals.** `npx visto-ai review owner/repo#12` and `npx visto-ai review --base dev` print the review the service would post for the same change: the summary, the human-review section with its scores, the findings and the overall line. They use the same engine, contract and score. What a person must set up: a config file naming the model and its key, and for the pull request form a GitHub token.
-- **Non-goals.** Posting anything. Uncommitted changes. What needs the service's database or a pull request's history: memory, lessons, scores reused across pull requests, incremental reviews, re-checks and earlier threads, the merge gate, automatic approval and learning. Extension modules and MCP servers. Git services other than github.com in the pull request form. Closed and merged pull requests. JSON output. Publishing the package to the npm registry (the owner's step, section 4.6).
+- **Non-goals.** Posting anything. Uncommitted changes. What needs the service's database or a pull request's history: memory, lessons, scores reused across pull requests, incremental reviews, re-checks and earlier threads, the merge gate, automatic approval and learning. Extension modules and MCP servers. Git services other than github.com in the pull request form. Closed and merged pull requests. JSON output.
 - **Anti-goals.** A write of any kind to GitHub. A token or a key in any output. A change to the person's repository: no checkout, fetch, commit or file written, in the work tree or under `.git`. Any change to what the service does.
 
 ## 4. The design
@@ -93,8 +94,14 @@ model:
 - **Compiled.** Node refuses to strip types from `.ts` files under `node_modules` (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, checked on Node 26.12), so the package ships JavaScript. `tsc` compiles the files the command imports (from `src/cli/main.ts`), rewriting the `.ts` import extensions, with `rootDir` `src` and `outDir` `dist`, so `dist/cli/main.js` sits as deep as `src/cli/main.ts` and reads `../../contract/` alike. `npm run build` makes `dist/`, and `npm pack` runs it first. Node 26 or later, as today.
 - **What it holds.** A `files` list: `dist/` and `contract/*.md` (npm adds the README, the licence and `package.json`). `dist/` is added to `.gitignore`, to the lint's ignores and to `.dockerignore`.
 - **From a checkout**, `node src/cli/main.ts review --base dev` works with no build, as every other script here does.
-- `private: true` is removed so that the package can be packed and published. Publishing it (an npm account, then `npm publish` by hand or a step in the release workflow with a token) is the owner's, and not part of this change.
-- CI builds the package and runs the built command once, so a broken build fails the check.
+- `private: true` is removed so that the package can be packed and published, and `repository` names `git+https://github.com/visto-ai/visto-ai.git` (npm checks it against the repository that publishes).
+- **CI builds it** (O-LR-5): the check on every pull request builds the package, runs the built command once and lists what `npm pack` would hold, so a broken build fails the check.
+- **Each release publishes it** (O-LR-5): a job `npm` in the release workflow, after the `tag` job, checks out the release's tag (its `package.json` holds the new version), installs, and runs `npm publish --access public`, which builds first. It authenticates with npm's trusted publishing (the builder's): GitHub's OIDC token, with `id-token: write` on that job only, and no npm token stored anywhere; npm adds a provenance statement on its own. The image and the GitHub release do not wait on it, so an npm failure does not hold them; it shows as a failed job of the release run.
+- **The owner's one-time setup**, before the first release that carries this change. npm lets a trusted publisher be set only on a package that exists, and one that has not published within 2 days of being made expires:
+  1. An npm account (or organisation) that will own `visto-ai`, with two-factor sign-in.
+  2. The first version published by hand from a checkout of `main`: `npm publish --access public`.
+  3. On the package's settings on npmjs.com, a trusted publisher: GitHub Actions, organisation `visto-ai`, repository `visto-ai`, workflow `release.yml`, no environment, with direct `npm publish` allowed (npm allows only `npm stage publish` unless this is ticked).
+  4. A release within 2 days of step 3.
 
 ### 4.7 Where the code goes (the builder's)
 
@@ -102,7 +109,7 @@ model:
 - `src/forge/git/local-source.ts`, new: the branch form's reader of files and contents, and the pull request it describes. It is the only place `git` is run.
 - `src/forge/github/access.ts`: the pull request read made callable with a plain token.
 - `src/forge/types.ts` and `src/engine/context/prompt.ts`: the optional field and its line.
-- `package.json`, a build config for `tsc`, `.gitignore`, `.dockerignore`, `eslint.config.js`, `.github/workflows/ci.yml`.
+- `package.json`, a build config for `tsc`, `.gitignore`, `.dockerignore`, `eslint.config.js`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`.
 - `docs/guide/local-review.md`, new, linked from the README and the guide's sidebar.
 
 ## 5. Security and privacy
@@ -121,4 +128,4 @@ model:
 
 ## 7. Left out
 
-Each could be a later change if asked: JSON output, uncommitted changes, closed and merged pull requests, posting a review, an exit code by verdict, extension modules and MCP servers, other git services. Publishing to npm is the owner's step.
+Each could be a later change if asked: JSON output, uncommitted changes, closed and merged pull requests, posting a review, an exit code by verdict, extension modules and MCP servers, other git services. The npm account, the first publish and the trusted publisher are the owner's (4.6).
