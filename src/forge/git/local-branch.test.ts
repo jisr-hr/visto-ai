@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { openLocalBranch } from './local-source.ts';
@@ -126,6 +126,32 @@ test('the source reads the branch: its files, and the team file at the base tip'
     const { info, source } = await open(r, 'main');
     assert.deepEqual((await source.listFiles(info)).map((f) => f.path), ['src/a.ts', 'src/b.ts']);
     assert.equal(await source.getDefaultBranchFile(info, 'README'), 'readme\n');
+  });
+});
+
+test("the repository's signature settings run no program and add nothing to the description", async () => {
+  await withBranch(async (r) => {
+    const marker = join(r.dir, '..', 'verified');
+    const program = join(r.dir, '..', 'fake-gpg.sh');
+    // Signs with a made-up signature; asked to verify, it leaves a marker and says something.
+    writeFileSync(program, [
+      '#!/bin/sh',
+      'case "$*" in',
+      '  *-bsau*) cat > /dev/null; echo "[GNUPG:] SIG_CREATED " >&2; printf -- "-----BEGIN PGP SIGNATURE-----\\n\\nZmFrZQ==\\n-----END PGP SIGNATURE-----\\n" ;;',
+      `  *) touch "${marker}"; echo "gpg: Good signature from SOMEONE"; echo "[GNUPG:] GOODSIG 0 SOMEONE" ;;`,
+      'esac',
+      '',
+    ].join('\n'));
+    chmodSync(program, 0o755);
+    r.write('src/c.ts', 'export const c = 1;\n');
+    r.git('add', '-A');
+    r.git('-c', `gpg.program=${program}`, '-c', 'user.signingkey=k', 'commit', '-q', '-S', '-m', 'feat: signed');
+    r.git('config', 'gpg.program', program);
+    r.git('config', 'log.showSignature', 'true');
+    const { info } = await open(r, 'main');
+    assert.equal(info.description, 'feat: first\n\nfeat: second\n\nWith a body.\n\nfeat: signed');
+    assert.equal(info.author, 'Dev One');
+    assert.equal(existsSync(marker), false);
   });
 });
 

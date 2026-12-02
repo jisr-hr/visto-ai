@@ -50,13 +50,15 @@ export function createGit(folder: string, env: NodeJS.ProcessEnv): Git {
 
 const STATUS: Record<string, FileStatus> = { A: 'added', M: 'modified', D: 'removed', R: 'renamed', T: 'modified', C: 'added' };
 
-// git's text from the first hunk to the next file's header, if any; null when it has no hunk.
+// git's text from the first hunk of the first file's section; null when that section has no hunk. A path also matches
+// the files under a folder of its name, which git lists after it: their sections are not this file's.
 function patchOf(text: string): string | null {
   const lines = text.split('\n');
-  const start = lines.findIndex((l) => l.startsWith('@@'));
+  const next = lines.findIndex((l, i) => i > 0 && l.startsWith('diff --git '));
+  const own = next < 0 ? lines : lines.slice(0, next);
+  const start = own.findIndex((l) => l.startsWith('@@'));
   if (start < 0) return null;
-  const next = lines.findIndex((l, i) => i > start && l.startsWith('diff --git '));
-  return lines.slice(start, next < 0 ? lines.length : next).join('\n').replace(/\n+$/, '');
+  return own.slice(start).join('\n').replace(/\n+$/, '');
 }
 
 function countLines(patch: string | null, mark: string): number {
@@ -210,10 +212,11 @@ export async function openLocalBranch(opts: { cwd: string; base: string; head: s
   const named = origin.code === 0 ? repositoryOf(text(origin.stdout)) : null;
   const { owner, repo } = named ?? { owner: 'local', repo: basename(top) };
 
-  const log = await git(['log', '-z', '--no-merges', '--reverse', '--format=%B', `${mergeBase}..${headId}`]);
+  // A person's log.showSignature would run their signature program and print its words beside the messages.
+  const log = await git(['log', '--no-show-signature', '--no-color', '-z', '--no-merges', '--reverse', '--format=%B', `${mergeBase}..${headId}`]);
   const messages = log.stdout.toString('utf8').split('\0').map((m) => m.trim()).filter((m) => m !== '');
   const description = cutText(messages.join('\n\n'), MAX_DESCRIPTION_CHARS);
-  const author = text((await git(['log', '-1', '--format=%an', headId])).stdout);
+  const author = text((await git(['log', '--no-show-signature', '--no-color', '-1', '--format=%an', headId])).stdout);
 
   const uncommitted = opts.head === 'HEAD'
     ? (await git(['status', '--porcelain', '-z', '--untracked-files=normal'])).stdout.length > 0

@@ -89,6 +89,17 @@ test('a type change reads as modified, with no patch', async () => {
   });
 });
 
+test("a file never takes the hunk of a file under a folder of the same name", async () => {
+  await withRepo((r) => { r.write('a/x.txt', 'inside\n'); }, (r) => {
+    rmSync(join(r.dir, 'a'), { recursive: true });
+    r.write('a', '');
+  }, async (r, baseId, headId) => {
+    const files = await createLocalSource(createGit(r.dir, r.env), baseId).listFiles(prOf(baseId, headId));
+    assert.deepEqual([byPath(files, 'a').status, byPath(files, 'a').patch], ['added', null]);
+    assert.match(byPath(files, 'a/x.txt').patch ?? '', /^@@ -1 \+0,0 @@\n-inside$/);
+  });
+});
+
 test('a binary file has no patch', async () => {
   await withRepo((r) => { r.write('img.bin', Buffer.from([1, 0, 2, 0])); }, (r) => {
     r.write('img.bin', Buffer.from([1, 0, 3, 0]));
