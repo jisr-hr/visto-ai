@@ -111,6 +111,24 @@ export function SignInIcon() {
   );
 }
 
+/** The menu button's three lines, ours, shown on a narrow screen while the menu is closed. */
+export function MenuIcon(): ReactElement {
+  return (
+    <Icon size={16}>
+      <path d="M4 6h16M4 12h16M4 18h16" />
+    </Icon>
+  );
+}
+
+/** The menu button's cross, ours, shown while the menu is open. */
+export function CloseIcon(): ReactElement {
+  return (
+    <Icon size={16}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </Icon>
+  );
+}
+
 /** The mockup's alert circle (Review.dc.html, line 78), at the helper's size. */
 export function AlertIcon(): ReactElement {
   return (
