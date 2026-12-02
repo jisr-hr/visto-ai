@@ -9,6 +9,7 @@ export interface PullRequestInfo {
   headSha: string;
   draft: boolean;
   fromFork?: boolean;         // whether the head branch lies in another repository than the base; absent: not known
+  localBranch?: true;         // a local branch with no pull request yet: ref.number is then 0 and means nothing
 }
 export type FileStatus = 'added' | 'modified' | 'removed' | 'renamed';
 export interface ChangedFile {

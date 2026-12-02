@@ -32,6 +32,13 @@ test('only the eval command line may import the GitHub adapter outside forge', a
   assert.ok((await lint("import '../forge/github/read-source.ts';\n", 'src/eval/score.ts')).includes('no-restricted-imports'));
   assert.deepEqual(await lint("import '../forge/github/read-source.ts';\n", 'src/eval/cli.ts'), []);
 });
+test('the command line may import the GitHub adapter, and not the MCP part, the database or the service entry', async () => {
+  assert.deepEqual(await lint("import '../forge/github/read-source.ts';\n", 'src/cli/main.ts'), []);
+  for (const path of ['../mcp/client.ts', '../db/types.ts', '../shell/receive.ts', '../main.ts', '../service.ts', 'pg', '@electric-sql/pglite']) {
+    assert.ok((await lint(`import '${path}';\n`, 'src/cli/main.ts')).includes('no-restricted-imports'), path);
+  }
+  assert.deepEqual(await lint("import './main.ts';\n", 'src/cli/main.test.ts'), []);
+});
 test('only the db part may import a Postgres client', async () => {
   for (const name of ['pg', '@electric-sql/pglite']) {
     assert.ok((await lint(`import '${name}';\n`, 'src/shell/x.ts')).includes('no-restricted-imports'), name);
