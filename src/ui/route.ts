@@ -209,6 +209,7 @@ export function createUiRoute(deps: {
         if (id > MAX_ID) return refused(404, 'not_found');
         if (method !== 'POST') return refused(405, 'method_not_allowed', { allow: 'POST' });
         return behindSession(request, 'review_again', CHANGE, async (session) => {
+          // The posted review names who asked as @login: a password account's name is no GitHub login and could name a stranger, so it names nobody.
           const asked = await reviewAgain(api, id, session.kind === 'github' ? session.login : null);
           if (asked === 'not_found') return refused(404, 'not_found');
           if (asked === 'not_failed') return refused(409, 'not_failed');
