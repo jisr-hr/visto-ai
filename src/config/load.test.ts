@@ -1008,14 +1008,14 @@ test('an approval key of the wrong kind is refused by name, and the issue quotes
   assert.ok(unknown.length === 1 && unknown[0]!.startsWith('repositories.defaults.score') && unknown[0]!.includes('autoApproval'), unknown.join());
 });
 
-test('the example with its score block switched on reads approval as written: off, strict, share 5', () => {
+test('the example with its score block switched on reads approval as written: off, strict, share 5, any author', () => {
   const c = parseConfig(uncomment(example(), '    # score:'), exampleEnv);
-  assert.deepEqual(c.repositories.defaults.approval, { enabled: false, threads: 'strict', auditShare: 5 });
+  assert.deepEqual(c.repositories.defaults.approval, { enabled: false, threads: 'strict', auditShare: 5, authors: [] });
   for (const name of ['acme/shop', 'acme/other']) {
-    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { enabled: false, threads: 'strict', auditShare: 5 }, name);
+    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { enabled: false, threads: 'strict', auditShare: 5, authors: [] }, name);
   }
   assert.equal(approvalUseOf(c), false);
-  for (const line of ['autoApprove: false', 'approvalThreads: strict', 'auditShare: 5']) {
+  for (const line of ['autoApprove: false', 'approvalThreads: strict', 'auditShare: 5', 'autoApproveAuthors: \\[\\]']) {
     assert.match(example(), new RegExp(`^ {4}# {3}${line}$`, 'm'), line);
   }
 });
@@ -1026,9 +1026,9 @@ test('the example with its audit key and its score block switched on, and autoAp
   const text = uncomment(approving, '# auditKey: { env: AUDIT_KEY }');
   const c = parseConfig(text, { ...exampleEnv, AUDIT_KEY: 'k'.repeat(64) });
   assert.equal(c.auditKey, 'k'.repeat(64));
-  assert.deepEqual(c.repositories.defaults.approval, { enabled: true, threads: 'strict', auditShare: 5 });
+  assert.deepEqual(c.repositories.defaults.approval, { enabled: true, threads: 'strict', auditShare: 5, authors: [] });
   for (const name of ['acme/shop', 'acme/other']) {
-    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { enabled: true, threads: 'strict', auditShare: 5 }, name);
+    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { enabled: true, threads: 'strict', auditShare: 5, authors: [] }, name);
   }
   const issuesWith = (yaml: string, env: Record<string, string | undefined>): string[] => {
     try {
