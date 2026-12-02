@@ -2765,6 +2765,27 @@ test("the rule is read with the gate's check where the gate enforces on the base
   }
 });
 
+test('the list of authors reaches the decision, and a team is read with the job\'s installation', async () => {
+  const asked: unknown[][] = [];
+  const settings: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
+  const h = await live({ settings, live: LIVE_OK, result: approvable() });
+  approving(h);
+  h.deps.isTeamMember = async (installation, team, login) => { asked.push([installation, team, login]); return true; };
+  await runReviewJob(h.job, h.deps);
+  assert.deepEqual(asked, [['99', 'acme/core', LIVE_OK.info.author]]);
+  assert.deepEqual((await approvalRows()).map((r) => [r.approved, r.approval_code]), [[true, 'approved']]);
+});
+
+test('a team that cannot be read, with no team lookup at hand, is never an approval', async () => {
+  const settings: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
+  const h = await live({ settings, live: LIVE_OK, result: approvable() });
+  const seen = approving(h);
+  delete h.deps.isTeamMember;
+  await runReviewJob(h.job, h.deps);
+  assert.deepEqual([h.drafts[0]?.event, seen.calls], [undefined, []]);
+  assert.deepEqual((await approvalRows()).map((r) => [r.approved, r.approval_code]), [[false, 'author_unreadable']]);
+});
+
 test('an approval is recorded with its code, and a withdraw job is stored with it', async () => {
   const h = await live({ settings: APPROVING, live: LIVE_OK, result: approvable() });
   const seen = approving(h);

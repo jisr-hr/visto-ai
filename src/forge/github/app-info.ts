@@ -6,7 +6,8 @@ const READ = new Set(['read', 'write', 'admin']);
 const WRITE = new Set(['write', 'admin']);
 
 /** What the app lacks, one entry for each permission or event a feature needs and the app has not got. */
-export function missingFor(info: AppInfo, dryRun: boolean, gate?: GateNeeds, approval?: boolean, uiTeam?: boolean): FeatureOff[] {
+/** `approvalTeams`: some repository with approval on lists a team among the authors it may approve, which is read with members. */
+export function missingFor(info: AppInfo, dryRun: boolean, gate?: GateNeeds, approval?: boolean, uiTeam?: boolean, approvalTeams?: boolean): FeatureOff[] {
   const missing: FeatureOff[] = [];
   const need = (feature: FeatureOff['feature'], permission: string, level: 'read' | 'write'): void => {
     if (!(level === 'read' ? READ : WRITE).has(info.permissions[permission] ?? '')) missing.push({ feature, missing: `${permission}:${level}` });
@@ -35,6 +36,7 @@ export function missingFor(info: AppInfo, dryRun: boolean, gate?: GateNeeds, app
     need('approval', 'administration', 'read');
     need('approval', 'pull_requests', 'write');
     subscribe('approval', 'pull_request_review');
+    if (approvalTeams === true) need('approval', 'members', 'read');
   }
   // A sign-in reads the team's membership, in dry run too.
   if (uiTeam === true) need('ui', 'members', 'read');
@@ -83,7 +85,7 @@ export function createAppInfo(opts: { auth: AppAuth; fetch: typeof fetch; apiBas
 
   return {
     read,
-    lacks: async (dryRun, gate, approval, uiTeam) => missingFor(await read(), dryRun, gate, approval, uiTeam),
+    lacks: async (dryRun, gate, approval, uiTeam, approvalTeams) => missingFor(await read(), dryRun, gate, approval, uiTeam, approvalTeams),
     canResolve: async () => WRITE.has((await read()).permissions.contents ?? ''),
   };
 }

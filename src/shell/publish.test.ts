@@ -371,7 +371,10 @@ const recordedWith = (result: ReviewResult, meta: { trigger?: 'automatic' | 'man
 const RUN_OK = recordedWith(approvable());
 /** An earlier review of the pull request, published as review 480. */
 const EARLIER: StoredRun = { ...RUN_OK, id: 3, job: 2, published: true, reviewId: '480', publishedAt: at(0) };
-const ctx = (over: Partial<ApprovalContext> = {}): ApprovalContext => ({ rule: 'strict', clearByReply: true, threshold: 70, runs: [RUN_OK], stored: [], enforcedCheck: () => null, drawn: () => false, ...over });
+const ctx = (over: Partial<ApprovalContext> = {}): ApprovalContext => ({
+  rule: 'strict', clearByReply: true, threshold: 70, runs: [RUN_OK], stored: [], enforcedCheck: () => null, drawn: () => false,
+  authors: [], isTeamMember: () => Promise.reject(new Error('not_used')), ...over,
+});
 const para = (decided: ApprovalCode, more: { code?: string; rule?: ApprovalThreads } = {}): string =>
   approvalParagraph(decided, { head: 'h1', threshold: 70, rule: more.rule ?? 'strict', ...(more.code === undefined ? {} : { code: more.code }) });
 /** The body this job renders for `result` with the paragraph `p`. */
@@ -451,6 +454,8 @@ test('each refusal posts a comment that ends with its paragraph, and reads no fu
     [{ live: { ...LIVE_OK, info: { ...LIVE_OK.info, draft: true, fromFork: true } } }, 'draft', undefined, upToLive],
     [{ live: { ...LIVE_OK, info: { ...LIVE_OK.info, fromFork: true } } }, 'from_fork', undefined, upToLive],
     [{ live: LIVE }, 'origin_unknown', undefined, upToLive],
+    [{ approval: ctx({ authors: ['octo-lead'] }) }, 'author_not_listed', undefined, upToLive],
+    [{ approval: ctx({ authors: ['acme/core'], isTeamMember: () => Promise.reject(new Error('github_403')) }) }, 'author_unreadable', 'github_403', upToLive],
     [{ approval: ctx({ runs: [EARLIER, RUN_OK], stored: [STORED_MAJOR] }), threads: [appThread('8001')] }, 'open_thread', undefined, upToThreads],
     [{ rule: 'kept' }, 'rule_off', undefined, upToRule],
     [{ rule: new Error('github_403') }, 'rule_unreadable', 'github_403', upToRule],
@@ -512,6 +517,31 @@ test('runs or comments that could not be read are record_unreadable, and the rev
     assert.deepEqual(names(h.calls), ['readPullRequest', 'listOwnReviews', 'publishReview']);
     assert.deepEqual(h.drafts, [{ commit: 'h1', body, comments: RUN_OK.comments }]);
   }
+});
+
+test('the author check comes after the draft and the fork, and a listed author goes on to the next conditions', async () => {
+  const asked: Array<[string, string]> = [];
+  const member = (answer: boolean) => (team: string, login: string): Promise<boolean> => (asked.push([team, login]), Promise.resolve(answer));
+  // A draft is refused before the author is looked at.
+  const draft = onHarness({ live: { ...LIVE_OK, info: { ...LIVE_OK.info, draft: true } }, approval: ctx({ authors: ['acme/core'], isTeamMember: member(true) }) });
+  const drafted = await publishRun(draft.deps, draft.args);
+  assert.equal(drafted.kind === 'published' && drafted.approval?.code, 'draft');
+  assert.deepEqual(asked, []);
+  // A listed account, ignoring case, and a member of a listed team of the repository's owner, are approved after the threads and the rule.
+  for (const [authors, answer] of [[['Octo-Dev'], false], [['acme/core'], true]] as const) {
+    const h = onHarness({ approval: ctx({ authors: [...authors], isTeamMember: member(answer) }) });
+    const out = await publishRun(h.deps, h.args);
+    assert.equal(out.kind === 'published' && out.approval?.code, 'approved', authors.join());
+    assert.deepEqual(names(h.calls), ['readPullRequest', 'listOwnReviews', 'listThreads', 'staleApprovals', 'publishReview'], authors.join());
+  }
+  assert.deepEqual(asked, [['acme/core', 'octo-dev']]);
+  // A team member's refusal stops before the threads, the rule and the draw.
+  let drawn = false;
+  const out = onHarness({ approval: ctx({ authors: ['acme/core'], isTeamMember: member(false), drawn: () => (drawn = true, false) }) });
+  const refused = await publishRun(out.deps, out.args);
+  assert.equal(refused.kind === 'published' && refused.approval?.code, 'author_not_listed');
+  assert.deepEqual(names(out.calls), ['readPullRequest', 'listOwnReviews', 'publishReview']);
+  assert.equal(drawn, false);
 });
 
 test('an approval GitHub refuses is posted once more as a comment with the refused paragraph, and then as today', async () => {
