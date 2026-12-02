@@ -52,6 +52,8 @@ export interface UiConfig {
   clientSecret: string | null;
   /** Present, and true, exactly when `ui.openSignIn` is: anyone with a GitHub account may sign in, as a viewer. */
   openSignIn?: true;
+  /** Present, and true, exactly when `ui.guests` is: the sign-in page lets a person look without signing in, as a guest who only reads. */
+  guests?: true;
 }
 
 /** Whether ui names an account or a team, or opens sign-in, which turns GitHub sign-in on (its client id and secret are then written). */
@@ -301,7 +303,9 @@ export function parseDocument(doc: unknown, env: Record<string, string | undefin
       raw.app?.clientSecret === undefined ? at(['app', 'clientSecret'], UI_NEEDS) : null,
     ].filter((i) => i !== null)
     : [];
-  const writtenIssues = [...gateBranchIssues(raw.repositories), ...uiIssues];
+  // A guest reads what the database holds: only open sign-in keeps the events of a repository that is not public out of it.
+  const guestIssues = raw.ui?.guests === true && !raw.ui.openSignIn ? [at(['ui', 'guests'], 'needs ui.openSignIn')] : [];
+  const writtenIssues = [...gateBranchIssues(raw.repositories), ...uiIssues, ...guestIssues];
   if (writtenIssues.length > 0) throw failWith(writtenIssues);
   const varName = raw.model.apiKey.env;
   const apiKey = env[varName];
@@ -436,6 +440,7 @@ export function parseDocument(doc: unknown, env: Record<string, string | undefin
       accounts: raw.ui.accounts, teams: raw.ui.team === undefined ? [] : [raw.ui.team].flat(), publicUrl: new URL(publicUrl).origin,
       clientId: github ? clientId ?? null : null, clientSecret: github ? clientSecret ?? null : null,
       ...(raw.ui.openSignIn ? { openSignIn: true as const } : {}),
+      ...(raw.ui.guests ? { guests: true as const } : {}),
     };
   }
   return {

@@ -1141,6 +1141,23 @@ test('ui.openSignIn turns GitHub sign-in on, needs the address, the client id an
   );
 });
 
+test('ui.guests needs ui.openSignIn, is absent unless written true, and false is accepted alone', () => {
+  const sign = { clientId: 'Iv1.0123456789abcdef', clientSecret: 'client-secret-for-tests-only' };
+  const on = parseConfig(`${UI_APP}ui: { openSignIn: true, guests: true, publicUrl: 'https://visto.example.test' }\n`, UI_ENV);
+  assert.deepEqual(on.ui, { accounts: [], teams: [], publicUrl: 'https://visto.example.test', ...sign, openSignIn: true, guests: true });
+  const off = parseConfig(`${UI_APP}ui: { openSignIn: true, guests: false, publicUrl: 'https://visto.example.test' }\n`, UI_ENV);
+  assert.equal('guests' in off.ui!, false);
+  assert.deepEqual(
+    uiIssuesOf(`${UI_APP}ui: { accounts: [octo-lead], guests: true, publicUrl: 'https://visto.example.test' }\n`, UI_ENV),
+    ['ui.guests: needs ui.openSignIn'],
+  );
+  assert.deepEqual(uiIssuesOf(`${SERVICE_YAML}ui: { guests: false }\n`, ENV), []);
+  assert.deepEqual(
+    uiIssuesOf(`${UI_APP}ui: { openSignIn: true, guests: 'yes', publicUrl: 'https://visto.example.test' }\n`, UI_ENV),
+    ['ui.guests: Invalid input: expected boolean, received string'],
+  );
+});
+
 test('an address written alone that is not one is refused by name, and quotes nothing', () => {
   assert.deepEqual(
     uiIssuesOf(`${SERVICE_YAML}ui: { publicUrl: 'http://visto.example.test' }\n`, ENV),

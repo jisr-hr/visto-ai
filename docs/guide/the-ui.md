@@ -84,6 +84,17 @@ Three rules come with open sign-in:
 - **The account cap.** With 1,000 accounts, a new person's sign-in removes the viewer account a sign-in made whose last sign-in is the oldest, if that is at least 30 days ago (recorded as `removed` by `sign_in`). It never removes the account of a login in `ui.accounts`. With none that old, it is refused as `full`. Only a GitHub sign-in frees an account: one made in Settings or by the command is refused as `full` as before, so when the cap is near, remove viewers in Settings to make room. Accounts made through open sign-in stay after the key is turned off; remove them in Settings.
 - **One session an account.** A sign-in through open sign-in ends that account's other sessions.
 
+### Look without signing in
+
+```yaml
+ui:
+  publicUrl: https://demo.example.test
+  openSignIn: true
+  guests: true
+```
+
+With `ui.guests: true` beside `ui.openSignIn: true`, the sign-in page also offers **Continue without signing in**, under **Sign in with GitHub**, so a demo can be shown with nobody signing in. The service refuses `guests: true` without `openSignIn: true`: a guest reads what the database holds, and only open sign-in keeps the events of a repository that is not public out of it.
+
 ### Serve it at its own address over HTTPS
 
 The UI's cookies are `Secure`, so serve it over HTTPS (browsers keep `Secure` cookies on `http://localhost`). Open it at `ui.publicUrl` exactly: a password sign-in from another name for the host (`127.0.0.1` while `ui.publicUrl` says `localhost`), or through a proxy that rewrites `Origin`, is refused as `origin`, and a GitHub sign-in started at another name loses its state cookie (`state`).

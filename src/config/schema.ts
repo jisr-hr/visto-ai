@@ -80,6 +80,8 @@ const ui = z
       .optional(),
     // Anyone with a GitHub account may sign in, as a viewer; events of a repository that is not public are then ignored.
     openSignIn: z.boolean().default(false),
+    // With openSignIn, the sign-in page also lets a person look without signing in, as a guest who only reads.
+    guests: z.boolean().default(false),
   })
   .strict();
 
