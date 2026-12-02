@@ -9,6 +9,7 @@ import {
   approvalsUpTo, gateAt, laterVerdicts, pendingWithdrawal, pullRuns, runComments, runFeedback, runOf, threadEvents,
 } from '../db/review-page.ts';
 import type { ApprovalRow, RunRow } from '../db/review-page.ts';
+import { enqueueJob } from '../db/jobs.ts';
 import type { PullRequestRef } from '../forge/types.ts';
 import { isShortCode } from '../shell/codes.ts';
 import { REQUESTER_SHOWN } from './api.ts';
@@ -134,4 +135,21 @@ export async function pullReviews(deps: ApiDeps, ref: PullRequestRef): Promise<P
     now: deps.clock().toISOString(), total: rows[0]?.total ?? 0,
     reviews: rows.map((r) => ({ run: r.id, ordinal: r.ordinal, at: r.finished_at.toISOString() })),
   };
+}
+
+/**
+ * Asks a failed review again: a manual job of reason `ui` for the pull request's live head, as a /review would queue, with no
+ * comment to answer. It replaces a job already waiting for that pull request. `requestedBy` is a GitHub login or null, since the
+ * posted review names who asked with an @. not_found: no such run; not_failed: the run did not fail.
+ */
+export async function reviewAgain(deps: ApiDeps, run: number, requestedBy: string | null): Promise<'queued' | 'not_found' | 'not_failed'> {
+  const row = await runOf(deps.db, run);
+  if (row === null) return 'not_found';
+  if (row.outcome !== 'failed') return 'not_failed';
+  const now = deps.clock().toISOString();
+  await enqueueJob(deps.db, {
+    ref: { service: row.service, owner: row.owner, repo: row.repo, number: row.number }, reason: 'ui', headSha: '', runAt: now, now,
+    delivery: null, replace: true, trigger: 'manual', requestedBy, commentId: null, association: null, installation: null,
+  });
+  return 'queued';
 }

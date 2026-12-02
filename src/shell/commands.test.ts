@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { commandOf, commandText, failureText, mayCommand, refusalText, skipReasonOf } from './commands.ts';
+import { askedWithoutComment, commandOf, commandText, failureText, mayCommand, refusalText, skipReasonOf } from './commands.ts';
 
 test('/review is a command on the first line that is not empty, in any case, alone or followed by text', () => {
   for (const body of ['/review', '  /Review  ', '\n\n/REVIEW\nthanks', '/review please', '/review\tnow']) assert.equal(commandOf(body), 'review');
@@ -61,4 +61,9 @@ test('the sentence of a command is written with any text', () => {
   assert.equal(commandText('octo-lead', 'X', 'It broke'), '@octo-lead X (`internal_error`).');
   assert.equal(refusalText('octo-dev', 'closed'), '@octo-dev The review was not started (`closed`).');
   assert.equal(failureText('octo-dev', 'review_failed'), '@octo-dev The review did not finish (`review_failed`).');
+});
+
+test('a re-run and a review asked again in the UI, and their retries, are let in before they are stored; every other reason is not', () => {
+  for (const reason of ['rerun', 'rerun_retry', 'ui', 'ui_retry']) assert.equal(askedWithoutComment(reason), true, reason);
+  for (const reason of ['command', 'command_retry', 'done', 'done_retry', 'opened', 'synchronize', '']) assert.equal(askedWithoutComment(reason), false, reason);
 });

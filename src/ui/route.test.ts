@@ -798,6 +798,38 @@ test('one review and the reviews of its pull request are read behind a session, 
   await h.db.close();
 });
 
+test('a failed review is asked again behind a session and the token, by a viewer too, naming only a GitHub login', async () => {
+  const h = await harness();
+  const done = await oneRun(h);
+  const failed = { id: await recordRun(h.db, {
+    ref: REF, job: null, trigger: 'automatic', mode: 'full', dryRun: false, headSha: HEAD, baseSha: HEAD, baseBranch: 'main',
+    outcome: 'failed', failureStage: 'model', failureCode: 'timeout', needsHuman: false, highestScore: 0, body: '', comments: [], result: null,
+    usage: { calls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, cost: 0 }, startedAt: at(-700), finishedAt: at(-659),
+  }) };
+  const pending = async () => (await h.db.query<{ reason: string; trigger: string; requested_by: string | null; comment_id: string | null }>(
+    `select reason, trigger, requested_by, comment_id from visto_ai.jobs where status = 'pending' and kind = 'review'`));
+  const path = `/api/reviews/${failed.id}/retry`;
+
+  assert.deepEqual(await h.send('POST', path), error(401, 'signed_out'));
+  const { cookie, back } = await h.signIn();
+  const id = SESSION_ID_OF.exec(cookie)?.[1] ?? '';
+  assert.equal(back.status, 302);
+  assert.deepEqual(await h.send('POST', path, { cookie }), error(403, 'csrf'));
+  assert.deepEqual(await h.send('POST', `/api/reviews/${done}/retry`, { cookie, csrf: tokenOf(id) }), error(409, 'not_failed'));
+  assert.deepEqual(await h.send('POST', '/api/reviews/999999/retry', { cookie, csrf: tokenOf(id) }), error(404, 'not_found'));
+  assert.deepEqual(await h.send('GET', path, { cookie }), error(405, 'method_not_allowed', { allow: 'POST' }));
+  assert.deepEqual(await pending(), []);
+
+  const asked = await h.send('POST', path, { cookie, csrf: tokenOf(id) });
+  assert.deepEqual([asked.status, asked.headers, JSON.parse(String(asked.body))], [200, JSON_HEADERS, { queued: true }]);
+  assert.deepEqual(await pending(), [{ reason: 'ui', trigger: 'manual', requested_by: 'octo-lead', comment_id: null }]);
+  // A password account is no GitHub login: the job names nobody.
+  const admin = await adminSession(h);
+  assert.equal((await h.send('POST', path, { cookie: admin.cookie, csrf: admin.csrf })).status, 200);
+  assert.deepEqual((await pending()).map((j) => j.requested_by), [null]);
+  await h.db.close();
+});
+
 test('a review path a person types wrongly is not found and reads nothing, and another method is refused', async () => {
   const h = await harness();
   const { cookie } = await h.signIn();

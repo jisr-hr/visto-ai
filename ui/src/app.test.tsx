@@ -127,6 +127,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['memory', query]);
       return over.memory ? over.memory(query) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
+    reviewAgain: (csrf, run) => {
+      calls.push(['reviewAgain', csrf, run]);
+      return over.reviewAgain ? over.reviewAgain(csrf, run) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    },
     switchMemory: (csrf, id, on) => {
       calls.push(['switchMemory', csrf, id, on]);
       return over.switchMemory ? over.switchMemory(csrf, id, on) : Promise.reject(new RequestFailed(500, 'not_expected'));
@@ -290,6 +294,7 @@ test('a 401 from any method of the API the pages are given shows the sign-in pag
     ['resetPassword', (api) => api.resetPassword(ME.csrf, 3), ['resetPassword', ME.csrf, 3]],
     ['removeAccount', (api) => api.removeAccount(ME.csrf, 3), ['removeAccount', ME.csrf, 3]],
     ['review', (api) => api.review(9001), ['review', 9001]],
+    ['reviewAgain', (api) => api.reviewAgain(ME.csrf, 9001), ['reviewAgain', ME.csrf, 9001]],
     ['pullReviews', (api) => api.pullReviews('acme/shop', 128), ['pullReviews', 'acme/shop', 128]],
     ['settings', (api) => api.settings(), ['settings']],
     ['saveSettings', (api) => api.saveSettings(ME.csrf, SAVE), ['saveSettings', ME.csrf, SAVE]],

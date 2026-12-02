@@ -6,7 +6,7 @@ import { recordEvaluation } from '../db/gate.ts';
 import type { Evaluation } from '../db/gate.ts';
 import { recordActivity } from '../db/human-activity.ts';
 import type { Activity } from '../db/human-activity.ts';
-import { askWithdraw, claimJob, enqueueJob, requeueJob } from '../db/jobs.ts';
+import { askWithdraw, claimJob, dueJobs, enqueueJob, requeueJob } from '../db/jobs.ts';
 import { savePullRequest } from '../db/pull-requests.ts';
 import { recordComments } from '../db/review-comments.ts';
 import { markPublished, recordRun } from '../db/review-runs.ts';
@@ -18,7 +18,7 @@ import type { ApiDeps } from './api.ts';
 import type {
   ApprovalEntry, FeedbackReason, GateShown, OneReview, PullReview, PullReviews, ReviewDependency, ReviewFile, ReviewFinding,
 } from './api-types.ts';
-import { APPROVALS_SHOWN, FEEDBACK_LOGIN, REASONS_SHOWN, pullReviews, review } from './review.ts';
+import { APPROVALS_SHOWN, FEEDBACK_LOGIN, REASONS_SHOWN, pullReviews, review, reviewAgain } from './review.ts';
 import { diffAnchor } from './review-result.ts';
 import { FINDINGS_SHOWN } from './review-result.ts';
 
@@ -177,6 +177,27 @@ test('a failed run, a run not posted, one with nothing new, and one posted with 
   const bad = await recordRun(db, run({ body: 'x' }));
   await publish(db, bad, { approvalCode: 'Bad Code' });
   assert.equal((await read(bad)).approval.code, 'unknown');
+  await db.close();
+});
+
+test('a failed review is asked again as a manual job for the live head, which replaces a waiting one; any other is refused', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts());
+  const failed = await recordRun(db, run({ outcome: 'failed', failureStage: 'model', failureCode: 'timeout', result: null }));
+  const ok = await recordRun(db, run());
+  const pending = async () => (await dueJobs(db, at(60), 10, 'review')).map((j) => [j.ref.number, j.trigger, j.reason, j.headSha, j.requestedBy, j.commentId, j.association, j.installation, j.runAt]);
+
+  assert.equal(await reviewAgain(deps(db), 999999, 'octo-lead'), 'not_found');
+  assert.equal(await reviewAgain(deps(db), ok, 'octo-lead'), 'not_failed');
+  assert.deepEqual(await pending(), []);
+
+  await enqueueJob(db, { ref: REF, reason: 'synchronize', headSha: HEAD_B, runAt: at(30), now: at(0), delivery: 'd1', replace: false,
+    trigger: 'automatic', requestedBy: null, commentId: null, association: null, installation: null });
+  assert.equal(await reviewAgain(deps(db), failed, 'octo-lead'), 'queued');
+  assert.deepEqual(await pending(), [[128, 'manual', 'ui', '', 'octo-lead', null, null, null, at(0)]]);
+  // Asked again by an account with no GitHub login: nobody is named.
+  assert.equal(await reviewAgain(deps(db), failed, null), 'queued');
+  assert.deepEqual((await pending()).map((j) => j[4]), [null]);
   await db.close();
 });
 

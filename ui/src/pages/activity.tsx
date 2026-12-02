@@ -190,6 +190,7 @@ export const textTone = (highest: number, threshold: number | null): string => T
 export const barTone = (highest: number, threshold: number | null): string => BAR[toneOf(highest, threshold)];
 
 export function AskedBy({ reason, login }: ActivityJob['askedBy']) {
+  if (reason === 'ui' || reason === 'ui_retry') return <>{`Asked again in the UI${login === null ? '' : ` by ${login}`}`}</>;
   const command = COMMANDS.get(reason);
   if (command !== undefined) {
     return (
