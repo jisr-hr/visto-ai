@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { ConfigError, contractFile, loadConfig, repoConfigFor } from '../config/load.ts';
+import { ConfigError, contractFile, parseDocument, readYaml, repoConfigFor } from '../config/load.ts';
 import type { DeploymentConfig } from '../config/load.ts';
 import { createModelClient } from '../engine/model/client.ts';
 import { renderReview } from '../engine/render/body.ts';
@@ -31,9 +31,33 @@ The pull request form reads GitHub with GITHUB_TOKEN. Nothing is posted.
 `;
 
 const EXAMPLE = `model:
-  apiKey: { env: OPENROUTER_API_KEY }
+  apiKey: { env: OPENROUTER_API_KEY }   # or the key itself
   model: vendor/model-a   # a model id your endpoint serves
 `;
+
+/** The variables a key written in the file is handed to the loader by. */
+const KEY_IN_FILE = { model: 'VISTO_AI_MODEL_KEY_IN_FILE', scorer: 'VISTO_AI_SCORER_KEY_IN_FILE' } as const;
+
+const isMapping = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The config, read with the service's loader and its checks, but for one thing: this file stays on the machine, so
+ * `model.apiKey` and `scorer.apiKey` may be the key itself, where the service only takes `{ env: NAME }`.
+ * Every other secret is still named by a variable.
+ */
+export function parseCliConfig(text: string, env: Record<string, string | undefined>): DeploymentConfig {
+  const doc = readYaml(text);
+  if (!isMapping(doc)) return parseDocument(doc, env);
+  const withRefs: Record<string, unknown> = { ...doc };
+  const withKeys = { ...env };
+  for (const block of ['model', 'scorer'] as const) {
+    const value = doc[block];
+    if (!isMapping(value) || typeof value.apiKey !== 'string' || value.apiKey === '') continue;
+    withRefs[block] = { ...value, apiKey: { env: KEY_IN_FILE[block] } };
+    withKeys[KEY_IN_FILE[block]] = value.apiKey;
+  }
+  return parseDocument(withRefs, withKeys);
+}
 
 export class UsageError extends Error {}
 
@@ -216,7 +240,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
   }
   let config: DeploymentConfig;
   try {
-    config = loadConfig(path, io.env);
+    config = parseCliConfig(readFileSync(path, 'utf8'), io.env);
   } catch (error) {
     // Issues name keys and variables, never values.
     if (error instanceof ConfigError) for (const issue of error.issues) err(`config: ${issue}\n`);

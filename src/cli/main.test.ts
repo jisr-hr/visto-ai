@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRepo } from '../forge/git/testing.ts';
-import { cleanText, configPathOf, main, parseCommand, parsePullRequestRef, USAGE, UsageError } from './main.ts';
+import { ConfigError } from '../config/load.ts';
+import { cleanText, configPathOf, main, parseCliConfig, parseCommand, parsePullRequestRef, USAGE, UsageError } from './main.ts';
 import type { CliIo } from './main.ts';
 
 const ESC = String.fromCharCode(0x1b);
@@ -127,6 +128,27 @@ test('a config with a problem ends with 2, naming the problem and no value', asy
   }
 });
 
+const SCORER_DOC = (key: string): string =>
+  `model:\n  apiKey: { env: MODEL_KEY }\n  model: vendor/model-a\nscorer:\n  apiKey: ${key}\n  model: vendor/scorer-a\nrepositories:\n  defaults: { score: { threshold: 70 } }\n`;
+
+test("the model's and the scorer's keys are written in the file or named by a variable", () => {
+  const inFile = parseCliConfig('model:\n  apiKey: key-in-file\n  model: vendor/model-a\n', {});
+  assert.equal(inFile.model.apiKey, 'key-in-file');
+  assert.equal(parseCliConfig(CONFIG, { MODEL_KEY: 'key-1' }).model.apiKey, 'key-1');
+  assert.equal(parseCliConfig(SCORER_DOC('scorer-key-in-file'), { MODEL_KEY: 'key-1' }).scorer?.apiKey, 'scorer-key-in-file');
+  assert.equal(parseCliConfig(SCORER_DOC('{ env: SCORER_KEY }'), { MODEL_KEY: 'key-1', SCORER_KEY: 'key-2' }).scorer?.apiKey, 'key-2');
+});
+
+test('an empty key, or another secret written in the file, is refused, and no key is printed', () => {
+  const refused = (text: string, where: RegExp): void => {
+    assert.throws(() => parseCliConfig(text, { MODEL_KEY: 'key-1' }), (e: unknown) =>
+      e instanceof ConfigError && e.issues.some((i) => where.test(i)) && !/key-in-file|db-in-file/.test(e.issues.join('\n')));
+  };
+  refused("model:\n  apiKey: ''\n  model: vendor/model-a\n", /^model\.apiKey: /);
+  refused('model:\n  apiKey: key-in-file\n  model: vendor/model-a\ndatabase:\n  url: db-in-file\n', /^database\.url: /);
+  refused('model:\n  apiKey: key-in-file\n', /^model\.model: /);
+});
+
 test('the pull request form needs GITHUB_TOKEN, and nothing is asked without it', async () => {
   const h = harness();
   try {
@@ -173,12 +195,13 @@ const modelAnswer = (overview: string): unknown => ({
   usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.001 },
 });
 
-interface Stub { fetch: typeof fetch; github: Array<{ method: string; path: string }>; model: Array<Record<string, unknown>> }
+interface Stub { fetch: typeof fetch; github: Array<{ method: string; path: string }>; model: Array<Record<string, unknown>>; auth: string[] }
 
 /** GitHub answers from `routes` (by path and query; anything else is 404); the model answers `model` to every call. */
 function stub(routes: Record<string, () => Response>, model: () => Response = () => json(modelAnswer('src/a.ts looks fine.'))): Stub {
   const github: Stub['github'] = [];
   const bodies: Stub['model'] = [];
+  const auth: string[] = [];
   const fetchStub = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const text = String(url);
     if (text.startsWith('https://api.github.com')) {
@@ -188,11 +211,12 @@ function stub(routes: Record<string, () => Response>, model: () => Response = ()
     }
     if (text.endsWith('/chat/completions')) {
       bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      auth.push(new Headers(init?.headers).get('authorization') ?? '');
       return model();
     }
     throw new Error(`unexpected request ${text}`);
   };
-  return { fetch: fetchStub as typeof fetch, github, model: bodies };
+  return { fetch: fetchStub as typeof fetch, github, model: bodies, auth };
 }
 
 /** The routes of open pull request `number` of acme/shop, changing src/a.ts. */
@@ -301,6 +325,22 @@ test('reviews a local branch, with no GitHub request', async () => {
     assert.match(messagesOf(s.model[0]!), /Pull request: none yet \(a local branch\)/);
     assert.deepEqual(s.github, []);
     assert.doesNotMatch(h.err(), /Uncommitted/);
+  } finally {
+    h.done();
+    r.done();
+  }
+});
+
+test('a key written in the file is the one sent to the model, and is never printed', async () => {
+  const { r } = branchRepo();
+  const s = stub({});
+  const h = branchHarness(r, s);
+  try {
+    delete h.io.env.MODEL_KEY;
+    writeConfig(h.home, 'model:\n  apiKey: key-in-file\n  model: vendor/model-a\n');
+    assert.equal(await main(['review', '--base', 'main'], h.io), 0);
+    assert.deepEqual(s.auth, ['Bearer key-in-file']);
+    assert.doesNotMatch(h.out() + h.err(), /key-in-file/);
   } finally {
     h.done();
     r.done();
