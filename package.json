@@ -1,12 +1,23 @@
 {
   "name": "visto-ai",
   "version": "0.0.0",
-  "private": true,
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/visto-ai/visto-ai.git"
+  },
   "engines": {
     "node": ">=26"
   },
+  "bin": {
+    "visto-ai": "dist/cli/main.js"
+  },
+  "files": [
+    "dist/",
+    "contract/*.md",
+    "NOTICE"
+  ],
   "scripts": {
     "test": "node --import ./test/setup.ts --test \"src/**/*.test.ts\" \"test/**/*.test.ts\" \"contract/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
@@ -27,7 +38,9 @@
     "start": "node src/main.ts",
     "dev:send-webhook": "node src/forge/github/send-sample.ts",
     "app:create": "node src/forge/github/create-app.ts",
-    "accounts": "node src/ui/accounts-cli.ts"
+    "accounts": "node src/ui/accounts-cli.ts",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "diff": "^9.0.0",

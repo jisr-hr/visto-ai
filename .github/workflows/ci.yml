@@ -16,6 +16,9 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build
+      - run: node dist/cli/main.js --help
+      - run: npm pack --dry-run
       - run: npm --prefix ui run lint
       - run: npm --prefix ui run typecheck
       - run: npm --prefix ui test
