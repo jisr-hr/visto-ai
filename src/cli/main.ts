@@ -1,12 +1,23 @@
 #!/usr/bin/env node
 // The visto-ai command: a review run on the person's own machine, printed and never posted.
-import { existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { ConfigError, loadConfig } from '../config/load.ts';
+import { ConfigError, contractFile, loadConfig, repoConfigFor } from '../config/load.ts';
 import type { DeploymentConfig } from '../config/load.ts';
+import { createModelClient } from '../engine/model/client.ts';
+import { renderReview } from '../engine/render/body.ts';
+import { review } from '../engine/review.ts';
+import type { Span } from '../engine/score/types.ts';
+import { createJevScorer } from '../engine/scorer/jev.ts';
+import type { ReviewDeps, ReviewProgress } from '../engine/types.ts';
 import { LocalGitError, openLocalBranch } from '../forge/git/local-source.ts';
-import type { PullRequestRef } from '../forge/types.ts';
+import type { LocalBranch } from '../forge/git/local-source.ts';
+import { createGithubPullRequestReader } from '../forge/github/access.ts';
+import { githubLineUrl } from '../forge/github/links.ts';
+import { createGithubReadSource } from '../forge/github/read-source.ts';
+import type { ChangedFile, PullRequestInfo, PullRequestRef, Source } from '../forge/types.ts';
 
 export const USAGE = `Usage:
   visto-ai review <pull request>...            Review open pull requests: owner/repo#123, or a pull request's URL.
@@ -107,6 +118,79 @@ const BRANCH_REFUSALS: Record<string, (c: { base: string; head: string; cwd: str
   git_not_found: () => 'git was not found on PATH.',
 };
 
+const SHORT_CODE = /^[a-z][a-z0-9_]*$/;
+const codeOf = (error: unknown): string => (error instanceof Error && SHORT_CODE.test(error.message) ? error.message : 'unexpected_error');
+
+type LineUrl = ((file: { path: string; previousPath: string | null }, span: Span) => string) | null;
+interface Target { label: string; info: PullRequestInfo; source: Source; lineUrl: LineUrl }
+interface Printer { out: (text: string) => void; err: (text: string) => void }
+
+// The review as the eval commands build it: no MCP server, memory, reused score or extension module.
+function depsOf(config: DeploymentConfig, io: CliIo, source: Source, progress: (p: ReviewProgress) => void): ReviewDeps {
+  const clients = { fetch: io.fetch, sleep: io.sleep };
+  return {
+    source,
+    model: createModelClient(config.model, clients),
+    contract: readFileSync(join(import.meta.dirname, '..', '..', 'contract', contractFile(config)), 'utf8'),
+    clock: io.clock,
+    token: () => randomBytes(8).toString('hex'),
+    log: () => {},
+    progress,
+    ...(config.scorer === null ? {} : { scorer: createJevScorer(config.scorer, clients) }),
+    ...(config.model.toolChoice === 'auto' ? { toolChoice: 'auto' as const } : {}),
+  };
+}
+
+/** Reviews one target and prints it. `ok`: the review completed; `cost`: what its model calls cost. */
+async function reviewOne(target: Target, config: DeploymentConfig, io: CliIo, print: Printer): Promise<{ ok: boolean; cost: number }> {
+  const { label, info } = target;
+  let files: ChangedFile[];
+  try {
+    files = await target.source.listFiles(info);
+  } catch (error) {
+    print.err(`${label} could not be read (${codeOf(error)}).\n`);
+    return { ok: false, cost: 0 };
+  }
+  print.err(`${label}: ${files.length} changed file${files.length === 1 ? '' : 's'}\n`);
+  if (files.length === 0) {
+    print.out(`# ${label}\n\nNo changed files: nothing to review.\n\n`);
+    return { ok: true, cost: 0 };
+  }
+  // The files are listed once: the engine is given the same list.
+  const source: Source = { ...target.source, listFiles: () => Promise.resolve(files) };
+  let ended = 0;
+  const progress = (p: ReviewProgress): void => {
+    if (p.ended <= ended) return;
+    ended = p.ended;
+    print.err(`${label}: batch ${p.ended} of ${p.batches} done\n`);
+  };
+  const input = {
+    pullRequest: info,
+    trigger: 'automatic' as const,
+    repoConfig: repoConfigFor(config, `${info.ref.owner}/${info.ref.repo}`),
+    limits: {
+      inputTokensPerCall: config.limits.inputTokensPerCall, batchesPerReview: config.limits.batchesPerReview, modelTimeoutSeconds: config.model.timeoutSeconds,
+    },
+    asOf: io.clock(),
+    earlier: null,
+  };
+  let result;
+  try {
+    result = await review(input, depsOf(config, io, source, progress));
+  } catch (error) {
+    print.err(`${label}: the review failed (${codeOf(error)}).\n`);
+    return { ok: false, cost: 0 };
+  }
+  const { body } = renderReview(result, { trigger: 'automatic', requestedBy: null, lineUrl: target.lineUrl, inline: false });
+  print.out(`# ${label}\n\n${body}\n\n`);
+  if (result.status === 'failed') {
+    print.err(`${label}: the review failed (${result.failure?.stage ?? 'unknown'}: ${result.failure?.code ?? 'unknown'}).\n`);
+    return { ok: false, cost: result.usage.cost };
+  }
+  print.err(`${label}: cost ${result.usage.cost.toFixed(4)}, models ${result.models.length === 0 ? 'none' : result.models.join(', ')}\n`);
+  return { ok: true, cost: result.usage.cost };
+}
+
 /** Runs the command; the exit code: 0 when every review completed, 1 when any failed, 2 for a usage or config error. */
 export async function main(argv: string[], io: CliIo): Promise<number> {
   const out = (text: string): void => { io.out(cleanText(text)); };
@@ -139,25 +223,70 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     else err(`Cannot read the config file ${path}.\n`);
     return 2;
   }
-  void config;
+
+  const print: Printer = { out, err };
+  let failed = false;
+  let total = 0;
+  const done = (r: { ok: boolean; cost: number }): void => {
+    failed ||= !r.ok;
+    total += r.cost;
+  };
 
   if (command.kind === 'pulls') {
-    if ((io.env.GITHUB_TOKEN ?? '') === '') {
+    const token = io.env.GITHUB_TOKEN ?? '';
+    if (token === '') {
       err('GITHUB_TOKEN is not set. Set it to a token that can read the repository, for example GITHUB_TOKEN=$(gh auth token).\n');
       return 2;
     }
-    return 0;
+    const read = createGithubPullRequestReader({ token, fetch: io.fetch });
+    const source = createGithubReadSource({ token, fetch: io.fetch });
+    for (const ref of command.refs) {
+      const label = `${ref.owner}/${ref.repo}#${ref.number}`;
+      let live;
+      try {
+        live = await read(ref);
+      } catch (error) {
+        err(`${label} could not be read (${codeOf(error)}).\n`);
+        failed = true;
+        continue;
+      }
+      if (live === null) {
+        err(`${label} was not found, or the token cannot read it.\n`);
+        failed = true;
+        continue;
+      }
+      if (live.state !== 'open') {
+        err(`${label} is ${live.state}: only open pull requests are reviewed.\n`);
+        failed = true;
+        continue;
+      }
+      const info = live.info;
+      done(await reviewOne({ label, info, source, lineUrl: (file, span) => githubLineUrl(info, file, span) }, config, io, print));
+    }
+  } else {
+    let branch: LocalBranch;
+    try {
+      branch = await openLocalBranch({ cwd: io.cwd, base: command.base, head: command.head, env: io.env });
+    } catch (error) {
+      const code = error instanceof LocalGitError ? error.message : '';
+      const refusal = BRANCH_REFUSALS[code];
+      if (refusal !== undefined) {
+        err(`${refusal({ base: command.base, head: command.head, cwd: io.cwd })}\n`);
+        return 2;
+      }
+      if (code === 'no_merge_base') {
+        err(`${command.base} and ${command.head} have no common commit. In a shallow clone, fetch more history (git fetch --unshallow) and try again.\n`);
+      } else {
+        err(`${command.head} against ${command.base} could not be read (${codeOf(error)}).\n`);
+      }
+      return 1;
+    }
+    if (branch.uncommitted === true) err('Uncommitted changes are not reviewed: only what is committed up to HEAD is.\n');
+    done(await reviewOne({ label: `${branch.info.headBranch} against ${command.base}`, info: branch.info, source: branch.source, lineUrl: null }, config, io, print));
   }
 
-  try {
-    await openLocalBranch({ cwd: io.cwd, base: command.base, head: command.head, env: io.env });
-  } catch (error) {
-    const refusal = error instanceof LocalGitError ? BRANCH_REFUSALS[error.message] : undefined;
-    if (refusal === undefined) throw error;
-    err(`${refusal({ base: command.base, head: command.head, cwd: io.cwd })}\n`);
-    return 2;
-  }
-  return 0;
+  err(`Total cost: ${total.toFixed(4)}\n`);
+  return failed ? 1 : 0;
 }
 
 if (import.meta.main) {

@@ -154,3 +154,233 @@ test('the branch form outside a repository, or with a ref that is not a commit, 
     h.done();
   }
 });
+
+// ---- Running reviews (task 6) ----
+
+const PULL = (number: number, over: Record<string, unknown> = {}) => ({
+  number, title: 'Add things', body: 'Adds things.', state: 'open', merged: false, draft: false,
+  user: { login: 'octo-dev', type: 'User' }, base: { ref: 'main', sha: 'base111', repo: { id: 501 } }, head: { ref: 'feat', sha: `head${number}`, repo: { id: 501 } },
+  ...over,
+});
+const json = (value: unknown, status = 200): Response => new Response(JSON.stringify(value), { status });
+const modelAnswer = (overview: string): unknown => ({
+  model: 'vendor/model-a',
+  choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ id: 'call_1', function: { name: 'submit_review', arguments: JSON.stringify({ overview, findings: [], files: [] }) } }] } }],
+  usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.001 },
+});
+
+interface Stub { fetch: typeof fetch; github: Array<{ method: string; path: string }>; model: Array<Record<string, unknown>> }
+
+/** GitHub answers from `routes` (by path and query; anything else is 404); the model answers `model` to every call. */
+function stub(routes: Record<string, () => Response>, model: () => Response = () => json(modelAnswer('src/a.ts looks fine.'))): Stub {
+  const github: Stub['github'] = [];
+  const bodies: Stub['model'] = [];
+  const fetchStub = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const text = String(url);
+    if (text.startsWith('https://api.github.com')) {
+      const path = text.slice('https://api.github.com'.length);
+      github.push({ method: init?.method ?? 'GET', path });
+      return (routes[path] ?? (() => json({ message: 'Not Found' }, 404)))();
+    }
+    if (text.endsWith('/chat/completions')) {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return model();
+    }
+    throw new Error(`unexpected request ${text}`);
+  };
+  return { fetch: fetchStub as typeof fetch, github, model: bodies };
+}
+
+/** The routes of open pull request `number` of acme/shop, changing src/a.ts. */
+function pullRoutes(number: number): Record<string, () => Response> {
+  const head = `head${number}`;
+  return {
+    [`/repos/acme/shop/pulls/${number}`]: () => json(PULL(number)),
+    [`/repos/acme/shop/compare/base111...${head}?per_page=1`]: () => json({ merge_base_commit: { sha: 'merge000' }, files: [] }),
+    [`/repos/acme/shop/compare/merge000...${head}?per_page=1`]: () => json({ files: [{ filename: 'src/a.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-export const a = 1;\n+export const a = 2;' }] }),
+    [`/repos/acme/shop/contents/src/a.ts?ref=${head}`]: () => new Response('export const a = 2;\n'),
+    ['/repos/acme/shop/contents/src/a.ts?ref=merge000']: () => new Response('export const a = 1;\n'),
+  };
+}
+const messagesOf = (body: Record<string, unknown>): string => JSON.stringify(body.messages);
+
+test('reviews an open pull request and prints its body', async () => {
+  const s = stub(pullRoutes(7));
+  const h = harness({ fetch: s.fetch });
+  try {
+    writeConfig(h.home);
+    h.io.env.GITHUB_TOKEN = 'tok-plain';
+    assert.equal(await main(['review', 'acme/shop#7'], h.io), 0);
+    assert.match(h.out(), /^# acme\/shop#7\n\n/);
+    assert.match(h.out(), /## Summary\n\nsrc\/a\.ts looks fine\./);
+    assert.match(h.err(), /^acme\/shop#7: 1 changed file\n/m);
+    assert.match(h.err(), /^acme\/shop#7: cost 0\.0010, models vendor\/model-a\n/m);
+    assert.match(h.err(), /Total cost: 0\.0010\n$/);
+    assert.ok(s.github.length > 0 && s.github.every((r) => r.method === 'GET'));
+    assert.equal(s.model.length, 1);
+  } finally {
+    h.done();
+  }
+});
+
+test('a merged pull request is skipped, and the run ends with 1', async () => {
+  const s = stub({ '/repos/acme/shop/pulls/7': () => json(PULL(7, { state: 'closed', merged: true })) });
+  const h = harness({ fetch: s.fetch });
+  try {
+    writeConfig(h.home);
+    h.io.env.GITHUB_TOKEN = 'tok-plain';
+    assert.equal(await main(['review', 'acme/shop#7'], h.io), 1);
+    assert.equal(h.out(), '');
+    assert.match(h.err(), /^acme\/shop#7 is merged: only open pull requests are reviewed\.\n/m);
+    assert.equal(s.model.length, 0);
+  } finally {
+    h.done();
+  }
+});
+
+test('one bad target among several: the others are reviewed, and the run ends with 1', async () => {
+  const s = stub({ ...pullRoutes(7), ...pullRoutes(9) });
+  const h = harness({ fetch: s.fetch });
+  try {
+    writeConfig(h.home);
+    h.io.env.GITHUB_TOKEN = 'tok-plain';
+    assert.equal(await main(['review', 'acme/shop#7', 'acme/shop#8', 'acme/shop#9'], h.io), 1);
+    const out = h.out();
+    assert.ok(out.indexOf('# acme/shop#7\n') >= 0 && out.indexOf('# acme/shop#7\n') < out.indexOf('# acme/shop#9\n'));
+    assert.doesNotMatch(out, /acme\/shop#8/);
+    assert.match(h.err(), /^acme\/shop#8 was not found, or the token cannot read it\.\n/m);
+    assert.match(h.err(), /Total cost: 0\.0020\n$/);
+  } finally {
+    h.done();
+  }
+});
+
+test('a failed review prints its body and ends with 1', async () => {
+  const s = stub(pullRoutes(7), () => json({ error: { message: 'down' } }, 500));
+  const h = harness({ fetch: s.fetch });
+  try {
+    writeConfig(h.home);
+    h.io.env.GITHUB_TOKEN = 'tok-plain';
+    assert.equal(await main(['review', 'acme/shop#7'], h.io), 1);
+    assert.match(h.out(), /The review could not be completed/);
+    assert.match(h.err(), /^acme\/shop#7: the review failed \(model: [a-z_]+\)\.\n/m);
+  } finally {
+    h.done();
+  }
+});
+
+interface Ids { main: string }
+/** main gets one commit; feat/x one more, changing `path`; feat/x is checked out. */
+function branchRepo(): { r: ReturnType<typeof makeRepo>; ids: Ids } {
+  const r = makeRepo();
+  r.write('src/a.ts', 'export const a = 1;\n');
+  const mainId = r.commit('chore: start');
+  r.git('checkout', '-q', '-b', 'feat/x');
+  r.write('src/a.ts', 'export const a = 2;\n');
+  r.commit('feat: change a');
+  return { r, ids: { main: mainId } };
+}
+const branchHarness = (r: ReturnType<typeof makeRepo>, s: Stub): Harness => {
+  const h = harness({ fetch: s.fetch, cwd: r.dir });
+  h.io.env = { ...r.env, MODEL_KEY: 'key-1' };
+  writeConfig(h.home, 'model:\n  apiKey: { env: MODEL_KEY }\n  model: vendor/model-a\n  effort:\n    default: {}\n    elevated: { reasoning: { effort: high } }\n');
+  return h;
+};
+
+test('reviews a local branch, with no GitHub request', async () => {
+  const { r } = branchRepo();
+  const s = stub({});
+  const h = branchHarness(r, s);
+  try {
+    assert.equal(await main(['review', '--base', 'main'], h.io), 0);
+    assert.match(h.out(), /^# feat\/x against main\n\n/);
+    assert.match(messagesOf(s.model[0]!), /Pull request: none yet \(a local branch\)/);
+    assert.deepEqual(s.github, []);
+    assert.doesNotMatch(h.err(), /Uncommitted/);
+  } finally {
+    h.done();
+    r.done();
+  }
+});
+
+test('an empty range asks no model and ends with 0', async () => {
+  const { r } = branchRepo();
+  const s = stub({});
+  const h = branchHarness(r, s);
+  try {
+    r.git('checkout', '-q', 'main');
+    assert.equal(await main(['review', '--base', 'main'], h.io), 0);
+    assert.equal(h.out(), '# main against main\n\nNo changed files: nothing to review.\n\n');
+    assert.equal(s.model.length, 0);
+  } finally {
+    h.done();
+    r.done();
+  }
+});
+
+test('uncommitted changes are warned about', async () => {
+  const { r } = branchRepo();
+  const s = stub({});
+  const h = branchHarness(r, s);
+  try {
+    r.write('notes.txt', 'later\n');
+    assert.equal(await main(['review', '--base', 'main'], h.io), 0);
+    assert.match(h.err(), /^Uncommitted changes are not reviewed: only what is committed up to HEAD is\.\n/m);
+  } finally {
+    h.done();
+    r.done();
+  }
+});
+
+test('--base origin/main is given to the engine as main, so the effort is the primary branch one', async () => {
+  const { r, ids } = branchRepo();
+  const s = stub({});
+  const h = branchHarness(r, s);
+  try {
+    r.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git');
+    r.git('update-ref', 'refs/remotes/origin/main', ids.main);
+    r.git('branch', 'topic', ids.main);
+    assert.equal(await main(['review', '--base', 'origin/main'], h.io), 0);
+    assert.deepEqual(s.model[0]!.reasoning, { effort: 'high' });
+    assert.equal(await main(['review', '--base', 'topic'], h.io), 0);
+    assert.equal(s.model[1]!.reasoning, undefined);
+  } finally {
+    h.done();
+    r.done();
+  }
+});
+
+test('no common commit ends with 1 and names the shallow clone', async () => {
+  const { r } = branchRepo();
+  const s = stub({});
+  const h = branchHarness(r, s);
+  try {
+    r.git('checkout', '-q', '--orphan', 'alone');
+    r.commit('chore: alone');
+    assert.equal(await main(['review', '--base', 'main'], h.io), 1);
+    assert.equal(h.err(), 'main and HEAD have no common commit. In a shallow clone, fetch more history (git fetch --unshallow) and try again.\n');
+  } finally {
+    h.done();
+    r.done();
+  }
+});
+
+test('nothing printed drives a terminal', async () => {
+  const { r } = branchRepo();
+  r.write(`src/e${ESC}[1m.ts`, 'export const e = 1;\n');
+  r.commit(`feat: ${ESC}[2J also e`);
+  const s = stub({}, () => json(modelAnswer(`src/a.ts is fine ${ESC}[31mred${BEL} here.`)));
+  const h = branchHarness(r, s);
+  try {
+    assert.equal(await main(['review', '--base', 'main'], h.io), 0);
+    assert.match(h.out(), /src\/a\.ts is fine \[31mred here\./);
+    assert.match(h.out(), /src\/e\[1m\.ts/);
+    for (const text of [h.out(), h.err()]) {
+      assert.equal(text.includes(ESC), false);
+      assert.equal(text.includes(BEL), false);
+    }
+  } finally {
+    h.done();
+    r.done();
+  }
+});
