@@ -10,6 +10,7 @@ jobs:
     container: node:26-bookworm-slim
     steps:
       - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y --no-install-recommends git
       - run: npm ci
       - run: npm ci --prefix ui
       - run: npm run lint
