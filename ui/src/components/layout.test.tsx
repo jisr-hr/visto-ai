@@ -143,9 +143,10 @@ function words(...parts: string[]): string[] {
 
 // The classes of rules 5 and 6.
 const root = 'flex min-h-screen flex-wrap content-start bg-bg font-sans text-text';
-// Beside the page (from 820 pixels wide) the sidebar stays in view while the page scrolls; stacked above it, it scrolls away.
+// The sidebar stays in view while the page scrolls, over the page's own layers: beside the page from 820 pixels wide, and a
+// bar with a line under it, on its own row above the page, below that.
 const aside =
-  'flex max-w-full shrink grow basis-[232px] flex-col gap-6 max-[819px]:basis-full border-r border-border bg-card px-3.5 py-5 min-[820px]:sticky min-[820px]:top-0 min-[820px]:h-screen min-[820px]:self-start min-[820px]:overflow-y-auto';
+  'sticky top-0 z-20 flex max-h-dvh max-w-full shrink grow basis-[232px] flex-col gap-6 overflow-y-auto border-r border-border bg-card px-3.5 py-5 max-[819px]:basis-full max-[819px]:border-b min-[820px]:h-screen min-[820px]:self-start';
 const brand = 'flex items-center gap-2.5 px-1.5';
 const mark = 'shrink-0 rounded-[7px] ring-1 ring-border';
 const nav = 'flex flex-col gap-0.5';
@@ -325,6 +326,22 @@ test('on a narrow screen the menu button shows the entries, and a link in them h
   await user.click(within(sidebar).getByRole('link', { name: 'Memory' }));
   expect(window.location.pathname).toBe('/ui/memory');
   expect(button).toHaveAttribute('aria-expanded', 'false');
+
+  // Opening leaves the focus on the button, and Tab goes on into the menu.
+  button.focus();
+  await user.keyboard('{Enter}');
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+  expect(button).toHaveFocus();
+  await user.tab();
+  expect(within(sidebar).getByRole('link', { name: 'Overview' })).toHaveFocus();
+  // Escape closes it from inside and puts the focus back on the button; closed, Escape changes nothing.
+  await user.keyboard('{Escape}');
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(classes(menu)).toEqual(words(menuClosed));
+  expect(button).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(button).toHaveFocus();
 });
 
 test('sign out sends the token for changes and shows the sign-in page', async () => {

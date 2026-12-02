@@ -1,8 +1,8 @@
 // The layout of the approved mockups (Activity.dc.html, lines 48 to 73): the sidebar with the brand, the entries, the mode, who
 // is signed in, the theme switch and sign-out (call 24), around the page in the main box (Task 10, rules 3 and 5 to 8). Settings
 // is an admin's entry only, and the user block says how the person signed in (the password design 4.7).
-import { useMemo, useState, useSyncExternalStore } from 'react';
-import type { MouseEvent, ReactNode } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { usePoll } from '../api.ts';
 import type { Api } from '../api.ts';
 import type { Me } from '../api-types.ts';
@@ -112,10 +112,17 @@ export function Layout({
   );
   const running = polled.data === null ? 0 : reviewCounts(polled.data.jobs).running;
   const theme = useSyncExternalStore(subscribeTheme, shownTheme);
-  // The narrow screen's menu: closed at first, and closed again by any link in it, the page's own included.
+  // The narrow screen's menu: closed at first, and closed again by any link in it, the page's own included. Escape closes it
+  // too and puts the focus back on its button; opening leaves the focus on the button, and Tab goes on into the menu.
   const [open, setOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
   function menuClicked(event: MouseEvent<HTMLDivElement>): void {
     if (event.target instanceof Element && event.target.closest('a') !== null) setOpen(false);
+  }
+  function keyDown(event: KeyboardEvent<HTMLElement>): void {
+    if (event.key !== 'Escape' || !open) return;
+    setOpen(false);
+    menuButton.current?.focus();
   }
 
   function signOut(): void {
@@ -133,14 +140,19 @@ export function Layout({
   return (
     <AppContext.Provider value={value}>
       <div className="flex min-h-screen flex-wrap content-start bg-bg font-sans text-text">
-        {/* Beside the page (from 820 pixels wide, past the 792 where the two wrap, scrollbar included) the sidebar stays in view
-            while the page scrolls; below that it takes its own row above the page (so it never sits beside it as a closed bar),
-            scrolls away with the page, and its entries wait behind the menu button. The rows keep their own height (content-start):
+        {/* The sidebar stays in view while the page scrolls. Beside the page from 820 pixels wide (past the 792 where the two
+            wrap, scrollbar included); below that it takes its own row above the page (so it never sits beside it as a closed bar),
+            a bar with a line under it whose entries wait behind the menu button. It scrolls itself when taller than the screen,
+            and sits over the page's own layers (the chart's hover card is z-10). The rows keep their own height (content-start):
             a short page does not stretch the closed bar. */}
-        <aside className="flex max-w-full shrink grow basis-[232px] flex-col gap-6 max-[819px]:basis-full border-r border-border bg-card px-3.5 py-5 min-[820px]:sticky min-[820px]:top-0 min-[820px]:h-screen min-[820px]:self-start min-[820px]:overflow-y-auto">
+        <aside
+          className="sticky top-0 z-20 flex max-h-dvh max-w-full shrink grow basis-[232px] flex-col gap-6 overflow-y-auto border-r border-border bg-card px-3.5 py-5 max-[819px]:basis-full max-[819px]:border-b min-[820px]:h-screen min-[820px]:self-start"
+          onKeyDown={keyDown}
+        >
           <div className="flex items-center justify-between gap-2">
             <Brand />
             <Button
+              ref={menuButton}
               type="button"
               size="icon"
               className="min-[820px]:hidden"
