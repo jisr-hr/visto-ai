@@ -46,13 +46,13 @@ rules:
 A rule is a sentence, or a mapping with `rule` (the sentence, required), `paths` and `severity` (both optional).
 
 - **Sentence.** Trimmed, then 10 to 500 characters, one line, with no character `stripControl` would remove and no default-ignorable code point (the check `lessonText` already makes).
-- **`paths`.** 1 to 20 patterns in `human_review`'s syntax, normalised by the same function, also refusing a backtick (a pattern is shown in a code span). Without `paths`, a rule is for every file.
+- **`paths`.** 1 to 20 patterns in `human_review`'s syntax, normalised by the same function, also refusing a backtick (a pattern is shown in a code span), a line feed, and any character `stripControl` would remove. Without `paths`, a rule is for every file.
 - **`severity`.** `minor`, `major` or `blocker`; absent is `minor`.
 - **List.** At most 30 rules. Absent, null or empty means none.
 
 A rule's id is `R` and its place in the list from 1: the third rule is `R3` whether or not the first two are shown.
 
-**A bad value makes the file unusable, as any bad value does today.** The parser returns the new code `bad_rules` when `rules` is not a list, holds more than 30 entries, or holds an entry that is neither a sentence nor a mapping, whose sentence is refused, whose mapping has another key, whose `paths` is empty, over 20 or holds a refused pattern, or whose `severity` is unknown. Then, as for `bad_patterns`, every file scores 100% with source `team_file_invalid`, the review names the code, and no rule is shown. `unknown_key` now means a key other than `human_review` and `rules`. The file's 20,000-character limit is unchanged and bounds what rules cost.
+**A bad value makes the file unusable, as any bad value does today.** The parser returns the new code `bad_rules` when `rules` is not a list, holds more than 30 entries, or holds an entry that is neither a sentence nor a mapping, whose sentence is refused, whose mapping has another key, whose `paths` is empty, over 20 or holds a refused pattern (a backtick, a line feed or a hidden character included), or whose `severity` is unknown. Then, as for `bad_patterns`, every file scores 100% with source `team_file_invalid`, the review names the code, and no rule is shown. `unknown_key` now means a key other than `human_review` and `rules`. The file's 20,000-character limit is unchanged and bounds what rules cost.
 
 ### 4.2 Which rules a review shows
 
@@ -209,7 +209,7 @@ The "Dependencies on this review" card gains two kinds after lessons, read from 
 
 ## 7. The writer's calls, for the owner to check
 
-Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this design; 13 to 27 while writing it; 28 to 32 answer a builder's questions.
+Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this design; 13 to 27 while writing it; 28 to 32 answer a builder's questions; 33 answers the plan's review.
 
 1. **Rules in `.visto-ai.yml`, from the default branch; none in the UI or the deployment config.** The file already holds the team's protection and a change to it always goes to a person. Cost: a rule needs a merge.
 2. **Sentence or `{rule, paths, severity}`, 30 rules, 10 to 500 characters, 20 patterns; a bad value is `bad_rules`.** One behaviour for a bad file. Cost: a typo sends every file to a person until fixed.
@@ -243,6 +243,7 @@ Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this
 30. **A rule you cannot verify gives no finding, not a `minor` one**, said in the rules text against the contract's certainty rule. The floor of call 15 would otherwise turn every unsure rule finding into the team's severity. Cost: a rule broken in a way the given code does not show goes unreported.
 31. **A listed path that is a directory is `not_a_file` on GitHub**; the local reader keeps its code. A listing is not a file's text. Cost: none known.
 32. **Rule ids stay places in the list; nothing is built for threads.** Ids that follow a rule would need a stored identity. Cost: an earlier thread's `R2` may name another rule after an edit; the guide tells teams to add rules at the end.
+33. **A rule's pattern holding a line feed or a hidden character is refused, as a backtick is, and the file is `bad_rules`.** The pattern is shown in the rule's line, outside the data markers. Cost: none known.
 
 ## 8. Left to the builder
 
