@@ -22,6 +22,8 @@ const button =
 const primary = `${without(button, 'border-border', 'bg-card', 'text-text', 'hover:bg-subtle', 'hover:text-text')} border-accent bg-accent text-on-accent hover:bg-accent hover:text-on-accent`;
 const heading = 'm-0 text-2xl font-semibold tracking-[-0.01em]';
 const field = 'min-h-9 rounded-lg border border-border bg-card px-3 text-sm text-text';
+// On a phone a field's text is 16 pixels, so Safari does not zoom in on it; from 640 pixels it is as everywhere else.
+const phoneField = `${without(field, 'text-sm')} text-base sm:text-sm`;
 
 const REFUSED = 'The name or the password is wrong. After five wrong tries in a row, an account waits 15 minutes.';
 const EXPIRED = 'This one-time password has expired. Ask an admin for a new one.';
@@ -62,6 +64,10 @@ function fakeApi(over: Partial<Api> = {}) {
     ways: () => {
       calls.push(['ways']);
       return over.ways ? over.ways() : Promise.resolve({ github: true });
+    },
+    guest: () => {
+      calls.push(['guest']);
+      return over.guest ? over.guest() : notExpected();
     },
     accounts: () => {
       calls.push(['accounts']);
@@ -209,8 +215,9 @@ test('the sign-in page is a centred card with the brand, its heading, the passwo
   const title = screen.getByRole('heading', { level: 1, name: 'Sign in' });
   expect(classes(title)).toEqual(words(heading));
   const box = title.closest('[data-slot="card"]');
-  expect(classes(box)).toEqual(words(card, 'flex w-full max-w-[400px] flex-col gap-4 p-8'));
-  expect(classes(box?.parentElement)).toEqual(words('flex min-h-screen items-center justify-center bg-bg px-4 font-sans text-text'));
+  expect(classes(box)).toEqual(words(card, 'flex w-full max-w-[400px] flex-col gap-4 p-6 sm:p-8'));
+  // The height that shows (a phone's bars included), with room above and below for a card taller than the screen.
+  expect(classes(box?.parentElement)).toEqual(words('flex min-h-dvh items-center justify-center bg-bg px-4 py-4 font-sans text-text'));
   expect(screen.getByText('Visto AI').tagName).toBe('STRONG');
   expect(screen.getByText('Review service')).toBeInTheDocument();
   const line = screen.getByText('Sign in with your name and password.');
@@ -227,11 +234,11 @@ test('the sign-in page is a centred card with the brand, its heading, the passwo
   expect(name).toHaveAttribute('autocomplete', 'username');
   expect(name).toHaveAttribute('autocapitalize', 'none');
   expect(name).toHaveAttribute('spellcheck', 'false');
-  expect(classes(name)).toEqual(words(field));
+  expect(classes(name)).toEqual(words(phoneField));
   const password = within(form).getByLabelText('Password');
   expect(password).toHaveAttribute('type', 'password');
   expect(password).toHaveAttribute('autocomplete', 'current-password');
-  expect(classes(password)).toEqual(words(field));
+  expect(classes(password)).toEqual(words(phoneField));
   for (const [label, input] of [['Name', name], ['Password', password]] as const) {
     const element = within(form).getByText(label);
     expect(element.tagName).toBe('LABEL');
@@ -481,7 +488,7 @@ test('a one-time password leads to choosing a password, twice, which signs in', 
   expect(typed.map((input) => input.isConnected)).toEqual([false, false]);
   expect(classes(title)).toEqual(words(heading));
   const box = title.closest('[data-slot="card"]');
-  expect(classes(box)).toEqual(words(card, 'flex w-full max-w-[400px] flex-col gap-4 p-8'));
+  expect(classes(box)).toEqual(words(card, 'flex w-full max-w-[400px] flex-col gap-4 p-6 sm:p-8'));
   expect(screen.getByText('Visto AI').tagName).toBe('STRONG');
   const line = screen.getByText('This was a one-time password. Choose the password you will sign in with: 12 to 128 characters.');
   expect(classes(line)).toEqual(words('text-sm text-muted'));
@@ -505,7 +512,7 @@ test('a one-time password leads to choosing a password, twice, which signs in', 
   for (const [label, input] of [['New password', first], ['New password again', again]] as const) {
     expect(input).toHaveAttribute('type', 'password');
     expect(input).toHaveAttribute('autocomplete', 'new-password');
-    expect(classes(input)).toEqual(words(field));
+    expect(classes(input)).toEqual(words(phoneField));
     const element = within(form).getByText(label);
     expect(element.tagName).toBe('LABEL');
     expect(classes(element)).toEqual(words('text-sm font-medium'));
@@ -828,4 +835,41 @@ test('neither form lets its submit reload the page, also while it is sent', asyn
   expect(sent('firstPassword')).toEqual([['firstPassword', 'octo-new', ONE_TIME, 'a long password of mine', false]]);
   await act(async () => chosen.resolve({ next: 'signed_in' }));
   expect(onSignedIn).toHaveBeenCalledTimes(1);
+});
+
+test('with guests, a button after the way through GitHub lets a person look without signing in', async () => {
+  let answer: () => Promise<void> = () => Promise.reject(new RequestFailed(503, 'busy'));
+  const onSignedIn = vi.fn();
+  const { api, sent } = fakeApi({ ways: () => Promise.resolve({ github: true, open: true, guests: true }), guest: () => answer() });
+  const { unmount } = render(<SignIn api={api} error={null} onSignedIn={onSignedIn} />);
+  const link = await screen.findByRole('link', { name: 'Sign in with GitHub' });
+  const look = screen.getByRole('button', { name: 'Continue without signing in' });
+  expect(classes(look)).toEqual(words(button, 'self-start'));
+  const or = screen.getByText(OR_PASSWORD);
+  expect(link.compareDocumentPosition(look) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(look.compareDocumentPosition(or) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  // A refusal is said, and the button can be pressed again.
+  for (const [failure, text] of [[new RequestFailed(503, 'busy'), BUSY], [new RequestFailed(0, 'network'), UNREACHABLE], [new RequestFailed(403, 'origin'), FAILED]] as const) {
+    answer = () => Promise.reject(failure);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without signing in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(text);
+    expect(screen.getByRole('button', { name: 'Continue without signing in' })).toBeEnabled();
+  }
+  expect(onSignedIn).not.toHaveBeenCalled();
+  answer = () => Promise.resolve();
+  fireEvent.click(screen.getByRole('button', { name: 'Continue without signing in' }));
+  await act(async () => {});
+  expect(onSignedIn).toHaveBeenCalledTimes(1);
+  expect(sent('guest')).toEqual([['guest'], ['guest'], ['guest'], ['guest']]);
+  unmount();
+
+  // Without guests, or with a guests that is not a yes, no such button.
+  for (const ways of [{ github: true, open: true }, { github: true, open: true, guests: 'true' }] as unknown as Ways[]) {
+    const fake = fakeApi({ ways: () => Promise.resolve(ways) });
+    const shown = render(<SignIn api={fake.api} error={null} onSignedIn={() => {}} />);
+    await screen.findByRole('link', { name: 'Sign in with GitHub' });
+    expect(screen.queryByRole('button', { name: 'Continue without signing in' })).toBeNull();
+    shown.unmount();
+  }
 });

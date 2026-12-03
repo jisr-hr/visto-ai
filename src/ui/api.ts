@@ -45,6 +45,11 @@ export async function me(deps: ApiDeps, session: Session): Promise<Me> {
   };
 }
 
+/** Who a guest is: no account and no session, so no name of anyone's and an empty token (the design "Look without signing in", 4.2). */
+export async function guestMe(deps: ApiDeps): Promise<Me> {
+  return { name: 'Guest', kind: 'guest', role: 'viewer', csrf: '', mode: deps.dryRun ? 'dry_run' : 'live', repositories: await knownRepositories(deps.db, REPOSITORIES_SHOWN) };
+}
+
 type Place = Pick<ActivityJob, 'stage' | 'batch' | 'batches' | 'threadsDue'>;
 const at = (stage: JobStage): Place => ({ stage, batch: null, batches: null, threadsDue: null });
 

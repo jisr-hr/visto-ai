@@ -30,6 +30,8 @@ export interface MemoryQuery { kind?: MemoryKind; repo?: string; q?: string; bef
 export interface Api {
   me(): Promise<Me>; activity(): Promise<Activity>; reviews(query: ReviewQuery): Promise<Reviews>; signOut(csrf: string): Promise<void>;
   ways(): Promise<Ways>;
+  // Look without signing in (`ways.guests`): the service sets a guest's cookie; 204, nothing to read.
+  guest(): Promise<void>;
   // `remember`: a session of 30 days rather than twelve hours.
   passwordSignIn(name: string, password: string, remember: boolean): Promise<SignInStep>;
   firstPassword(name: string, oneTimePassword: string, password: string, remember: boolean): Promise<SignInStep>;
@@ -155,6 +157,10 @@ export function createApi(fetchFn?: typeof fetch): Api {
     async signOut(csrf) {
       // 204, no body to read.
       await send('POST', '/api/auth/signout', { [CSRF_HEADER]: csrf });
+    },
+    async guest() {
+      // 204, no body to read, and no token: a guest has none.
+      await send('POST', '/api/auth/guest');
     },
     async reviewAgain(csrf, run) {
       await send('POST', `/api/reviews/${run}/retry`, { [CSRF_HEADER]: csrf });

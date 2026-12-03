@@ -184,11 +184,13 @@ function bannerOf(review: OneReview): Banner {
 
 /**
  * A failed review asked again, by any role: the service queues a review of the pull request's live head, as /review would.
- * Once queued the button gives way to a pointer to Activity; a refusal is said with its code and the button stays.
+ * Once queued the button gives way to a pointer to Activity; a refusal is said with its code and the button stays. A guest,
+ * who can change nothing, is not offered it.
  */
-function ReviewAgain({ run }: { run: number }): ReactElement {
+function ReviewAgain({ run }: { run: number }): ReactElement | null {
   const { api, me } = useApp();
   const [state, setState] = useState<{ kind: 'idle' | 'sending' | 'queued' } | { kind: 'refused'; code: string }>({ kind: 'idle' });
+  if (me.kind === 'guest') return null;
   if (state.kind === 'queued') {
     return (
       <span role="status" className="flex-none text-sm text-muted">

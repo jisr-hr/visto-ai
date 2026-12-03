@@ -70,6 +70,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['ways']);
       return over.ways ? over.ways() : Promise.resolve({ github: true });
     },
+    guest: () => {
+      calls.push(['guest']);
+      return over.guest ? over.guest() : Promise.resolve();
+    },
     accounts: () => {
       calls.push(['accounts']);
       return over.accounts ? over.accounts() : Promise.resolve({ now: NOW, accounts: [] });

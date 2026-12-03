@@ -12,7 +12,7 @@ import { initials, plural } from '../format.ts';
 import { Link, navigate, useLocation } from '../router.tsx';
 import { chooseTheme, shownTheme, subscribeTheme } from '../theme.ts';
 import {
-  ActivityIcon, BrandMark, CloseIcon, MemoryIcon, MenuIcon, MoonIcon, OverviewIcon, RepositoriesIcon, SettingsIcon, SignOutIcon,
+  ActivityIcon, BrandMark, CloseIcon, MemoryIcon, MenuIcon, MoonIcon, OverviewIcon, RepositoriesIcon, SettingsIcon, SignInIcon, SignOutIcon,
 } from './icons.tsx';
 import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
@@ -89,7 +89,9 @@ function Mode({ me }: { me: Me }) {
 
 /**
  * The frame of a signed-in person. It reads the activity every 5 seconds (not while the page is hidden) and puts it, with the
- * API and who is signed in, in the app's context. Signing out sends the token for changes; a failure leaves the person here.
+ * API and who is signed in, in the app's context. Signing out sends the token for changes; a failure leaves the person here. A
+ * guest (no account) reads "Not signed in" and leaves guest mode for the sign-in page through the same call; a refusal of that
+ * (the browser signed in meanwhile in another tab) reads who is signed in again.
  */
 export function Layout({
   api,
@@ -140,7 +142,8 @@ export function Layout({
         onSignedOut();
       },
       () => {
-        // Still signed in: the layout stays.
+        // Still signed in: the layout stays. A guest's refusal means the browser has a session now: read who it is.
+        if (me.kind === 'guest') readMe?.();
       },
     );
   }
@@ -197,7 +200,9 @@ export function Layout({
                 </div>
                 <div className="flex min-w-0 flex-col">
                   <span className="text-[13px] font-medium">{me.name}</span>
-                  {me.kind === 'password' ? (
+                  {me.kind === 'guest' ? (
+                    <span className="text-xs text-muted">Not signed in</span>
+                  ) : me.kind === 'password' ? (
                     <>
                       <span className="text-xs text-muted">Signed in with a password</span>
                       <Link to="/ui/password" className="text-xs">
@@ -217,9 +222,15 @@ export function Layout({
                 >
                   <MoonIcon />
                 </Button>
-                <Button type="button" size="icon" aria-label="Sign out" onClick={signOut}>
-                  <SignOutIcon />
-                </Button>
+                {me.kind === 'guest' ? (
+                  <Button type="button" size="icon" aria-label="Sign in" onClick={signOut}>
+                    <SignInIcon />
+                  </Button>
+                ) : (
+                  <Button type="button" size="icon" aria-label="Sign out" onClick={signOut}>
+                    <SignOutIcon />
+                  </Button>
+                )}
               </div>
             </div>
           </div>
