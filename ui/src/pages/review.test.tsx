@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { RequestFailed } from '../api.ts';
 import type { Api } from '../api.ts';
-import type { Me, OneReview, PullReviews } from '../api-types.ts';
+import type { Me, OneReview, PullReviews, ReviewDependency } from '../api-types.ts';
 import { App } from '../app.tsx';
 import { runOfPath } from './review.tsx';
 
@@ -793,6 +793,33 @@ test("the approval record shows this review's code and each approval up to it wi
   expect(within(rec).getByText('It stood when the pull request was merged.')).toHaveClass('text-[13px]', 'text-muted');
   expect(within(rec).queryAllByText(/stood when/)).toHaveLength(1);
   mine.unmount();
+});
+
+test('the rules and each instruction file are shown with what they did', async () => {
+  const rule = (status: ReviewDependency['status'], code: string | null, count: number | null, shownCount: number | null): ReviewDependency =>
+    ({ kind: 'rules', name: null, status, code, count, ...(shownCount === null ? {} : { shown: shownCount }) });
+  const file = (name: string, status: ReviewDependency['status'], code: string | null, count: number | null, shownCount: number | null): ReviewDependency =>
+    ({ kind: 'instruction', name, status, code, count, ...(shownCount === null ? {} : { shown: shownCount }) });
+  const rows: Array<[ReviewDependency, string, string]> = [
+    [rule('ok', null, 5, 3), 'Repository rules, 3 of 5 shown', 'Working'],
+    [rule('empty', 'no_match', 5, 0), 'Repository rules, 0 of 5 shown (no_match)', 'Nothing to add'],
+    [rule('skipped', 'no_model_call', null, null), 'Repository rules (no_model_call)', 'Skipped'],
+    [file('AGENTS.md', 'ok', null, 6214, 6214), 'Instruction file AGENTS.md, 6,214 characters', 'Working'],
+    [file('AGENTS.md', 'ok', null, 41300, 8000), 'Instruction file AGENTS.md, 8,000 of 41,300 characters', 'Working'],
+    [file('CLAUDE.md', 'skipped', 'no_room', 100, 0), 'Instruction file CLAUDE.md (no_room)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'over_total', 100, 0), 'Instruction file CLAUDE.md (over_total)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'not_a_file', null, null), 'Instruction file CLAUDE.md (not_a_file)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'not_text', null, null), 'Instruction file CLAUDE.md (not_text)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'no_model_call', null, null), 'Instruction file CLAUDE.md (no_model_call)', 'Skipped'],
+    [file('CLAUDE.md', 'empty', 'empty', 0, 0), 'Instruction file CLAUDE.md (empty)', 'Nothing to add'],
+    [file('CLAUDE.md', 'error', 'github_502', null, null), 'Instruction file CLAUDE.md (github_502)', 'Failed'],
+  ];
+  for (const [dep, name, label] of rows) {
+    const one = await shown({ dependencies: [dep] });
+    const deps = card('Dependencies on this review');
+    expect(deps.textContent).toBe(`Dependencies on this review${name}${label}`);
+    one.unmount();
+  }
 });
 
 test('each dependency of the review is shown with its status and code', async () => {

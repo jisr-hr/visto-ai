@@ -69,8 +69,9 @@ export interface ApprovalEntry {
   code: string | null; retryAt: string | null; stoodAtMerge: boolean;
 }
 export interface ReviewDependency {
-  kind: 'model' | 'memory' | 'lessons' | 'mcp' | 'extension'; name: string | null;
+  kind: 'model' | 'memory' | 'lessons' | 'rules' | 'instruction' | 'mcp' | 'extension'; name: string | null;
   status: 'ok' | 'empty' | 'skipped' | 'error'; code: string | null; count: number | null;
+  shown?: number;   // rules: the rules shown; an instruction file: the characters shown
 }
 export interface FeedbackReason { reason: string; login: string | null }   // login: only of GitHub's shape (call 15)
 export interface OneReview {

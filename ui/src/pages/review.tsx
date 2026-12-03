@@ -765,6 +765,13 @@ function dependencyName(dep: ReviewDependency): string {
       return dep.count === null ? 'Memory' : `Memory, ${plural(dep.count, 'record', 'records')} shown`;
     case 'lessons':
       return dep.count === null ? 'Lessons' : `Lessons, ${dep.count} shown`;
+    case 'rules':
+      return dep.status === 'skipped' || dep.count === null || dep.shown === undefined ? 'Repository rules' : `Repository rules, ${count(dep.shown)} of ${count(dep.count)} shown`;
+    case 'instruction': {
+      const name = `Instruction file ${dep.name ?? ''}`.trimEnd();
+      if (dep.status !== 'ok' || dep.count === null || dep.shown === undefined) return name;
+      return dep.shown === dep.count ? `${name}, ${count(dep.count)} characters` : `${name}, ${count(dep.shown)} of ${count(dep.count)} characters`;
+    }
     case 'mcp':
       return `MCP server ${dep.name ?? ''}`.trimEnd();
     default:
