@@ -389,6 +389,18 @@ test('a review is run on the live pull request, recorded with what would be post
     [entry.repo, entry.number, entry.head, entry.outcome, entry.dry_run, entry.findings, entry.cost, entry.requeued],
     ['acme/shop', 7, 'h1', 'ok', true, 1, 0.5, false]);
 });
+test('the review is given the repository\'s instruction files, a fork\'s too', async () => {
+  const settings: RepoSettings = { ...SETTINGS, instructionFiles: ['AGENTS.md'] };
+  // The job reads no origin: a pull request from a fork gets the same input as the repository's own.
+  for (const pullRequest of [41, 42]) {
+    const h = await harness({ pullRequest, settings });
+    await runReviewJob(h.job, h.deps);
+    assert.deepEqual(h.inputs.map((i) => i.repoConfig), [{ primaryBranches: ['main'], scoreThreshold: 70, instructionFiles: ['AGENTS.md'] }]);
+  }
+  const plain = await harness({ pullRequest: 43 });
+  await runReviewJob(plain.job, plain.deps);
+  assert.equal('instructionFiles' in plain.inputs[0]!.repoConfig, false);
+});
 test('a job is dropped, with no model call and no run, when the pull request is gone, closed, a draft or by an ignored author', async () => {
   const cases: Array<[LivePullRequest | null, string]> = [
     [null, 'not_found'], [{ ...LIVE, state: 'closed' }, 'closed'], [{ ...LIVE, state: 'merged' }, 'closed'],

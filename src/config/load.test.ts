@@ -6,6 +6,7 @@ import {
   APPROVAL_OFF, ConfigError, GATE_OFF, approvalOf, approvalTeamsOf, approvalUseOf, contractFile, gateUseOf, githubSignInOn, parseConfig, parseDocument, readYaml, repoConfigFor, repoSettingsFor, serviceConfig,
 } from './load.ts';
 import type { DeploymentConfig, RepoSettings } from './load.ts';
+import { DEFAULT_INSTRUCTION_FILES } from './schema.ts';
 
 const minimal = 'model:\n  apiKey: { env: MODEL_KEY }\n  model: vendor/model-a\n';
 
@@ -134,7 +135,7 @@ test('a repository can lower it', () => {
 
 test('an override that sets only primaryBranches keeps the default threshold', () => {
   const c = parseConfig(minimal + 'repositories:\n  overrides:\n    acme/shop: { primaryBranches: [trunk] }\n', { MODEL_KEY: 'k' });
-  assert.deepEqual(repoConfigFor(c, 'acme/shop'), { primaryBranches: ['trunk'], scoreThreshold: 70 });
+  assert.deepEqual(repoConfigFor(c, 'acme/shop'), { primaryBranches: ['trunk'], scoreThreshold: 70, instructionFiles: [...DEFAULT_INSTRUCTION_FILES] });
 });
 
 test('0, 101, 69.5 and an unknown key in score are errors', () => {
@@ -392,11 +393,11 @@ test('serviceConfig accepts a config in dry run and one out of it, and still nam
     (e: unknown) => e instanceof ConfigError && JSON.stringify(e.issues) === JSON.stringify(['app: required to run the service', 'database: required to run the service']),
   );
 });
-test('repoSettingsFor applies an override key by key, and repoConfigFor still returns the two keys the engine reads', () => {
+test('repoSettingsFor applies an override key by key, and repoConfigFor still returns the keys the engine reads', () => {
   const c = parseConfig(`${SERVICE_YAML}repositories:\n  overrides:\n    Acme/Shop: { baseBranches: [main], ignoredAuthors: [] }\n`, ENV);
-  assert.deepEqual(repoSettingsFor(c, 'acme/shop'), { primaryBranches: ['main', 'master'], scoreThreshold: 70, ignoredAuthors: [], baseBranches: ['main'], newHead: null, inlineNotes: false, gate: GATE_OFF });
+  assert.deepEqual(repoSettingsFor(c, 'acme/shop'), { primaryBranches: ['main', 'master'], scoreThreshold: 70, ignoredAuthors: [], baseBranches: ['main'], newHead: null, inlineNotes: false, instructionFiles: [...DEFAULT_INSTRUCTION_FILES], gate: GATE_OFF });
   assert.deepEqual(repoSettingsFor(c, 'acme/other').ignoredAuthors, ['dependabot[bot]']);
-  assert.deepEqual(repoConfigFor(c, 'acme/shop'), { primaryBranches: ['main', 'master'], scoreThreshold: 70 });
+  assert.deepEqual(repoConfigFor(c, 'acme/shop'), { primaryBranches: ['main', 'master'], scoreThreshold: 70, instructionFiles: [...DEFAULT_INSTRUCTION_FILES] });
 });
 test('how a new head is reviewed can be set for all repositories or for one, and is not set otherwise', () => {
   const unset = parseConfig(SERVICE_YAML, ENV);
@@ -830,7 +831,7 @@ test('approval is off unless the config writes it, and a config that writes none
   }
   assert.deepEqual(repoSettingsFor(parseConfig(others, ENV), 'acme/shop'), {
     primaryBranches: ['main', 'master'], scoreThreshold: 40, ignoredAuthors: ['dependabot[bot]'], baseBranches: [], newHead: null, inlineNotes: true,
-    gate: { ...GATE_OFF, mode: 'shadow' },
+    instructionFiles: [...DEFAULT_INSTRUCTION_FILES], gate: { ...GATE_OFF, mode: 'shadow' },
   });
 });
 
@@ -966,7 +967,8 @@ test('the audit key is read from its variable, and refused when unset, empty or 
 
 test('a config that writes no audit key has none, and gives the settings it gave', () => {
   const plain: RepoSettings = {
-    primaryBranches: ['main', 'master'], scoreThreshold: 70, ignoredAuthors: ['dependabot[bot]'], baseBranches: [], newHead: null, inlineNotes: false, gate: GATE_OFF,
+    primaryBranches: ['main', 'master'], scoreThreshold: 70, ignoredAuthors: ['dependabot[bot]'], baseBranches: [], newHead: null, inlineNotes: false,
+    instructionFiles: [...DEFAULT_INSTRUCTION_FILES], gate: GATE_OFF,
   };
   // The example's one override, for acme/shop.
   const exampleShop: RepoSettings = { ...plain, primaryBranches: ['trunk'], baseBranches: ['trunk'], scoreThreshold: 60 };
@@ -1365,4 +1367,44 @@ test('each issue carries its place as keys and its text after the place, in the 
 test("the gate's branches read * as they do today", () => {
   const c = parseConfig(minimal + "repositories:\n  defaults:\n    gate: { enabled: true, branches: [main, '*'] }\n", { MODEL_KEY: 'k' });
   assert.deepEqual(c.repositories.defaults.gate.branches, ['main', '*']);
+});
+
+test('instructionFiles defaults to five paths, an override replaces the list whole, and [] reads none', () => {
+  const unwritten = parseConfig(SERVICE_YAML, ENV);
+  assert.deepEqual(repoConfigFor(unwritten, 'acme/shop').instructionFiles, [...DEFAULT_INSTRUCTION_FILES]);
+  assert.deepEqual([...DEFAULT_INSTRUCTION_FILES], ['AGENTS.md', 'CLAUDE.md', '.cursorrules', '.github/copilot-instructions.md', 'REVIEW.md']);
+  const none = parseConfig(repos('  overrides:\n    acme/shop: { instructionFiles: [] }\n'), ENV);
+  assert.deepEqual(repoConfigFor(none, 'acme/shop').instructionFiles, []);
+  assert.deepEqual(repoConfigFor(none, 'acme/web').instructionFiles, [...DEFAULT_INSTRUCTION_FILES]);
+  const one = parseConfig(repos('  overrides:\n    acme/shop: { instructionFiles: [docs/AGENTS.md] }\n'), ENV);
+  assert.deepEqual(repoConfigFor(one, 'acme/shop').instructionFiles, ['docs/AGENTS.md']);
+  assert.deepEqual(repoConfigFor(one, 'acme/web').instructionFiles, [...DEFAULT_INSTRUCTION_FILES]);
+});
+
+test('an instruction file is refused unless it is a plain path from the root', () => {
+  const refused = [
+    '/AGENTS.md', 'docs\\\\a.md', 'a//b.md', './a.md', 'a/../b.md', 'docs/', '*.md', 'a?.md', '[x].md', "''", 'a'.repeat(199) + '.md',
+    '"a\\u0007b"', '"a\\u0085b"', '.env', 'config/.ssh/notes.md',
+  ];
+  for (const path of refused) {
+    const entry = path.startsWith("'") || path.startsWith('"') ? path : `'${path}'`;
+    assert.deepEqual(
+      issuesOf(repos(`  defaults: { instructionFiles: [${entry}] }\n`)),
+      ['repositories.defaults.instructionFiles.0: must be a path from the repository root, such as AGENTS.md'],
+      path,
+    );
+  }
+  for (const path of ['.github/copilot-instructions.md', '.cursorrules', 'a'.repeat(200)]) {
+    const c = parseConfig(repos(`  defaults: { instructionFiles: ['${path}'] }\n`), ENV);
+    assert.deepEqual(repoConfigFor(c, 'acme/shop').instructionFiles, [path]);
+  }
+});
+
+test('instructionFiles holds at most 10 paths and repeats none, letter case aside', () => {
+  assert.deepEqual(issuesOf(repos('  defaults: { instructionFiles: [AGENTS.md, agents.md] }\n')), ['repositories.defaults.instructionFiles: must not repeat an entry']);
+  const list = (n: number): string => `[${Array.from({ length: n }, (_, i) => `docs/f${i}.md`).join(', ')}]`;
+  const issues = issuesOf(repos(`  defaults: { instructionFiles: ${list(11)} }\n`));
+  assert.equal(issues.length, 1);
+  assert.ok(issues[0]!.startsWith('repositories.defaults.instructionFiles:'), issues[0]!);
+  assert.equal(repoConfigFor(parseConfig(repos(`  defaults: { instructionFiles: ${list(10)} }\n`), ENV), 'acme/shop').instructionFiles?.length, 10);
 });

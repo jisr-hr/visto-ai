@@ -473,7 +473,7 @@ export function parseDocument(doc: unknown, env: Record<string, string | undefin
       defaults: {
         primaryBranches: defaults.primaryBranches, scoreThreshold: defaults.score.threshold,
         ignoredAuthors: defaults.ignoredAuthors, baseBranches: defaults.baseBranches, newHead: defaults.newHead ?? null,
-        inlineNotes: defaults.score.inlineNotes, gate: defaults.gate,
+        inlineNotes: defaults.score.inlineNotes, instructionFiles: defaults.instructionFiles, gate: defaults.gate,
         ...(defaultsApproval === undefined ? {} : { approval: { ...APPROVAL_OFF, ...defaultsApproval } }),
       },
       overrides: Object.fromEntries(
@@ -486,6 +486,7 @@ export function parseDocument(doc: unknown, env: Record<string, string | undefin
             ...(o.ignoredAuthors === undefined ? {} : { ignoredAuthors: o.ignoredAuthors }),
             ...(o.baseBranches === undefined ? {} : { baseBranches: o.baseBranches }),
             ...(o.newHead === undefined ? {} : { newHead: o.newHead }),
+            ...(o.instructionFiles === undefined ? {} : { instructionFiles: o.instructionFiles }),
             ...(o.gate === undefined ? {} : { gate: definedOnly(o.gate) }),
             ...approvalWritten(o.score),
           },
@@ -564,8 +565,8 @@ export function approvalTeamsOf(config: DeploymentConfig): boolean {
   });
 }
 
-/** The two keys the engine reads. */
+/** The keys the engine reads; `instructionFiles` only when the settings carry it. */
 export function repoConfigFor(config: DeploymentConfig, fullName: string): RepoConfig {
-  const { primaryBranches, scoreThreshold } = repoSettingsFor(config, fullName);
-  return { primaryBranches, scoreThreshold };
+  const { primaryBranches, scoreThreshold, instructionFiles } = repoSettingsFor(config, fullName);
+  return { primaryBranches, scoreThreshold, ...(instructionFiles === undefined ? {} : { instructionFiles }) };
 }

@@ -24,7 +24,8 @@ export interface ModelResponse {
 export interface ModelClient { complete(request: ModelRequest): Promise<ModelResponse> }
 
 export interface Limits { inputTokensPerCall: number; batchesPerReview: number; modelTimeoutSeconds: number }
-export interface RepoConfig { primaryBranches: string[]; scoreThreshold: number }
+/** `instructionFiles` are paths from the repository root; absent reads none. */
+export interface RepoConfig { primaryBranches: string[]; scoreThreshold: number; instructionFiles?: string[] }
 
 export interface EarlierReply { author: string; kind: 'person' | 'bot' | 'app'; body: string }
 export interface EarlierThread {

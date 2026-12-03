@@ -676,7 +676,10 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
         try {
           const input: ReviewInput = {
             pullRequest: pr.info, trigger: job.trigger,
-            repoConfig: { primaryBranches: settings.primaryBranches, scoreThreshold: settings.scoreThreshold },
+            repoConfig: {
+              primaryBranches: settings.primaryBranches, scoreThreshold: settings.scoreThreshold,
+              ...(settings.instructionFiles === undefined ? {} : { instructionFiles: settings.instructionFiles }),
+            },
             limits: deps.limits, asOf: now, earlier,
           };
           // With learning on, the review is given its repository's memory, in dry run too; with it off the object is what it was.
