@@ -9,6 +9,7 @@
 // and limits are call 16's), in Settings' answers (who saved each setting and each change, and the accounts `ui.accounts` lets in),
 // and in Memory's records (the login of whoever wrote the words of a record of people stepping in), and in no other; the one-time
 // password is in the answer of the route that made it only.
+import { repoSettingsFor } from '../config/load.ts';
 import { codeOf } from '../shell/codes.ts';
 import type { UiAnswer, UiRequest, UiRoute } from '../shell/http.ts';
 import { accountOf } from './accounts.ts';
@@ -25,14 +26,15 @@ import { CSRF_HEADER, GUEST_CLEARED, GUEST_SET, cookiesOf, csrfOk, isGuest } fro
 import type { Auth, Session } from './auth.ts';
 import { fileAnswer } from './files.ts';
 import type { UiFiles } from './files.ts';
-import { SECURITY_HEADERS, json, redirect } from './headers.ts';
+import { decisionsCsv, exportFileName, rangeOf } from './decisions-export.ts';
+import { SECURITY_HEADERS, csv, json, redirect } from './headers.ts';
 import type { PasswordAuth } from './password-auth.ts';
 import { saveOf, saveSettings, settingChanges, settingsExport, settingsView } from './settings.ts';
 import type { SettingsApiDeps } from './settings.ts';
 
 /** The fixed name a failed handler is logged with (call 30). */
 type Handler = 'me' | 'activity' | 'reviews' | 'signout' | 'ways' | 'own_password' | 'accounts' | 'account_new' | 'account_role' | 'account_reset' | 'account_remove' | 'review' | 'pull_reviews'
-  | 'review_again' | 'settings' | 'settings_save' | 'settings_changes' | 'settings_export' | 'overview' | 'health' | 'repositories' | 'quality' | 'memory' | 'memory_switch';
+  | 'review_again' | 'settings' | 'settings_save' | 'settings_changes' | 'settings_export' | 'overview' | 'health' | 'repositories' | 'quality' | 'memory' | 'memory_switch' | 'decisions';
 
 /** The API's paths, each with the methods it answers (one, or several as `GET, PUT`). A path here with no case of its own below is not found. */
 export const METHODS: ReadonlyMap<string, string> = new Map([
@@ -54,6 +56,7 @@ export const ONE_REVIEW = /^\/api\/reviews\/([1-9][0-9]{0,9})$/;
 /** A failed review asked again: POST, behind a session and the token, by any role. */
 export const REVIEW_AGAIN = /^\/api\/reviews\/([1-9][0-9]{0,9})\/retry$/;
 export const REPOSITORY_QUALITY = /^\/api\/repositories\/([^/]+)\/([^/]+)\/quality$/;
+export const REPOSITORY_DECISIONS = /^\/api\/repositories\/([^/]+)\/([^/]+)\/decisions\.csv$/;
 export const MEMORY_RECORD = /^\/api\/memory\/([1-9][0-9]{0,9})$/;
 export const PULL_REVIEWS = /^\/api\/pulls\/([^/]+)\/([^/]+)\/([1-9][0-9]{0,9})\/reviews$/;
 /** An owner or a repo, lower-cased, as GitHub writes them. */
@@ -130,8 +133,13 @@ const ADMIN_CHANGE: Needs = { change: true, admin: true };
 export function createUiRoute(deps: {
   auth: Auth; passwords: PasswordAuth; accounts: AccountChanges; api: ApiDeps; files: UiFiles;
   ui: { publicUrl: string; github: boolean; open?: true; guests?: true }; settings?: SettingsApiDeps; insight?: InsightDeps; log: (entry: Record<string, unknown>) => void;
+  /** For tests: the export the decisions route runs; absent, `decisionsCsv`. */
+  exportDecisions?: typeof decisionsCsv;
 }): UiRoute {
   const { auth, passwords, accounts, api, files } = deps;
+  const exportDecisions = deps.exportDecisions ?? decisionsCsv;
+  /** Whether an export is under way in this service: a second one is refused while it runs. */
+  let exporting = false;
 
   /** The work; one that rejects is internal_error, logged with its route's fixed name and its short code only. */
   async function guarded(handler: Handler, work: () => Promise<UiAnswer>): Promise<UiAnswer> {
@@ -251,12 +259,37 @@ export function createUiRoute(deps: {
     }
     if (path.startsWith('/api/repositories/') || path.startsWith('/api/memory/')) {
       const found = REPOSITORY_QUALITY.exec(path);
-      const record = found === null ? MEMORY_RECORD.exec(path) : null;
-      const owner = found === null ? '' : found[1]!.toLowerCase();
-      const repo = found === null ? '' : found[2]!.toLowerCase();
-      const valid = found !== null ? NAME.test(owner) && NAME.test(repo) : record !== null && Number(record[1]) <= MAX_ID;
+      const exported = found === null ? REPOSITORY_DECISIONS.exec(path) : null;
+      const record = found === null && exported === null ? MEMORY_RECORD.exec(path) : null;
+      const named = found ?? exported;
+      const owner = named === null ? '' : named[1]!.toLowerCase();
+      const repo = named === null ? '' : named[2]!.toLowerCase();
+      const valid = named !== null ? NAME.test(owner) && NAME.test(repo) : record !== null && Number(record[1]) <= MAX_ID;
       if (!valid || deps.insight === undefined) return refused(404, 'not_found');
       const insight = deps.insight;
+      if (exported !== null) {
+        if (method !== 'GET') return refused(405, 'method_not_allowed', { allow: 'GET' });
+        // An admin's: a viewer is forbidden, a guest and no one are signed out, and nothing is read for them.
+        return behindSession(request, 'decisions', ADMIN_READ, async () => {
+          const query = new URLSearchParams(request.query);
+          const range = rangeOf(query.get('from'), query.get('to'));
+          if (range === 'bad_request') return refused(400, 'bad_request');
+          if (exporting) return refused(503, 'busy');
+          exporting = true;
+          try {
+            const name = `${owner}/${repo}`;
+            const threshold = repoSettingsFor(insight.inForce(), name).scoreThreshold;
+            const made = await exportDecisions({ db: insight.db, clock: insight.clock, threshold, turn: (work) => insight.quality.turn(work), stopped: () => insight.quality.stopped() }, name, range)
+              .catch((error: unknown) => (error instanceof Error && error.message === 'stopped' ? 'stopped' as const : Promise.reject(error)));
+            if (made === 'stopped') return refused(503, 'busy');
+            if (made === 'range_too_large') return refused(422, 'range_too_large');
+            deps.log({ event: 'decisions_export', way: 'ui', repo: name, rows: made.rows });
+            return csv(exportFileName(name, range), made.csv);
+          } finally {
+            exporting = false;
+          }
+        });
+      }
       if (found !== null) {
         if (method !== 'GET') return refused(405, 'method_not_allowed', { allow: 'GET' });
         return forReaders(request, 'quality', async () => {
