@@ -1,6 +1,7 @@
 // The reads of what automatic approval decided, or would have decided in shadow, on a repository's pull requests, and of what
 // people then did (spec "Approval shadow" 4.4). Read only, one statement at a time, as the quality measure's reads are. Owner and
-// repo are stored lower-cased; a list of numbers is passed as one JSON text. No statement reads a body, a message or a result.
+// repo are stored lower-cased; a list of numbers is passed as one JSON text. No statement reads a body, a message or a result
+// (but the models of a result, for the export).
 import type { RepoKey } from './memory-records.ts';
 import { storable } from './text.ts';
 import type { Db } from './types.ts';
@@ -58,4 +59,65 @@ export async function newestShadowRule(db: Db, repo: RepoKey): Promise<{ rule: s
      limit 1`,
     keyOf(repo));
   return rows[0] ?? null;
+}
+
+// -- the export (spec "Approval shadow" 4.7) ------------------------------------------------------------------------------------
+/** A published run with a decision, never a dry run, of the range: `from` is included, `until` is not; null: no bound. */
+const DECIDED_IN_RANGE = `service = $1 and owner = $2 and repo = $3 and published and not dry_run
+       and (approved or approval_code is not null or shadow_code is not null)
+       and ($4::timestamptz is null or published_at >= $4::timestamptz) and ($5::timestamptz is null or published_at < $5::timestamptz)`;
+
+export interface ExportRow {
+  id: number; number: number; head_sha: string; published_at: Date; highest_score: number; size: number;   // size: pg_column_size(result)
+  approved: boolean; approval_code: string | null; shadow_code: string | null; shadow_rule: string | null;
+  decided_threshold: number | null; service_version: string | null;
+  dismissed_at: Date | null; dismissed_by: string | null; stood_at_merge: Date | null;
+}
+
+/** How many pull requests and rows the range holds. `from` is included, `until` is not; null: no bound. */
+export async function exportSize(db: Db, repo: RepoKey, from: string | null, until: string | null): Promise<{ pulls: number; rows: number }> {
+  const rows = await db.query<{ pulls: number; rows: number }>(
+    `select count(distinct number)::int as pulls, count(*)::int as rows from visto_ai.review_runs
+     where ${DECIDED_IN_RANGE}`,
+    [...keyOf(repo), from, until]);
+  return { pulls: rows[0]?.pulls ?? 0, rows: rows[0]?.rows ?? 0 };
+}
+
+/** The range's published runs with a decision, never a dry run, with an id above `after`, by id; at most `limit`. No stored result is read. */
+export async function exportRows(db: Db, repo: RepoKey, from: string | null, until: string | null, after: number, limit: number): Promise<ExportRow[]> {
+  return db.query(
+    `select id, number, head_sha, published_at, highest_score, pg_column_size(result) as size,
+            approved, approval_code, shadow_code, shadow_rule, decided_threshold, service_version, dismissed_at, dismissed_by, stood_at_merge
+     from visto_ai.review_runs
+     where ${DECIDED_IN_RANGE} and id > $6
+     order by id
+     limit $7`,
+    [...keyOf(repo), from, until, after, limit]);
+}
+
+/** Each run's stored `result.models`; null for a run whose stored result is over `maxBytes` as stored (which reads no value). */
+export async function runModels(db: Db, ids: readonly number[], maxBytes: number): Promise<Array<{ id: number; models: unknown }>> {
+  return db.query(
+    `select id, case when pg_column_size(result) <= $2 then result -> 'models' end as models
+     from visto_ai.review_runs where id in (select (jsonb_array_elements_text($1::jsonb))::int)`,
+    [listOf(ids), maxBytes]);
+}
+
+/** Those of the pull requests that are stored, each with its author, state and times as stored. */
+export async function pullStates(db: Db, repo: RepoKey, numbers: readonly number[]): Promise<Array<{
+  number: number; author: string | null; state: string; merged_at: Date | null; closed_at: Date | null }>> {
+  return db.query(
+    `select number, author, state, merged_at, closed_at from visto_ai.pull_requests
+     where service = $1 and owner = $2 and repo = $3 and number in (select (jsonb_array_elements_text($4::jsonb))::int)
+     order by number desc`,
+    [...keyOf(repo), listOf(numbers)]);
+}
+
+/** For each of those pull requests that a merged pull request reverts, the earliest merged one that does. */
+export async function revertedBy(db: Db, repo: RepoKey, numbers: readonly number[]): Promise<Array<{ number: number; by: number }>> {
+  return db.query(
+    `select distinct on (reverts) reverts as number, number as by from visto_ai.pull_requests
+     where service = $1 and owner = $2 and repo = $3 and state = 'merged' and reverts in (select (jsonb_array_elements_text($4::jsonb))::int)
+     order by reverts desc, merged_at, number`,
+    [...keyOf(repo), listOf(numbers)]);
 }

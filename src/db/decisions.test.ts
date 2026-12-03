@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { PullRequestFacts, PullRequestRef } from '../forge/types.ts';
-import { markDismissed } from './approvals.ts';
-import { changesRequested, decisionsOf, newestShadowRule, pullFacts } from './decisions.ts';
+import { markDismissed, markStoodAtMerge } from './approvals.ts';
+import {
+  changesRequested, decisionsOf, exportRows, exportSize, newestShadowRule, pullFacts, pullStates, revertedBy, runModels,
+} from './decisions.ts';
 import { recordActivity } from './human-activity.ts';
 import type { Activity } from './human-activity.ts';
 import type { RepoKey } from './memory-records.ts';
@@ -117,5 +119,78 @@ test('newestShadowRule is the rule state of the newest shadow decision that read
   await published(db, 9, -1600, { shadowCode: 'draft', shadowRule: null });
   await published(db, 9, -1500, { shadowCode: 'approved', shadowRule: 'on' }, { ref: refOf(9, 'other') });
   assert.deepEqual(await newestShadowRule(db, SHOP), { rule: 'rule_unreadable', branch: 'release' });
+  await db.close();
+});
+
+test('exportSize and exportRows read the published runs with a decision in the range, from included and until not, by id', async () => {
+  const db = await testDb();
+  const a = await published(db, 8, -3600, { shadowCode: 'approved', shadowRule: 'off' }, { highestScore: 31, serviceVersion: '0.10.0' });
+  const b = await published(db, 9, 0, { approved: true, approvalCode: 'approved' });
+  const c = await published(db, 9, 60, { approvalCode: 'needs_human' });
+  const adopted = await published(db, 10, 120, { approved: true });
+  await published(db, 9, 30, {});
+  await published(db, 11, 30, { shadowCode: 'approved' }, { dryRun: true });
+  await recordRun(db, run(8));
+  await published(db, 8, 30, { shadowCode: 'approved' }, { ref: refOf(8, 'other') });
+  assert.ok(await markDismissed(db, b, at(10), 'app'));
+  assert.ok(await markStoodAtMerge(db, adopted, at(200)));
+
+  assert.deepEqual(await exportSize(db, { ...SHOP, owner: 'ACME' }, null, null), { pulls: 3, rows: 4 });
+  assert.deepEqual(await exportSize(db, SHOP, at(0), at(60)), { pulls: 1, rows: 1 });
+  assert.deepEqual(await exportSize(db, SHOP, at(1000), null), { pulls: 0, rows: 0 });
+  const rows = await exportRows(db, { ...SHOP, owner: 'ACME' }, null, null, 0, 100);
+  assert.deepEqual(rows.map((r) => r.id), [a, b, c, adopted]);
+  const [size] = await db.query<{ size: number }>('select pg_column_size(result) as size from visto_ai.review_runs where id = $1', [a]);
+  assert.deepEqual(rows[0], {
+    id: a, number: 8, head_sha: HEAD_A, published_at: new Date(at(-3600)), highest_score: 31, size: size!.size,
+    approved: false, approval_code: null, shadow_code: 'approved', shadow_rule: 'off', decided_threshold: 40, service_version: '0.10.0',
+    dismissed_at: null, dismissed_by: null, stood_at_merge: null,
+  });
+  assert.deepEqual([rows[1]?.dismissed_at, rows[1]?.dismissed_by], [new Date(at(10)), 'app']);
+  assert.deepEqual(rows[3]?.stood_at_merge, new Date(at(200)));
+  assert.deepEqual((await exportRows(db, SHOP, null, null, a, 2)).map((r) => r.id), [b, c]);
+  assert.deepEqual((await exportRows(db, SHOP, at(0), at(60), 0, 100)).map((r) => r.id), [b]);
+  assert.deepEqual((await exportRows(db, SHOP, null, at(0), 0, 100)).map((r) => r.id), [a]);
+  await db.close();
+});
+
+test('runModels reads each run\'s stored models, and null for a result over the bound as stored', async () => {
+  const db = await testDb();
+  const small = await recordRun(db, run(8, { result: { scores: [], models: ['vendor/model-a'] } }));
+  const large = await recordRun(db, run(8, { result: { scores: [], models: ['vendor/model-b'], overview: 'x'.repeat(5000) } }));
+  const none = await recordRun(db, run(8, { result: { scores: [] } }));
+  const sizes = await db.query<{ id: number; size: number }>('select id, pg_column_size(result) as size from visto_ai.review_runs order by id');
+  const bound = sizes.find((r) => r.id === small)!.size;
+  assert.ok(sizes.find((r) => r.id === large)!.size > bound);
+  const got = await runModels(db, [small, large, none], bound);
+  assert.deepEqual([...got].sort((x, y) => x.id - y.id), [
+    { id: small, models: ['vendor/model-a'] }, { id: large, models: null }, { id: none, models: null },
+  ]);
+  assert.deepEqual(await runModels(db, [], bound), []);
+  await db.close();
+});
+
+test('pullStates reads each stored pull request\'s author, state and times', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts(8, 'merged'));
+  await savePullRequest(db, facts(9, 'open'));
+  await savePullRequest(db, facts(10, 'closed', { ref: refOf(10, 'other') }));
+  const rows = await pullStates(db, { ...SHOP, owner: 'ACME' }, [8, 9, 10]);
+  assert.deepEqual([...rows].sort((x, y) => x.number - y.number), [
+    { number: 8, author: 'octo-dev', state: 'merged', merged_at: new Date(at(-DAY)), closed_at: new Date(at(-DAY + 5)) },
+    { number: 9, author: 'octo-dev', state: 'open', merged_at: null, closed_at: null },
+  ]);
+  await db.close();
+});
+
+test('revertedBy names, for each pull request a merged one reverts, the earliest merged that does', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts(20, 'merged', { reverts: 8, mergedAt: at(-DAY) }));
+  await savePullRequest(db, facts(21, 'merged', { reverts: 8, mergedAt: at(-2 * DAY) }));
+  await savePullRequest(db, facts(22, 'closed', { reverts: 9 }));
+  await savePullRequest(db, facts(23, 'merged', { reverts: 7 }));
+  await savePullRequest(db, facts(24, 'merged', { reverts: 10, ref: refOf(24, 'other') }));
+  assert.deepEqual(await revertedBy(db, { ...SHOP, owner: 'ACME' }, [8, 9, 10]), [{ number: 8, by: 21 }]);
+  assert.deepEqual(await revertedBy(db, SHOP, []), []);
   await db.close();
 });

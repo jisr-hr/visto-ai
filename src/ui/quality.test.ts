@@ -1158,3 +1158,69 @@ test('what each was given stands when a step rejects', async () => {
   assert.deepEqual(each, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
   await db.close();
 });
+
+test('a pull request at or past a cut of the run rows is given as partial', async () => {
+  const db = await testDb();
+  for (const n of [8, 9]) {
+    await savePullRequest(db, facts(n, -DAY - (10 - n)));
+    await scored(db, n, HEAD_A, -2 * DAY, one('dA', 'h1', 10));
+  }
+  const pulls = await closedOf(db);
+  const given = async (runRows: number): Promise<{ cut: boolean; each: Array<[number, boolean]> }> => {
+    const each: Array<[number, boolean]> = [];
+    const got = await measurePulls(db, SHOP, pulls, 70, { ...BOUNDS, runRows }, (read) => read(), (p: Planned, _cases, partial) => { each.push([p.number, partial]); });
+    return { cut: got.cut.runs, each };
+  };
+  // The runs come the highest number first: 9's alone is kept, 8 is not read at all.
+  assert.deepEqual(await given(1), { cut: true, each: [[9, false]] });
+  await scored(db, 8, HEAD_B, -2 * DAY + 60, one('dB', 'h1', 10));
+  // With 8's two runs and a bound of two, 8 is at the first row dropped: read, and partial.
+  assert.deepEqual(await given(2), { cut: true, each: [[9, false], [8, true]] });
+  assert.deepEqual(await given(3), { cut: false, each: [[9, false], [8, false]] });
+  await db.close();
+});
+
+test("a turn takes the measure's single place", async () => {
+  const cache = createQualityCache({ clock: () => new Date(at(0)), log: () => {} });
+  const ticks = async (): Promise<void> => { for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve)); };
+  const order: string[] = [];
+  let release = (): void => {};
+  let held = new Promise<void>((resolve) => { release = resolve; });
+  const quality = {} as Quality;
+  // A turn asked while a computation runs starts only when it has settled.
+  const computing = cache.measure('k1', async () => { order.push('compute'); await held; order.push('computed'); return quality; }, 60_000);
+  const turned = cache.turn(async () => { order.push('turn'); return 5; });
+  await ticks();
+  assert.deepEqual(order, ['compute']);
+  release();
+  assert.equal(await turned, 5);
+  assert.deepEqual(await computing, { state: 'ready', quality });
+  assert.deepEqual(order, ['compute', 'computed', 'turn']);
+  // A computation asked while a turn runs waits for it; nothing of the turn is kept.
+  order.length = 0;
+  held = new Promise<void>((resolve) => { release = resolve; });
+  const turning = cache.turn(async () => { order.push('turn'); await held; order.push('turned'); return 'done'; });
+  const next = cache.measure('k2', async () => { order.push('compute'); return quality; }, 60_000);
+  await ticks();
+  assert.deepEqual(order, ['turn']);
+  release();
+  assert.equal(await turning, 'done');
+  assert.deepEqual(await next, { state: 'ready', quality });
+  assert.deepEqual(order, ['turn', 'turned', 'compute']);
+  // A turn that rejects leaves the queue working.
+  await assert.rejects(cache.turn(async () => { throw new Error('boom'); }), (error: Error) => error.message === 'boom');
+  assert.equal(await cache.turn(async () => 7), 7);
+  // A turn whose place comes after the stop rejects stopped, its work not begun; so does one asked after it.
+  held = new Promise<void>((resolve) => { release = resolve; });
+  const under = cache.turn(async () => { await held; return 1; });
+  let begun = false;
+  const queued = cache.turn(async () => { begun = true; return 2; });
+  await ticks();
+  const stopping = cache.stop();
+  release();
+  assert.equal(await under, 1);
+  await assert.rejects(queued, (error: Error) => error.message === 'stopped');
+  await stopping;
+  assert.equal(begun, false);
+  await assert.rejects(cache.turn(async () => 3), (error: Error) => error.message === 'stopped');
+});

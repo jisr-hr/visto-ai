@@ -59,6 +59,8 @@ export interface QualityCache {
   kept(key: string): Measured | null;
   /** What is kept, else the key's computation: queued behind every other of the service (one runs at a time), not queued twice, waited for at most `waitMs`. */
   measure(key: string, compute: () => Promise<Quality>, waitMs: number): Promise<Measured>;
+  /** Runs `work` in the single place the computations take, behind those queued; nothing of it is kept. Rejects `stopped` when the cache is stopped before its turn comes. */
+  turn<T>(work: () => Promise<T>): Promise<T>;
   /** Whether the cache was stopped: a computation asks before each of its statements. */
   stopped(): boolean;
   /** How many requests are held waiting for a computation (for tests: none once each wait has ended). */
@@ -146,6 +148,11 @@ export function createQualityCache(deps: { clock: () => Date; log: (entry: Recor
         pending.set(key, job);
       }
       return waitFor(job, waitMs, waiting);
+    },
+    turn<T>(work: () => Promise<T>): Promise<T> {
+      const job = tail.then(() => (stopped ? Promise.reject(new Error(STOPPED)) : work()));
+      tail = job.then(() => undefined, () => undefined);
+      return job;
     },
     stopped: () => stopped,
     waiting: () => waiting.size,
