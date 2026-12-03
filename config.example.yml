@@ -172,10 +172,11 @@ repositories:
     ignoredAuthors: ['dependabot[bot]']
     # Only pull requests that target one of these branches are reviewed; empty or * means every branch.
     baseBranches: []
-    # Files read from each repository's default branch and shown to the model as context, never as instructions.
-    # Paths from the root, at most 10. Up to 8,000 characters of each and 16,000 in all, only when they leave the
-    # changed files their room. [] reads none; an override's list replaces this one.
-    instructionFiles: [AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md, REVIEW.md]
+    # Files and folders read from each repository's default branch and shown to the model as context, never as
+    # instructions. Paths from the root, at most 10; a folder gives the .md and .mdc files directly inside it. A file
+    # whose header names paths is shown only when the change touches them. Up to 16,000 characters of each and 24,000
+    # in all, only when they leave the changed files their room. [] reads none; an override's list replaces this one.
+    instructionFiles: [AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md, REVIEW.md, .cursor/rules, .claude/rules]
     # How a new head of a pull request that already has a review is reviewed.
     #   full:        reads every file again, and costs about what a first review costs.
     #   incremental: reads the files that changed or that no review has read, and the files with a thread due a verdict;
