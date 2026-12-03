@@ -32,6 +32,7 @@ const DEFAULTS: Record<string, Setting> = {
   'gate.clearByReply': byDefault(true),
   'gate.skipTeam': byDefault(null),
   'gate.requiredChecks': byDefault([]),
+  'gate.commandBots': byDefault([]),
 };
 const SHOP: Record<string, Setting> = {
   primaryBranches: written(['trunk']),

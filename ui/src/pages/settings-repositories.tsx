@@ -255,6 +255,20 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
             >
               <List form={form} scope={scope} path="gate.requiredChecks" label="Required checks" />
             </Row>
+            <Row
+              {...row}
+              path="gate.commandBots"
+              id="r-command-bots"
+              label={LABELS['gate.commandBots']!}
+              help={
+                <>
+                  Bot logins, such as <Mono>release-bot[bot]</Mono>, whose <Mono>/done</Mono> and <Mono>/review</Mono> are honoured as a collaborator&apos;s.
+                  A bot&apos;s comment is otherwise ignored, and a listed bot&apos;s <Mono>/ai-review-skip</Mono> still is.
+                </>
+              }
+            >
+              <List form={form} scope={scope} path="gate.commandBots" label="Bots that may give commands" />
+            </Row>
           </>
         ) : null}
       </div>

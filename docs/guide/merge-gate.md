@@ -30,6 +30,7 @@ repositories:
 | `clearByReply` | `true` | Whether a person's reply in a resolved thread clears a finding (see [What blocks a merge](#what-blocks-a-merge)). |
 | `skipTeam` | nobody | `<org>/<team-slug>`: the one team whose members may skip the gate for a commit. The organisation must own the repository. |
 | `requiredChecks` | none | Names of other checks or commit statuses that `/done` looks at before it says a head is already green (at most 20). |
+| `commandBots` | none | Bot logins, `"<app-slug>[bot]"` in quotes, whose `/done` and `/review` are honoured as a collaborator's (at most 20). See [Commands](#commands). |
 
 [config.example.yml](../../config.example.yml) shows every key. You can also change these in the UI's Settings, under Repositories (see [Configuration](configuration.md)). A save with the gate on and no branch is refused at `Gated branches`. Nothing in a reviewed repository, `.visto-ai.yml` included, can set the gate.
 
@@ -76,7 +77,7 @@ Pull requests of the same repository against branches not in `branches` are revi
 
 ## Commands
 
-All commands are read from the first non-empty line of a comment, in any letter case. Only an owner, a member or a collaborator of the repository may use them. On a private repository (not an internal one), where only people with access can read, GitHub's NONE or CONTRIBUTOR for a person is read as collaborator: GitHub sends those for an organization member who keeps the membership private. On a public or an internal repository, which others read too, the service asks GitHub for that person's permission instead, and reads them as collaborator when it is write or more; when GitHub does not answer within 5 seconds, or fails, they stay as reported. `/done` and `/ai-review-skip` are commands only in a repository whose gate is enabled; elsewhere they are ordinary comments.
+All commands are read from the first non-empty line of a comment, in any letter case. Only an owner, a member or a collaborator of the repository may use them. On a private repository (not an internal one), where only people with access can read, GitHub's NONE or CONTRIBUTOR for a person is read as collaborator: GitHub sends those for an organization member who keeps the membership private. On a public or an internal repository, which others read too, the service asks GitHub for that person's permission instead, and reads them as collaborator when it is write or more; when GitHub does not answer within 5 seconds, or fails, they stay as reported. `/done` and `/ai-review-skip` are commands only in a repository whose gate is enabled; elsewhere they are ordinary comments. A bot's comment is ignored, commands included, except a `/done` or `/review` by a bot named in `commandBots`, such as a workflow that comments `/done` on the pull requests it opens: those are honoured as a collaborator's. A bot's `/ai-review-skip` is always ignored.
 
 ### `/done`
 

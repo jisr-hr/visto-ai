@@ -67,7 +67,7 @@ test('an override key is lower-cased, and one that names no repository is droppe
 
 test('the lists, the start-time paths and the keys of a scope are as the design has them', () => {
   assert.equal(GLOBAL_PATHS.length, 17);
-  assert.equal(REPOSITORY_PATHS.length, 17);
+  assert.equal(REPOSITORY_PATHS.length, 18);
   assert.ok(isSetting(DEFAULTS, 'score.autoApproveAuthors') && isSetting('acme/web', 'score.autoApproveAuthors'));
   assert.ok([...AT_START].every((p) => GLOBAL_PATHS.includes(p)));
   assert.equal(AT_START.size, 5);

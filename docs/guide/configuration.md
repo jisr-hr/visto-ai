@@ -266,5 +266,6 @@ In `baseBranches`, `*` means every branch, also beside other names; git refuses 
 | `clearByReply` | `true` | Whether a person's reply and a resolved thread clear a blocking finding. |
 | `skipTeam` | none | `<org>/<team-slug>` whose members may comment `/ai-review-skip <reason>`. |
 | `requiredChecks` | `[]` | Other checks or statuses that `/done` reads before it says a head is already green. |
+| `commandBots` | `[]` | Bot logins (`"<app-slug>[bot]"`, quoted) whose `/done` and `/review` are honoured as a collaborator's. |
 
 Only the deployment's configuration sets the gate; a reviewed repository cannot. The check must also be made required in GitHub. See [The merge gate](merge-gate.md) for the permissions it needs and how to switch it on in shadow mode first.

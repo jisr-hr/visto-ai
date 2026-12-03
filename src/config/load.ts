@@ -96,10 +96,12 @@ export interface GateSettings {
   skipTeam: string | null;
   /** The names `/done` reads. */
   requiredChecks: string[];
+  /** Bot logins ("<app-slug>[bot]") whose `/done` and `/review` are honoured as a collaborator's; a bot's comment is otherwise ignored. */
+  commandBots: string[];
 }
 
 export const GATE_OFF: GateSettings = {
-  enabled: false, branches: [], checkName: 'AI Review', mode: 'enforce', clearByReply: true, skipTeam: null, requiredChecks: [],
+  enabled: false, branches: [], checkName: 'AI Review', mode: 'enforce', clearByReply: true, skipTeam: null, requiredChecks: [], commandBots: [],
 };
 
 /** D18: which threads count as closed for an approval. */
