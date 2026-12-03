@@ -63,7 +63,7 @@ export async function readInstructions(
       audit.push(entry('instruction_file_failed', path, code));
       return;
     }
-    if (read.text === null) return;
+    if (read.text == null) return;   // an untyped reader's undefined is absent too
     if (read.text.includes('\u0000')) {
       left('skipped', 'not_text');
       audit.push(entry('instruction_file_skipped', path, 'not_text'));
@@ -77,13 +77,14 @@ export async function readInstructions(
       audit.push(entry('instruction_file_skipped', path, 'empty'));
       return;
     }
+    // A file of which the cut would keep nothing, because no room is left or the one character left would split a pair, is over the total.
     const allowance = Math.min(INSTRUCTION_FILE_CHARS, INSTRUCTION_TOTAL_CHARS - used);
-    if (allowance <= 0) {
+    const shown = allowance <= 0 ? 0 : keptBy(clean, allowance);
+    if (shown === 0) {
       left('skipped', 'over_total', clean.length);
       audit.push(entry('instruction_file_cut', path, 'over_total'));
       return;
     }
-    const shown = keptBy(clean, allowance);
     used += shown;
     files.push({ path, text: cutText(clean, allowance), chars: clean.length, shown });
     statuses.push({ path, status: 'ok', code: 'ok', chars: clean.length, shown });

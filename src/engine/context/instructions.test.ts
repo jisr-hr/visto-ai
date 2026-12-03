@@ -79,7 +79,7 @@ test('a directory, a text holding NUL, an empty file and a failed read each say 
   const { source } = stub({
     docs: new Error('not_a_file'),
     'AGENTS.md': 'Run\u0000 npm test.',
-    'CLAUDE.md': '  ​ \n ',
+    'CLAUDE.md': '  \u200b \n ',
     'REVIEW.md': new Error('github_502'),
     '.cursorrules': new TypeError('Cannot read properties of undefined'),
   });
@@ -113,7 +113,7 @@ test('a read that throws before it returns a promise is a failed read too', asyn
 });
 
 test('CRLF and hidden characters are counted before the cut, and a cut never splits a surrogate pair', async () => {
-  const { source } = stub({ 'AGENTS.md': 'a\r\nb‮', 'CLAUDE.md': `${'x'.repeat(7_999)}😀` });
+  const { source } = stub({ 'AGENTS.md': 'a\r\nb\u202e', 'CLAUDE.md': `${'x'.repeat(7_999)}\ud83d\ude00` });
   const { files, statuses, audit } = await readInstructions(source, pr, ['AGENTS.md', 'CLAUDE.md']);
   assert.deepEqual(statuses[0], { path: 'AGENTS.md', status: 'ok', code: 'ok', chars: 3, shown: 3 });
   assert.equal(files[0]!.text, 'a\nb');
@@ -121,6 +121,32 @@ test('CRLF and hidden characters are counted before the cut, and a cut never spl
   assert.deepEqual(statuses[1], { path: 'CLAUDE.md', status: 'ok', code: 'ok', chars: 8_001, shown: 7_999 });
   assert.equal(files[1]!.text, `${'x'.repeat(7_999)} [cut]`);
   assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(files[1]!.text));
+});
+
+test('a file the cut would keep nothing of is over the total, and a later file still gets the room left', async () => {
+  const { source } = stub({
+    'AGENTS.md': 'a'.repeat(8_000),
+    'CLAUDE.md': 'b'.repeat(7_999),
+    'REVIEW.md': '\ud83d\ude00 smile',
+    'docs/LAST.md': 'zebra',
+  });
+  const { files, statuses, audit } = await readInstructions(source, pr, ['AGENTS.md', 'CLAUDE.md', 'REVIEW.md', 'docs/LAST.md']);
+  assert.deepEqual(statuses.slice(2), [
+    { path: 'REVIEW.md', status: 'skipped', code: 'over_total', chars: 8, shown: 0 },
+    { path: 'docs/LAST.md', status: 'ok', code: 'ok', chars: 5, shown: 1 },
+  ]);
+  assert.deepEqual(files.map((f) => f.path), ['AGENTS.md', 'CLAUDE.md', 'docs/LAST.md']);
+  assert.equal(files[2]!.text, 'z [cut]');
+  assert.deepEqual(audit, [{ stage: 'context', action: 'instruction_file_cut', subject: 'REVIEW.md', reason: 'over_total' }]);
+});
+
+test('a reader that answers undefined against its type is read as absent', async () => {
+  const source: Source = {
+    listFiles: () => Promise.reject(new Error('not used')),
+    getFileContent: () => Promise.reject(new Error('not used')),
+    getDefaultBranchFile: () => Promise.resolve(undefined as unknown as null),
+  };
+  assert.deepEqual(await readInstructions(source, pr, ['AGENTS.md']), { files: [], statuses: [], audit: [] });
 });
 
 test('the part wraps each file with the token deleted under the fixed text, and is \'\' for none', () => {

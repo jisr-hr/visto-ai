@@ -307,7 +307,7 @@ test('a listed directory is not_a_file, and the team file reads as before', asyn
   assert.equal(await source().getDefaultBranchFile(pr, 'docs'), listing);
   queue(new Response('{"type":"submodule","name":"vendor"}', { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }));
   await assert.rejects(source().getDefaultBranchFile(pr, 'vendor', { onlyFile: true }), (e: Error) => e.message === 'not_a_file');
-  queue(new Response('{"type":"dir"}', { status: 200, headers: { 'content-type': 'Application/JSON' } }));
+  queue(new Response('{"type":"dir"}', { status: 200, headers: { 'content-type': 'Application/JSON; charset=utf-8' } }));
   await assert.rejects(source().getDefaultBranchFile(pr, 'lib', { onlyFile: true }), (e: Error) => e.message === 'not_a_file');
   assert.equal(calls[0]!.headers.accept, 'application/vnd.github.raw+json');
   assert.equal(calls[0]!.url, 'https://api.github.com/repos/acme/shop/contents/docs');
@@ -316,6 +316,12 @@ test('a listed directory is not_a_file, and the team file reads as before', asyn
 test('a file whose raw bytes are JSON is still a file', async () => {
   queue(new Response('[1,2]', { status: 200, headers: { 'content-type': 'application/vnd.github.raw' } }));
   assert.equal(await source().getDefaultBranchFile(pr, 'list.json', { onlyFile: true }), '[1,2]');
+  // What GitHub sends for a file under this reader's Accept header: the raw media type, ending in +json.
+  const raw = { 'content-type': 'application/vnd.github.raw+json; charset=utf-8' };
+  queue(new Response('[1,2]', { status: 200, headers: raw }));
+  assert.equal(await source().getDefaultBranchFile(pr, 'list.json', { onlyFile: true }), '[1,2]');
+  queue(new Response('{"type":"dir"}', { status: 200, headers: raw }));
+  assert.equal(await source().getDefaultBranchFile(pr, 'dir.json', { onlyFile: true }), '{"type":"dir"}');
   queue(new Response('{"type":"file","name":"x"}', { status: 200, headers: { 'content-type': 'application/json' } }));
   assert.equal(await source().getDefaultBranchFile(pr, 'x.json', { onlyFile: true }), '{"type":"file","name":"x"}');
   queue(new Response('[not json', { status: 200, headers: { 'content-type': 'application/json' } }));
