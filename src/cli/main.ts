@@ -18,6 +18,8 @@ import { createGithubPullRequestReader } from '../forge/github/access.ts';
 import { githubLineUrl } from '../forge/github/links.ts';
 import { createGithubReadSource } from '../forge/github/read-source.ts';
 import type { ChangedFile, PullRequestInfo, PullRequestRef, Source } from '../forge/types.ts';
+import { startStatus } from './status.ts';
+import type { Status } from './status.ts';
 
 export const USAGE = `Usage:
   visto-ai review <pull request>...            Review open pull requests: owner/repo#123, or a pull request's URL.
@@ -130,6 +132,8 @@ export interface CliIo {
   fetch: typeof fetch;
   sleep: (ms: number) => Promise<void>;   // what the model client waits with between tries
   clock: () => Date;
+  terminal: boolean;                                      // stderr is a terminal: progress gets a spinner there
+  every: (ms: number, tick: () => void) => () => void;    // calls tick every ms until the function it returns is called
   out: (text: string) => void;
   err: (text: string) => void;
 }
@@ -147,7 +151,6 @@ const codeOf = (error: unknown): string => (error instanceof Error && SHORT_CODE
 
 type LineUrl = ((file: { path: string; previousPath: string | null }, span: Span) => string) | null;
 interface Target { label: string; info: PullRequestInfo; source: Source; lineUrl: LineUrl }
-interface Printer { out: (text: string) => void; err: (text: string) => void }
 
 // The review as the eval commands build it: no MCP server, memory, reused score or extension module.
 function depsOf(config: DeploymentConfig, io: CliIo, source: Source, progress: (p: ReviewProgress) => void): ReviewDeps {
@@ -165,28 +168,41 @@ function depsOf(config: DeploymentConfig, io: CliIo, source: Source, progress: (
   };
 }
 
-/** Reviews one target and prints it. `ok`: the review completed; `cost`: what its model calls cost. */
-async function reviewOne(target: Target, config: DeploymentConfig, io: CliIo, print: Printer): Promise<{ ok: boolean; cost: number }> {
+/** Reviews one target and prints it, its progress told to `status`. `ok`: the review completed; `cost`: what its model calls cost. */
+async function reviewOne(target: Target, config: DeploymentConfig, io: CliIo, out: (text: string) => void, status: Status): Promise<{ ok: boolean; cost: number }> {
   const { label, info } = target;
   let files: ChangedFile[];
   try {
     files = await target.source.listFiles(info);
   } catch (error) {
-    print.err(`${label} could not be read (${codeOf(error)}).\n`);
+    status.say(`${label} could not be read (${codeOf(error)}).\n`);
     return { ok: false, cost: 0 };
   }
-  print.err(`${label}: ${files.length} changed file${files.length === 1 ? '' : 's'}\n`);
+  status.say(`${label}: ${files.length} changed file${files.length === 1 ? '' : 's'}\n`);
   if (files.length === 0) {
-    print.out(`# ${label}\n\nNo changed files: nothing to review.\n\n`);
+    status.stop();
+    out(`# ${label}\n\nNo changed files: nothing to review.\n\n`);
     return { ok: true, cost: 0 };
   }
+  status.wait('reading files');
   // The files are listed once: the engine is given the same list.
   const source: Source = { ...target.source, listFiles: () => Promise.resolve(files) };
+  // Told before the first batch is sent, then as each batch ends. The scorer, when there is one, is asked after the last.
+  let sent = false;
   let ended = 0;
   const progress = (p: ReviewProgress): void => {
+    if (!sent) {
+      sent = true;
+      status.say(`${label}: sending ${p.batches} batch${p.batches === 1 ? '' : 'es'} to ${config.model.model}\n`);
+      status.wait('waiting on the model');
+    }
     if (p.ended <= ended) return;
     ended = p.ended;
-    print.err(`${label}: batch ${p.ended} of ${p.batches} done\n`);
+    status.say(`${label}: batch ${p.ended} of ${p.batches} done (${status.elapsed()})\n`);
+    if (p.ended === p.batches && config.scorer !== null) {
+      status.say(`${label}: scoring with ${config.scorer.model}\n`);
+      status.wait('waiting on the scorer');
+    }
   };
   const input = {
     pullRequest: info,
@@ -202,16 +218,18 @@ async function reviewOne(target: Target, config: DeploymentConfig, io: CliIo, pr
   try {
     result = await review(input, depsOf(config, io, source, progress));
   } catch (error) {
-    print.err(`${label}: the review failed (${codeOf(error)}).\n`);
+    status.say(`${label}: the review failed (${codeOf(error)}).\n`);
     return { ok: false, cost: 0 };
   }
+  // The spinner is erased before the review is printed: the two may share a terminal.
+  status.stop();
   const { body } = renderReview(result, { trigger: 'automatic', requestedBy: null, lineUrl: target.lineUrl, inline: false });
-  print.out(`# ${label}\n\n${body}\n\n`);
+  out(`# ${label}\n\n${body}\n\n`);
   if (result.status === 'failed') {
-    print.err(`${label}: the review failed (${result.failure?.stage ?? 'unknown'}: ${result.failure?.code ?? 'unknown'}).\n`);
+    status.say(`${label}: the review failed (${result.failure?.stage ?? 'unknown'}: ${result.failure?.code ?? 'unknown'}).\n`);
     return { ok: false, cost: result.usage.cost };
   }
-  print.err(`${label}: cost ${result.usage.cost.toFixed(4)}, models ${result.models.length === 0 ? 'none' : result.models.join(', ')}\n`);
+  status.say(`${label}: done in ${status.elapsed()}, cost ${result.usage.cost.toFixed(4)}, models ${result.models.length === 0 ? 'none' : result.models.join(', ')}\n`);
   return { ok: true, cost: result.usage.cost };
 }
 
@@ -248,12 +266,21 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     return 2;
   }
 
-  const print: Printer = { out, err };
   let failed = false;
   let total = 0;
   const done = (r: { ok: boolean; cost: number }): void => {
     failed ||= !r.ok;
     total += r.cost;
+  };
+  // One status for each target, its clock started as the target is first read, and stopped however the target ends.
+  const statusIo = { spinner: io.terminal && io.env.TERM !== 'dumb', every: io.every, clock: io.clock, write: err, control: io.err };
+  const track = async (label: string, run: (status: Status) => Promise<{ ok: boolean; cost: number }>): Promise<void> => {
+    const status = startStatus(label, statusIo);
+    try {
+      done(await run(status));
+    } finally {
+      status.stop();
+    }
   };
 
   if (command.kind === 'pulls') {
@@ -266,26 +293,27 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     const source = createGithubReadSource({ token, fetch: io.fetch });
     for (const ref of command.refs) {
       const label = `${ref.owner}/${ref.repo}#${ref.number}`;
-      let live;
-      try {
-        live = await read(ref);
-      } catch (error) {
-        err(`${label} could not be read (${codeOf(error)}).\n`);
-        failed = true;
-        continue;
-      }
-      if (live === null) {
-        err(`${label} was not found, or the token cannot read it.\n`);
-        failed = true;
-        continue;
-      }
-      if (live.state !== 'open') {
-        err(`${label} is ${live.state}: only open pull requests are reviewed.\n`);
-        failed = true;
-        continue;
-      }
-      const info = live.info;
-      done(await reviewOne({ label, info, source, lineUrl: (file, span) => githubLineUrl(info, file, span) }, config, io, print));
+      await track(label, async (status) => {
+        status.say(`${label}: reading the pull request\n`);
+        status.wait('reading the pull request');
+        let live;
+        try {
+          live = await read(ref);
+        } catch (error) {
+          status.say(`${label} could not be read (${codeOf(error)}).\n`);
+          return { ok: false, cost: 0 };
+        }
+        if (live === null) {
+          status.say(`${label} was not found, or the token cannot read it.\n`);
+          return { ok: false, cost: 0 };
+        }
+        if (live.state !== 'open') {
+          status.say(`${label} is ${live.state}: only open pull requests are reviewed.\n`);
+          return { ok: false, cost: 0 };
+        }
+        const info = live.info;
+        return reviewOne({ label, info, source, lineUrl: (file, span) => githubLineUrl(info, file, span) }, config, io, out, status);
+      });
     }
   } else {
     let branch: LocalBranch;
@@ -306,7 +334,11 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       return 1;
     }
     if (branch.uncommitted === true) err('Uncommitted changes are not reviewed: only what is committed up to HEAD is.\n');
-    done(await reviewOne({ label: `${branch.info.headBranch} against ${command.base}`, info: branch.info, source: branch.source, lineUrl: null }, config, io, print));
+    const label = `${branch.info.headBranch} against ${command.base}`;
+    await track(label, (status) => {
+      status.wait('reading files');
+      return reviewOne({ label, info: branch.info, source: branch.source, lineUrl: null }, config, io, out, status);
+    });
   }
 
   err(`Total cost: ${total.toFixed(4)}\n`);
@@ -321,6 +353,12 @@ if (import.meta.main) {
     fetch: globalThis.fetch,
     sleep: (ms) => new Promise((done) => { setTimeout(done, ms); }),
     clock: () => new Date(),
+    terminal: process.stderr.isTTY === true,   // undefined, not false, away from a terminal
+    every: (ms, tick) => {
+      const timer = setInterval(tick, ms);
+      timer.unref();   // a timer never keeps the command running
+      return () => { clearInterval(timer); };
+    },
     out: (text) => { process.stdout.write(text); },
     err: (text) => { process.stderr.write(text); },
   });

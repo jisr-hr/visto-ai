@@ -120,6 +120,7 @@ export function App({ api }: { api: Api }) {
       reviews: (query) => watch(api.reviews(query)),
       signOut: (csrf) => watch(api.signOut(csrf)),
       ways: () => watch(api.ways()),
+      guest: () => watch(api.guest()),
       passwordSignIn: (name, password, remember) => watch(api.passwordSignIn(name, password, remember)),
       firstPassword: (name, oneTimePassword, password, remember) => watch(api.firstPassword(name, oneTimePassword, password, remember)),
       changePassword: (csrf, current, password) => watch(api.changePassword(csrf, current, password)),

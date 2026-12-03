@@ -42,7 +42,7 @@ function fakeApi(over: Over = {}) {
     me: () => Promise.resolve(ME),
     activity: () => Promise.resolve({ now: NOW, places: { reviews: 2, withdrawals: 2 }, paused: null, jobs: [], withdrawals: [] }),
     reviews: () => Promise.resolve({ now: NOW, windowDays: 30, total: 0, reviews: [], next: null }),
-    signOut: nope, ways: nope, passwordSignIn: nope, firstPassword: nope, changePassword: nope, accounts: nope, makeAccount: nope, setRole: nope,
+    signOut: nope, ways: nope, guest: nope, passwordSignIn: nope, firstPassword: nope, changePassword: nope, accounts: nope, makeAccount: nope, setRole: nope,
     resetPassword: nope, removeAccount: nope,
     review: (run) => {
       calls.push(['review', run]);
@@ -788,4 +788,17 @@ test('the feedback shows its counts and the reasons people gave, and says when t
   await shown({});
   expect(within(card('Feedback')).getByText('No feedback on this review.')).toHaveClass('text-muted');
   expect(within(card('Feedback')).queryByText(/helpful/)).toBeNull();
+});
+
+test('a guest is not offered to ask a failed review again', async () => {
+  vi.useFakeTimers();
+  const FAILED = withApproval({ decision: 'failed', code: null, text: null }, null, { stage: 'model', code: 'timeout' });
+  const { api, named } = fakeApi({ ...FAILED });
+  api.me = () => Promise.resolve({ ...ME, name: 'Guest', kind: 'guest', role: 'viewer', csrf: '' });
+  const view = open(api);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(banner()).toBeInTheDocument();
+  expect(within(banner()).queryByRole('button', { name: 'Review again' })).toBeNull();
+  expect(named('reviewAgain')).toEqual([]);
+  view.unmount();
 });

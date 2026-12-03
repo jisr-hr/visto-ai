@@ -16,6 +16,8 @@ import { SECURITY_HEADERS, json, redirect } from './headers.ts';
 
 export const SESSION_COOKIE = '__Host-visto_session';
 export const STATE_COOKIE = '__Host-visto_oauth';
+/** A guest's cookie (`ui.guests`): it holds no secret, and only lets a person with no session read. */
+export const GUEST_COOKIE = '__Host-visto_guest';
 export const CSRF_HEADER = 'x-visto-csrf';
 export const SESSION_MS = 12 * 3_600_000;
 export const REMEMBER_MS = 30 * 24 * 3_600_000;   // a session the person asked to be kept signed in for
@@ -25,7 +27,7 @@ export const MAX_LIVE_STATES = 1000;
 export interface AuthDeps {
   db: Db;
   // Never the client id or secret, which only the adapter holds: the config's `ui` itself is refused by type.
-  ui: Pick<UiConfig, 'accounts' | 'teams' | 'publicUrl' | 'openSignIn'> & { clientId?: never; clientSecret?: never };
+  ui: Pick<UiConfig, 'accounts' | 'teams' | 'publicUrl' | 'openSignIn' | 'guests'> & { clientId?: never; clientSecret?: never };
   signIn: ForgeSignIn | null;   // null: GitHub sign-in off
   checks: Pick<ForgeChecks, 'isTeamMember'>;
   clock: () => Date; log: (entry: Record<string, unknown>) => void;
@@ -55,6 +57,9 @@ export function sessionCookie(id: string, remember: boolean): string {
   return `${SESSION_COOKIE}=${id}; Path=/; Max-Age=${sessionMs(remember) / 1000}; HttpOnly; Secure; SameSite=Strict`;
 }
 const SESSION_CLEARED = `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`;
+/** A guest's cookie lasts as long as a session not kept. */
+export const GUEST_SET = `${GUEST_COOKIE}=1; Path=/; Max-Age=${SESSION_MS / 1000}; HttpOnly; Secure; SameSite=Strict`;
+export const GUEST_CLEARED = `${GUEST_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`;
 
 export function hashOf(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -105,6 +110,11 @@ export function cookiesOf(header: string | undefined): Record<string, string> {
   return cookies;
 }
 
+/** Whether the request carries a guest's cookie: its own key, its value exactly `1`. */
+export function isGuest(cookies: Record<string, string>): boolean {
+  return own(cookies, GUEST_COOKIE) === '1';
+}
+
 export function csrfOk(session: Session, header: string | undefined): boolean {
   return header !== undefined && sameSecret(header, session.csrf);
 }
@@ -120,6 +130,8 @@ export function createAuth(deps: AuthDeps): Auth {
   const accounts = new Set(deps.ui.accounts.map((login) => login.toLowerCase()));
   const teams = deps.ui.teams;
   const open = deps.ui.openSignIn === true;
+  // With guests on, a sign-in and a sign-out also clear a guest's cookie, so neither leaves the browser in guest mode.
+  const guests = deps.ui.guests === true;
   let sweptAt: number | null = null;
 
   // Call 11: a login named in the file, else an active member of one of the teams. Every team is read at once; the first one
@@ -245,7 +257,10 @@ export function createAuth(deps: AuthDeps): Auth {
       if (deps.signIn === null) return json(404, { error: 'not_found' });
       const ending = await decide(deps.signIn, query, cookies);
       deps.log({ event: 'ui_signin', way: 'github', outcome: ending.outcome, reason: ending.reason });
-      if (ending.outcome === 'ok' && 'id' in ending) return redirect('/ui/', { 'set-cookie': [sessionCookie(ending.id, ending.remember), STATE_CLEARED] });
+      if (ending.outcome === 'ok' && 'id' in ending) {
+        const set = [sessionCookie(ending.id, ending.remember), STATE_CLEARED, ...(guests ? [GUEST_CLEARED] : [])];
+        return redirect('/ui/', { 'set-cookie': set });
+      }
       return redirect(`/ui/signin?error=${ending.outcome}`, { 'set-cookie': STATE_CLEARED });
     },
 
@@ -268,7 +283,7 @@ export function createAuth(deps: AuthDeps): Auth {
 
     async signOut(session) {
       await deleteSession(deps.db, session.idHash);
-      return { status: 204, headers: { 'set-cookie': SESSION_CLEARED, 'cache-control': 'no-store', ...SECURITY_HEADERS }, body: '' };
+      return { status: 204, headers: { 'set-cookie': guests ? [SESSION_CLEARED, GUEST_CLEARED] : SESSION_CLEARED, 'cache-control': 'no-store', ...SECURITY_HEADERS }, body: '' };
     },
   };
 }

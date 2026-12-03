@@ -51,6 +51,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['ways']);
       return over.ways ? over.ways() : Promise.resolve({ github: true });
     },
+    guest: () => {
+      calls.push(['guest']);
+      return over.guest ? over.guest() : Promise.resolve();
+    },
     accounts: () => {
       calls.push(['accounts']);
       return over.accounts ? over.accounts() : Promise.resolve({ now: NOW, accounts: [] });
@@ -271,6 +275,23 @@ test('any read answered 401 shows the sign-in page', async () => {
   expect(reads).toBe(2);
 });
 
+test("a guest's read answered 401, once guests are turned off, shows the sign-in page", async () => {
+  vi.useFakeTimers();
+  at('/ui/activity');
+  let reads = 0;
+  const { api } = fakeApi({
+    me: () => Promise.resolve({ ...ME, name: 'Guest', kind: 'guest', role: 'viewer', csrf: '' }),
+    activity: () => (++reads === 2 ? Promise.reject(new RequestFailed(401, 'signed_out')) : Promise.resolve(ACTIVITY)),
+  });
+  render(<App api={api} />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText('Not signed in')).toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => {});
+  expect(screen.getByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute('href', '/api/auth/start');
+  expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+});
+
 test('a 401 from any method of the API the pages are given shows the sign-in page', async () => {
   // Each method of the client, called as a page would, and the call the API under it records.
   const each: [keyof Api, (api: Api) => Promise<unknown>, unknown[]][] = [
@@ -279,6 +300,7 @@ test('a 401 from any method of the API the pages are given shows the sign-in pag
     ['reviews', (api) => api.reviews({ repo: 'acme/shop' }), ['reviews', { repo: 'acme/shop' }]],
     ['signOut', (api) => api.signOut(ME.csrf), ['signOut', ME.csrf]],
     ['ways', (api) => api.ways(), ['ways']],
+    ['guest', (api) => api.guest(), ['guest']],
     ['passwordSignIn', (api) => api.passwordSignIn('octo-admin', 'a long password of mine', true), ['passwordSignIn', 'octo-admin', 'a long password of mine', true]],
     [
       'firstPassword', (api) => api.firstPassword('octo-new', 'k7m2q9xh4wz8r3bt6pn5', 'a long password of mine', true),

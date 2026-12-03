@@ -93,3 +93,13 @@ test('the reads of the overview, repositories and memory ask their own paths, an
   ]);
   await expect(api.switchMemory('t', 7, true)).rejects.toEqual(new RequestFailed(403, 'forbidden'));
 });
+
+test('a guest comes in with a POST of its own, with no token and no body, answered 204', async () => {
+  const seen: [string, RequestInit | undefined][] = [];
+  const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push([String(input), init]);
+    return Promise.resolve(new Response(null, { status: 204 }));
+  }) as typeof fetch;
+  await expect(createApi(fetchFn).guest()).resolves.toBeUndefined();
+  expect(seen).toEqual([['/api/auth/guest', { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json' } }]]);
+});

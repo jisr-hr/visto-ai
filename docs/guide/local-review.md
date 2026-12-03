@@ -81,7 +81,19 @@ The review goes to standard output, so you can save it:
 visto-ai review --base origin/dev > review.md
 ```
 
-Progress goes to standard error: the number of changed files, each batch as it ends, each review's cost and the models that answered, and the total cost.
+Progress goes to standard error, one line for each step: reading the pull request, the number of changed files, the batches sent to the model, each batch as it ends, the scorer when there is one, and each review's time, cost and the models that answered; then the total cost.
+
+```text
+acme/shop#7: reading the pull request
+acme/shop#7: 14 changed files
+acme/shop#7: sending 3 batches to vendor/model-a
+acme/shop#7: batch 1 of 3 done (0:48)
+acme/shop#7: batch 3 of 3 done (2:10)
+acme/shop#7: done in 2:12, cost 0.0123, models vendor/model-a
+Total cost: 0.0123
+```
+
+In a terminal, a spinner under these lines names what the review is waiting on (reading files, the model or the scorer) and how long it has run. It is erased before the review is printed. Elsewhere, as in CI or when standard error is redirected, and with `TERM=dumb`, a line such as `acme/shop#7: still waiting on the model (1:30)` is added after 30 seconds with no other line instead.
 
 The exit code is `0` when every review completed, whatever it found, or there was nothing to review; `1` when a review failed or a target could not be read (the others still run); `2` for a mistake in the command, a missing config or token, or a folder that is not a repository.
 

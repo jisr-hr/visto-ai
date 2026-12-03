@@ -100,6 +100,35 @@ export function SignOutIcon() {
   );
 }
 
+/** Sign out's door, with the arrow going in: a guest's way to the sign-in page. */
+export function SignInIcon() {
+  return (
+    <Icon size={16}>
+      <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" />
+      <path d="M10 7l5 5-5 5" />
+      <path d="M15 12H4" />
+    </Icon>
+  );
+}
+
+/** The menu button's three lines, ours, shown on a narrow screen while the menu is closed. */
+export function MenuIcon(): ReactElement {
+  return (
+    <Icon size={16}>
+      <path d="M4 6h16M4 12h16M4 18h16" />
+    </Icon>
+  );
+}
+
+/** The menu button's cross, ours, shown while the menu is open. */
+export function CloseIcon(): ReactElement {
+  return (
+    <Icon size={16}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </Icon>
+  );
+}
+
 /** The mockup's alert circle (Review.dc.html, line 78), at the helper's size. */
 export function AlertIcon(): ReactElement {
   return (
