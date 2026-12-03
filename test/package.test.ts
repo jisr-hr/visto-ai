@@ -17,6 +17,7 @@ test('the package can be published, with one command and only what it needs', ()
   assert.deepEqual(pkg.bin, { 'visto-ai': 'dist/cli/main.js' });
   assert.deepEqual(pkg.files, ['dist/', 'contract/*.md', 'NOTICE']);
   assert.deepEqual(pkg.repository, { type: 'git', url: 'git+https://github.com/visto-ai/visto-ai.git' });
+  assert.equal(pkg.homepage, 'https://visto-ai.com');
   assert.match((pkg.scripts as Record<string, string>).prepack ?? '', /^npm run build$/);
 });
 
