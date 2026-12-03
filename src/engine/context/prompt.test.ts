@@ -13,6 +13,8 @@ import type { ExtensionContext } from './extensions.ts';
 import { memoryParts, PULL_REQUEST_MEMORY_RULES, REVERTED_LINE_RULES } from './memory.ts';
 import type { MemoryContext } from './memory.ts';
 import { LESSON_RULES, lessonsPart } from './lessons.ts';
+import { rulesPart } from './rules.ts';
+import type { RepoRule } from '../score/floors.ts';
 import type { LessonsContext } from './lessons.ts';
 import { submitReviewTool, submitToolFor } from '../model/submit-review.ts';
 import type { KeptScores } from '../score/history.ts';
@@ -465,4 +467,29 @@ test('a reverted line stands in the header message with its rule, and counts in 
     estimateTokens(`\n${part}`) - estimateTokens(`\n${memoryParts(without).pullRequest}`),
   );
   assert.ok(estimateTokens(`\n${part}`) > estimateTokens(`\n${memoryParts(without).pullRequest}`));
+});
+
+// Repository rules (plan Task 2).
+const repoRules: RepoRule[] = [
+  { id: 'R1', text: 'Every new endpoint checks the caller owns the cart.', paths: null, severity: 'minor' },
+  { id: 'R2', text: 'A migration that drops a column ships after a release that stops reading it.', paths: ['db/migrate'], severity: 'major' },
+];
+test('with no rules the messages and the fixed tokens are what they were', () => {
+  for (const base of [args, { ...args, memory }, { ...args, memory, extension: ext, lessons }]) {
+    assert.deepEqual(buildMessages({ ...base, rules: [] }), buildMessages(base));
+  }
+  assert.equal(fixedTokens('CONTRACT', pr, false, undefined, undefined, undefined, undefined, {}), fixedTokens('CONTRACT', pr));
+  assert.equal(fixedTokens('CONTRACT', pr, false, undefined, undefined, undefined, undefined, { rules: [] }), fixedTokens('CONTRACT', pr));
+  assert.equal(fixedTokens('CONTRACT', pr), 1525);
+});
+test('the rules stand in the header message after memory\'s part and before lessons and what the providers gave, the same in every batch, and count in the fixed tokens', () => {
+  const shown = buildMessages({ ...args, memory, extension: ext, lessons, rules: repoRules });
+  assert.equal(shown[2]!.content,
+    `${pullRequestHeader(pr, 3, 'tok')}\n${memoryParts(memory).pullRequest}\n${rulesPart(repoRules, 'tok')}\n${lessonsPart(lessons, 'tok')}\n${extensionPart(ext, 'tok')}`);
+  const second = buildMessages({ ...args, batchIndex: 1, memory, extension: ext, lessons, rules: repoRules });
+  assert.deepEqual(shown.slice(0, 3), second.slice(0, 3));
+  const extra = estimateTokens(`\n${rulesPart(repoRules, MEASURE_TOKEN)}`);
+  assert.ok(extra > 0);
+  assert.equal(fixedTokens('CONTRACT', pr, false, undefined, undefined, undefined, undefined, { rules: repoRules }) - fixedTokens('CONTRACT', pr), extra);
+  assert.equal(fixedTokens('CONTRACT', pr, true, 'Earlier.', ext, memory, lessons, { rules: repoRules }) - fixedTokens('CONTRACT', pr, true, 'Earlier.', ext, memory, lessons), extra);
 });
