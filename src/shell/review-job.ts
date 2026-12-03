@@ -919,7 +919,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
         const approval = approvalOf(settings);
         if (approval.mode !== 'on') return undefined;
         return {
-          rule: approval.threads, clearByReply: settings.gate.clearByReply, threshold: settings.scoreThreshold,
+          mode: 'on', rule: approval.threads, clearByReply: settings.gate.clearByReply, threshold: settings.scoreThreshold,
           // The newest review that could not be read stands for a record that cannot be: never approved.
           runs: newestUnread ? null : await orNull(() => listRuns(db, job.ref)),
           stored: await orNull(() => listComments(db, job.ref)),

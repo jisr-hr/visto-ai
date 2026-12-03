@@ -1,5 +1,5 @@
 import { authorRefusal } from '../approval/authors.ts';
-import type { ApprovalCode } from '../approval/rule.ts';
+import type { ApprovalCode, ShadowCode } from '../approval/rule.ts';
 import { liveRefusal, storedRefusal } from '../approval/rule.ts';
 import { approvalParagraph } from '../approval/text.ts';
 import { openForApproval } from '../approval/threads.ts';
@@ -19,8 +19,11 @@ import { isNoteText } from './posted.ts';
 export type PublishOutcome =
   | {
     kind: 'published'; reviewId: string; body: string; inlineDropped: boolean; notesDropped: boolean; adopted: boolean;
-    // A decision this publication made (code), or an adopted review GitHub holds as an approval (code null); absent: neither.
-    approval?: { approved: boolean; code: ApprovalCode | null; dismissed: boolean };
+    // A decision this publication made (code), or an adopted review GitHub holds as an approval (code null, no detail); absent: neither.
+    approval?: { approved: boolean; code: ApprovalCode | null; dismissed: boolean; detail?: DecisionDetail };
+    // In shadow, the decision this publication made and did not act on; never with `approval`. `rule`: 'on', 'off', the code of the
+    // read that failed; null when it was not read.
+    shadow?: { code: ShadowCode; rule: string | null; detail: DecisionDetail };
   }
   | { kind: 'moved'; head: string }          // the head or the base is not the one the review was computed for
   | { kind: 'closed' }
@@ -35,8 +38,13 @@ export interface PublishDeps {
   approvals?: ForgeApprovals;
 }
 
-/** What the decision on automatic approval is made from, besides the live reads. Given only when approval is on for the repository. */
+/** What a decision's sentence needs beyond its code, as it was at the decision. */
+export interface DecisionDetail { threshold: number; threads: ApprovalThreads; read: string | null }
+
+/** What the decision on automatic approval is made from, besides the live reads. Given only when approval is on or in shadow for the repository. */
 export interface ApprovalContext {
+  /** on: the decision is acted on; shadow: it is made and told, and the review is posted as with approval off. */
+  mode: 'on' | 'shadow';
   rule: ApprovalThreads; clearByReply: boolean; threshold: number;
   runs: StoredRun[] | null;                                      // every run of the pull request, this one included; null: could not be read
   stored: Array<StoredComment & { run: number }> | null;         // the app's stored comments; null: could not be read
@@ -49,17 +57,42 @@ export interface ApprovalContext {
   isTeamMember: (team: string, login: string) => Promise<boolean>;
 }
 
-/** A decision, with the short code of the read that failed when it names one. */
-interface Decision { code: ApprovalCode; detail?: string }
+/** A decision, with the short code of the read that failed when it names one. In shadow, the rule's state too: null when it was not read. */
+type Decision =
+  | { shadow: false; code: ApprovalCode; detail?: string }
+  | { shadow: true; code: ShadowCode; detail?: string; rule: string | null };
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
 
 /**
  * The decision on automatic approval at the moment of posting (6.4): each condition only when the ones before it held, so that a
  * read is made only when needed: the stored runs and comments, the live pull request, the author's teams, its threads, the base
- * branch's rule, and last the audit sample (6.5). What cannot be read, or told, is never approved.
+ * branch's rule, and last the audit sample (6.5). What cannot be read, or told, is never approved. In shadow (any mode but on) the
+ * same reads are made, the rule's state is kept and does not decide, and the audit is never drawn.
  */
 async function decide(deps: PublishDeps, ref: PullRequestRef, installation: string, run: StoredRun, info: PullRequestInfo, ctx: ApprovalContext): Promise<Decision> {
+  const shadow = ctx.mode !== 'on';
+  const failed = await refusal(deps, ref, installation, run, info, ctx);
+  if (failed !== null) return shadow ? { shadow, ...failed, rule: null } : { shadow, ...failed };
+  const rule = await ruleState(deps, ref, installation, info, ctx);
+  if (shadow) return { shadow, code: 'approved', rule };
+  if (rule === 'off') return { shadow, code: 'rule_off' };
+  if (rule !== 'on') return { shadow, code: 'rule_unreadable', detail: rule };
+
+  // 6. The audit sample, asked once and last: only an answer of exactly false approves; any other, or a throw, sends it to a person.
+  let drawn: unknown;
+  try {
+    drawn = ctx.drawn();
+  } catch {
+    return { shadow, code: 'audit_sample' };
+  }
+  return drawn === false ? { shadow, code: 'approved' } : { shadow, code: 'audit_sample' };
+}
+
+/** Conditions 1 to 9 of the decision, in order: the first that failed, with the short code of the read that failed when it names one; null when all held. */
+async function refusal(
+  deps: PublishDeps, ref: PullRequestRef, installation: string, run: StoredRun, info: PullRequestInfo, ctx: ApprovalContext,
+): Promise<{ code: ShadowCode; detail?: string } | null> {
   const runs = ctx.runs;
   const read = ctx.stored;
   // A list that is no list could not be read either.
@@ -90,27 +123,23 @@ async function decide(deps: PublishDeps, ref: PullRequestRef, installation: stri
   if (openForApproval({ threads, stored: comments, runs, run, rule: ctx.rule, author: info.author, clearByReply: ctx.clearByReply }) > 0) {
     return { code: 'open_thread' };
   }
+  return null;
+}
 
-  if (deps.approvals === undefined) return { code: 'rule_unreadable', detail: 'internal_error' };
+/** The base branch's rule (condition 10): 'on' when it dismisses stale approvals or requires the gate's check, 'off' when it keeps them, else the short code of the read that failed. */
+async function ruleState(deps: PublishDeps, ref: PullRequestRef, installation: string, info: PullRequestInfo, ctx: ApprovalContext): Promise<string> {
+  if (deps.approvals === undefined) return 'internal_error';
   let rule: unknown;
   try {
     // Where the gate enforces, a branch that requires its check also holds a new commit until the commit is reviewed.
     const check = ctx.enforcedCheck(info.baseBranch);
     rule = await deps.approvals.staleApprovals(ref, installation, info.baseBranch, check ?? undefined);
   } catch (error) {
-    return { code: 'rule_unreadable', detail: codeOf(error) };
+    return codeOf(error);
   }
   // Any answer but the three is no answer.
-  if (rule !== 'dismissed' && rule !== 'gated') return rule === 'kept' ? { code: 'rule_off' } : { code: 'rule_unreadable', detail: 'internal_error' };
-
-  // 6. The audit sample, asked once and last: only an answer of exactly false approves; any other, or a throw, sends it to a person.
-  let drawn: unknown;
-  try {
-    drawn = ctx.drawn();
-  } catch {
-    return { code: 'audit_sample' };
-  }
-  return drawn === false ? { code: 'approved' } : { code: 'audit_sample' };
+  if (rule === 'dismissed' || rule === 'gated') return 'on';
+  return rule === 'kept' ? 'off' : 'internal_error';
 }
 
 /** Publishes one recorded review, or says why not. Writes nothing to the database. Never rejects. */
@@ -122,7 +151,10 @@ export async function publishRun(deps: PublishDeps, args: {
   resumed: boolean;
   /** The run is too young to be posted by a later start: the git service may hold its review and not list it yet. */
   hold: boolean;
-  /** Present when approval is on for the repository: the review is then decided, posted as an approval or not, and says why. */
+  /**
+   * Present when approval is on or in shadow for the repository: the review is then decided. On, it is posted as an approval or not,
+   * and says why; in shadow, it is posted as with approval off, and the decision is only told.
+   */
   approval?: ApprovalContext;
   /** false: the run was recorded by another job, whose trigger and requester its text keeps; absent reads as true. */
   ownRun?: boolean;
@@ -178,9 +210,12 @@ export async function publishRun(deps: PublishDeps, args: {
     }
     if (args.hold) return { kind: 'unlisted' };
 
-    // 3. The decision, with approval on; the paragraph the body ends with says it.
+    // 3. The decision, with approval on; the paragraph the body ends with says it. In shadow it is held apart and the decision stays
+    // null, so that the review is posted as with approval off.
     const ctx = args.approval;
-    let decision: Decision | null = ctx === undefined ? null : await decide(deps, ref, installation, run, info, ctx);
+    const decided = ctx === undefined ? null : await decide(deps, ref, installation, run, info, ctx);
+    const shadowed = decided?.shadow === true ? decided : null;
+    let decision: { code: ApprovalCode; detail?: string } | null = decided?.shadow === false ? decided : null;
     /** The paragraph of the decision as it stands; none with approval off. */
     const paragraph = (): string | undefined => (ctx === undefined || decision === null ? undefined
       : approvalParagraph(decision.code, { head: run.headSha, threshold: ctx.threshold, rule: ctx.rule, ...(decision.detail === undefined ? {} : { code: decision.detail }) }));
@@ -199,8 +234,13 @@ export async function publishRun(deps: PublishDeps, args: {
         return fitBody(run.body, p);
       }
     };
-    const told = (): Pick<Extract<PublishOutcome, { kind: 'published' }>, 'approval'> =>
-      decision === null ? {} : { approval: { approved: decision.code === 'approved', code: decision.code, dismissed: false } };
+    /** The decision as the outcome tells it: in shadow apart, never as an approval. */
+    const told = (): Pick<Extract<PublishOutcome, { kind: 'published' }>, 'approval' | 'shadow'> => {
+      if (ctx === undefined) return {};
+      const detailOf = (read: string | undefined): DecisionDetail => ({ threshold: ctx.threshold, threads: ctx.rule, read: read ?? null });
+      if (shadowed !== null) return { shadow: { code: shadowed.code, rule: shadowed.rule, detail: detailOf(shadowed.detail) } };
+      return decision === null ? {} : { approval: { approved: decision.code === 'approved', code: decision.code, dismissed: false, detail: detailOf(decision.detail) } };
+    };
 
     // 4. The post: with every recorded comment, or the findings' alone for a review a later start publishes.
     let notesDropped = args.resumed && hadNotes;
