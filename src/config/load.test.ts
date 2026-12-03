@@ -1369,10 +1369,10 @@ test("the gate's branches read * as they do today", () => {
   assert.deepEqual(c.repositories.defaults.gate.branches, ['main', '*']);
 });
 
-test('instructionFiles defaults to five paths, an override replaces the list whole, and [] reads none', () => {
+test('instructionFiles defaults to five files and two directories, an override replaces the list whole, and [] reads none', () => {
   const unwritten = parseConfig(SERVICE_YAML, ENV);
   assert.deepEqual(repoConfigFor(unwritten, 'acme/shop').instructionFiles, [...DEFAULT_INSTRUCTION_FILES]);
-  assert.deepEqual([...DEFAULT_INSTRUCTION_FILES], ['AGENTS.md', 'CLAUDE.md', '.cursorrules', '.github/copilot-instructions.md', 'REVIEW.md']);
+  assert.deepEqual([...DEFAULT_INSTRUCTION_FILES], ['AGENTS.md', 'CLAUDE.md', '.cursorrules', '.github/copilot-instructions.md', 'REVIEW.md', '.cursor/rules', '.claude/rules']);
   const none = parseConfig(repos('  overrides:\n    acme/shop: { instructionFiles: [] }\n'), ENV);
   assert.deepEqual(repoConfigFor(none, 'acme/shop').instructionFiles, []);
   assert.deepEqual(repoConfigFor(none, 'acme/web').instructionFiles, [...DEFAULT_INSTRUCTION_FILES]);
@@ -1391,11 +1391,11 @@ test('an instruction file is refused unless it is a plain path from the root', (
     const entry = path.startsWith("'") || path.startsWith('"') ? path : `'${path}'`;
     assert.deepEqual(
       issuesOf(repos(`  defaults: { instructionFiles: [${entry}] }\n`)),
-      ['repositories.defaults.instructionFiles.0: must be a path from the repository root, such as AGENTS.md'],
+      ['repositories.defaults.instructionFiles.0: must be a path from the repository root, such as AGENTS.md or .cursor/rules'],
       path,
     );
   }
-  for (const path of ['.github/copilot-instructions.md', '.cursorrules', 'a'.repeat(200)]) {
+  for (const path of ['.github/copilot-instructions.md', '.cursorrules', '.cursor/rules', 'a'.repeat(200)]) {
     const c = parseConfig(repos(`  defaults: { instructionFiles: ['${path}'] }\n`), ENV);
     assert.deepEqual(repoConfigFor(c, 'acme/shop').instructionFiles, [path]);
   }
