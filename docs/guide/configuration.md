@@ -97,7 +97,7 @@ Saving a setting from the right-hand column restarts the service on its own (see
 A few things are decided at start, so a change saved in the UI takes full effect only at the next start:
 
 - **Merge gate.** A gate switched on in the UI holds each pull request from its next event. The start's sweep of checks, the `gate_bypass` alert, the app's permission check for the gate, and the asking for checks of waiting reviews when a pause begins, ends or changes reason all wait for the next start.
-- **Automatic approval.** Switched on in the UI, it is checked for the app's Administration read permission at the next start.
+- **Automatic approval.** Switched **on** in the UI, it is checked for the app's Administration read permission at the next start. A repository only in shadow is not checked.
 - **The model's key check.** The check at start, and at each upkeep after it, sends the headers and endpoint the service started with, and judges a key with no limit left by the models it started with, while reviews send the saved headers. A wrong header saved in the UI does not show in the check, and a saved header that fixes a wrong one does not lift a `model_error` pause the check raised, so reviews can stay paused until the next start.
 
 ### Exporting the settings
