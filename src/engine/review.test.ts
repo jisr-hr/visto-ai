@@ -4257,6 +4257,29 @@ test('the files stand in their own message after memory\'s repository message, t
   assert.deepEqual(instructionAudit(r), [['context', 'instruction_file_shown', 'AGENTS.md', 'whole']]);
 });
 
+test('a file for other paths than the review sends leaves the prompt as with none, and is recorded no_match', async () => {
+  const answerFor = { 'src/a.ts': answerOnA, 'src/b.ts': answerOnB };
+  const none = deps({ files: [fileA, fileB], answerFor });
+  onDefault(none, {});
+  await review(listing([], smallLimits), none);
+  const d = deps({ files: [fileA, fileB], answerFor });
+  onDefault(d, { 'AGENTS.md': '---\nglobs: "db/**, *.sql"\n---\nMigrations are reversible.' });
+  const r = await review(listing(['AGENTS.md'], smallLimits), d);
+  assert.deepEqual(d.model.requests, none.model.requests);
+  assert.deepEqual(r.dependencies.instructions, [{ path: 'AGENTS.md', status: 'skipped', code: 'no_match', chars: 26, shown: 0 }]);
+  assert.deepEqual(instructionAudit(r), [['context', 'instruction_file_skipped', 'AGENTS.md', 'no_match']]);
+});
+
+test('a file for some paths is shown when a file the review sends was renamed from one of them', async () => {
+  const renamed: ChangedFile = { ...fileAt('src/cart/new.ts'), previousPath: 'src/cart/old.ts', status: 'renamed' };
+  const d = deps({ files: [renamed], answers: [{ overview: 'src/cart/new.ts is fine.', findings: [], files: [] }] });
+  onDefault(d, { 'AGENTS.md': '---\npaths: [src/cart/old.ts]\n---\nThe cart keeps money in cents.' });
+  const r = await review(listing(['AGENTS.md']), d);
+  assert.equal(r.failure, null);
+  assert.equal(filesMessage(d.model.requests[0]!), instructionsPart([fileOf('AGENTS.md', 'The cart keeps money in cents.')], TOKEN));
+  assert.deepEqual(r.dependencies.instructions, [{ path: 'AGENTS.md', status: 'ok', code: 'ok', chars: 30, shown: 30 }]);
+});
+
 test('files are fitted last: the longest leading run that costs nothing is shown, the rest is no_room', async () => {
   const answer = memoryAnswer(twoLines);
   const agents = fileOf('AGENTS.md', 'Use pnpm.');

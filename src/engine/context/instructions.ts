@@ -1,9 +1,16 @@
-import type { AuditEntry, InstructionStatus, PullRequestInfo, Source } from '../types.ts';
+import { parse } from 'yaml';
+import type { AuditEntry, DefaultBranchEntry, InstructionStatus, PullRequestInfo, Source } from '../types.ts';
+import { matchesPattern, normalisePattern } from '../score/floors.ts';
+import { isInstructionPath } from './instruction-path.ts';
 import { cutText, stripControl, wrapData } from './untrusted.ts';
 
-// The most of one instruction file shown, and of all of them together.
-export const INSTRUCTION_FILE_CHARS = 8_000;
-export const INSTRUCTION_TOTAL_CHARS = 16_000;
+// The most of one instruction file shown, and of all of them together; the most files a review reads.
+export const INSTRUCTION_FILE_CHARS = 16_000;
+export const INSTRUCTION_TOTAL_CHARS = 24_000;
+export const INSTRUCTION_FILES_PER_REVIEW = 30;
+// A header's closing line starts within this many characters, and its patterns, once expanded, are at most this many.
+const HEADER_CHARS = 4_000;
+const HEADER_PATTERNS = 200;
 
 const SHORT_CODE = /^[a-z][a-z0-9_]{0,39}$/;
 
@@ -19,7 +26,8 @@ export const INSTRUCTION_FILES_TEXT = [
 /** One file to show: `text` is cleaned and cut, as shown; `chars` its cleaned length; `shown` the characters of it kept. */
 export interface InstructionFile { path: string; text: string; chars: number; shown: number }
 
-type Read = { text: string | null } | { failed: unknown };
+type Answer = DefaultBranchEntry | null;
+type Read = { answer: Answer } | { failed: unknown };
 
 const entry = (action: string, subject: string, reason: string): AuditEntry => ({ stage: 'context', action, subject, reason });
 
@@ -30,72 +38,242 @@ function keptBy(clean: string, limit: number): number {
   return last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit;
 }
 
-/** 4.6. Reads each path once, all at once, with `onlyFile`. Never rejects. `files`: the ones with something to show, in list order. */
-export async function readInstructions(
-  source: Source, pr: PullRequestInfo, paths: readonly string[],
-): Promise<{ files: InstructionFile[]; statuses: InstructionStatus[]; audit: AuditEntry[] }> {
-  // Each read is caught where it is made, so one failure never rejects the others or the review.
-  const reads = await Promise.all(paths.map(async (path): Promise<Read> => {
-    try {
-      return { text: await source.getDefaultBranchFile(pr, path, { onlyFile: true }) };
-    } catch (error) {
-      return { failed: error };
+// Each read is caught where it is made, so one failure never rejects the others or the review. An untyped reader's undefined is absent.
+async function readFile(source: Source, pr: PullRequestInfo, path: string): Promise<Read> {
+  try {
+    const text = await source.getDefaultBranchFile(pr, path, { onlyFile: true });
+    return { answer: text == null ? null : { kind: 'file', text } };
+  } catch (error) {
+    return { failed: error };
+  }
+}
+
+async function readEntry(source: Source, pr: PullRequestInfo, path: string): Promise<Read> {
+  if (source.getDefaultBranchEntry === undefined) return readFile(source, pr, path);
+  try {
+    return { answer: (await source.getDefaultBranchEntry(pr, path)) ?? null };
+  } catch (error) {
+    return { failed: error };
+  }
+}
+
+const asciiLower = (text: string): string => text.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+// A directory's files to read: its names ending .md or .mdc in code-unit order, as full paths that pass a configured path's test.
+function filesOf(directory: string, names: readonly string[]): { paths: string[]; refused: number } {
+  const paths: string[] = [];
+  let refused = 0;
+  for (const name of [...names].sort(byCodeUnit)) {
+    const lower = asciiLower(name);
+    if (!lower.endsWith('.md') && !lower.endsWith('.mdc')) continue;
+    const path = `${directory}/${name}`;
+    if (name.includes('/') || !isInstructionPath(path)) refused += 1;
+    else paths.push(path);
+  }
+  return { paths, refused };
+}
+
+/** A file's header: the YAML mapping between a first line `---` and a later line `---` that starts within 4,000 characters. */
+function headerOf(clean: string): { meta: Record<string, unknown>; body: string } | null {
+  if (!clean.startsWith('---\n')) return null;
+  let at = 4;
+  while (at < HEADER_CHARS) {
+    const end = clean.indexOf('\n', at);
+    const line = clean.slice(at, end < 0 ? clean.length : end);
+    if (line === '---') {
+      let meta: unknown;
+      try {
+        // The parser's own limit on aliases refuses an alias bomb; a header it refuses is no header.
+        meta = parse(clean.slice(4, at));
+      } catch {
+        return null;
+      }
+      if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return null;
+      return { meta: meta as Record<string, unknown>, body: end < 0 ? '' : clean.slice(end + 1).trim() };
     }
-  }));
+    if (end < 0) return null;
+    at = end + 1;
+  }
+  return null;
+}
+
+// One string of patterns split on the commas outside braces.
+function splitPatterns(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '{') depth += 1;
+    else if (c === '}') depth = Math.max(0, depth - 1);
+    else if (c === ',' && depth === 0) {
+      parts.push(text.slice(from, i));
+      from = i + 1;
+    }
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
+
+// Expands the first brace group with its alternatives, then the rest, into `out`; false once `out` holds more than the limit.
+// A brace with no partner stays, for normalisePattern to refuse.
+function expand(pattern: string, out: string[]): boolean {
+  const open = pattern.indexOf('{');
+  let close = -1;
+  const commas: number[] = [];
+  if (open >= 0) {
+    let depth = 0;
+    for (let i = open; i < pattern.length && close < 0; i += 1) {
+      const c = pattern[i];
+      if (c === '{') depth += 1;
+      else if (c === '}') {
+        depth -= 1;
+        if (depth === 0) close = i;
+      } else if (c === ',' && depth === 1) commas.push(i);
+    }
+  }
+  if (close < 0) {
+    out.push(pattern);
+    return out.length <= HEADER_PATTERNS;
+  }
+  const bounds = [open, ...commas, close];
+  for (let k = 0; k + 1 < bounds.length; k += 1) {
+    const alternative = pattern.slice(bounds[k]! + 1, bounds[k + 1]);
+    if (!expand(pattern.slice(0, open) + alternative + pattern.slice(close + 1), out)) return false;
+  }
+  return true;
+}
+
+const PATTERN_KEYS = ['globs', 'paths', 'applyTo'] as const;
+
+/** Which changes a header's file is for: every change, the patterns kept, or 'bad' when it names paths and keeps none or too many. */
+function scopeOf(meta: Record<string, unknown>): 'every' | 'bad' | string[] {
+  if (meta.alwaysApply === true) return 'every';
+  const written: string[] = [];
+  for (const key of PATTERN_KEYS) {
+    const value = Object.hasOwn(meta, key) ? meta[key] : undefined;
+    const items = typeof value === 'string' ? splitPatterns(value) : Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+    for (const item of items) {
+      if (item.trim() !== '') written.push(item.trim());
+      if (written.length > HEADER_PATTERNS) return 'bad';
+    }
+  }
+  if (written.length === 0) return 'every';
+  const expanded: string[] = [];
+  for (const item of written) if (!expand(item, expanded)) return 'bad';
+  const kept = new Set<string>();
+  for (const item of expanded) {
+    const trimmed = item.trim();
+    if (trimmed.includes('[') || trimmed.includes('\\') || trimmed.startsWith('!')) continue;
+    const pattern = normalisePattern(trimmed);
+    if (pattern !== null) kept.add(pattern);
+  }
+  return kept.size === 0 ? 'bad' : [...kept];
+}
+
+// After a header, every line that is not blank is `@` and a path: a file that only imports another.
+const isPointer = (body: string): boolean => {
+  const lines = body.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+  return lines.length > 0 && lines.every((l) => /^@\S+$/.test(l));
+};
+
+/**
+ * 4.6. Reads each listed path once, all at once: a file, or a directory's .md and .mdc files, which are then read, at most 30 files
+ * in all. Never rejects. `changed`: the path and old path of each file the review sends to the model. `files`: the ones with
+ * something to show, in list order; `statuses` in list order, a directory's files where it stood, then its own status.
+ */
+export async function readInstructions(
+  source: Source, pr: PullRequestInfo, entries: readonly string[], changed: readonly string[],
+): Promise<{ files: InstructionFile[]; statuses: InstructionStatus[]; audit: AuditEntry[] }> {
+  const reads = await Promise.all(entries.map((path) => readEntry(source, pr, path)));
+  // Files listed directly count first, then each directory's files in list order.
+  let room = INSTRUCTION_FILES_PER_REVIEW - reads.filter((r) => !('answer' in r) || r.answer?.kind === 'file').length;
+  const listings = reads.map((read, i) => {
+    if (!('answer' in read) || read.answer?.kind !== 'directory') return null;
+    const { paths, refused } = filesOf(entries[i]!, read.answer.files);
+    const taken = paths.slice(0, Math.max(0, room));
+    room -= taken.length;
+    return { paths: taken, refused, overCount: taken.length < paths.length, none: paths.length === 0 };
+  });
+  const inside = await Promise.all(listings.map((l) => Promise.all((l?.paths ?? []).map((path) => readFile(source, pr, path)))));
+
   const files: InstructionFile[] = [];
   const statuses: InstructionStatus[] = [];
   const audit: AuditEntry[] = [];
   let used = 0;
   const shownTexts = new Set<string>();
-  paths.forEach((path, i) => {
-    const read = reads[i]!;
+  const anyChanged = (patterns: readonly string[]): boolean => patterns.some((p) => changed.some((path) => matchesPattern(path, p)));
+
+  const take = (path: string, read: Read): void => {
     const left = (status: InstructionStatus['status'], code: string, chars = 0): void => {
       statuses.push({ path, status, code, chars, shown: 0 });
     };
+    const skipped = (code: string, chars = 0): void => {
+      left('skipped', code, chars);
+      audit.push(entry('instruction_file_skipped', path, code));
+    };
     if ('failed' in read) {
       const message = read.failed instanceof Error ? read.failed.message : '';
-      if (message === 'not_a_file') {
-        left('skipped', 'not_a_file');
-        audit.push(entry('instruction_file_skipped', path, 'not_a_file'));
-        return;
-      }
+      if (message === 'not_a_file') return skipped('not_a_file');
       const code = SHORT_CODE.test(message) ? message : 'source_error';
       left('error', code);
       audit.push(entry('instruction_file_failed', path, code));
       return;
     }
-    if (read.text == null) return;   // an untyped reader's undefined is absent too
-    if (read.text.includes('\u0000')) {
-      left('skipped', 'not_text');
-      audit.push(entry('instruction_file_skipped', path, 'not_text'));
-      return;
-    }
-    const stripped = stripControl(read.text);
+    if (read.answer === null) return;
+    // A directory met where a file was asked: not a file.
+    if (read.answer.kind !== 'file') return skipped('not_a_file');
+    const { text } = read.answer;
+    if (typeof text !== 'string') return;
+    if (text.includes('\u0000')) return skipped('not_text');
+    const stripped = stripControl(text);
     if (stripped.removed > 0) audit.push(entry('control_characters_stripped', path, String(stripped.removed)));
     const clean = stripped.text.trim();
-    if (clean === '') {
+    const header = headerOf(clean);
+    const body = header === null ? clean : header.body;
+    if (body === '') {
       left('empty', 'empty');
       audit.push(entry('instruction_file_skipped', path, 'empty'));
       return;
     }
+    if (isPointer(body)) return skipped('import_only', body.length);
+    const scope = header === null ? 'every' : scopeOf(header.meta);
+    if (scope === 'bad') return skipped('bad_patterns', body.length);
+    if (scope !== 'every' && !anyChanged(scope)) return skipped('no_match', body.length);
     // A second path to the same text, such as a CLAUDE.md that links to AGENTS.md, adds nothing.
-    if (shownTexts.has(clean)) {
-      left('skipped', 'same_text', clean.length);
-      audit.push(entry('instruction_file_skipped', path, 'same_text'));
-      return;
-    }
+    if (shownTexts.has(body)) return skipped('same_text', body.length);
     // A file of which the cut would keep nothing, because no room is left or the one character left would split a pair, is over the total.
     const allowance = Math.min(INSTRUCTION_FILE_CHARS, INSTRUCTION_TOTAL_CHARS - used);
-    const shown = allowance <= 0 ? 0 : keptBy(clean, allowance);
+    const shown = allowance <= 0 ? 0 : keptBy(body, allowance);
     if (shown === 0) {
-      left('skipped', 'over_total', clean.length);
+      left('skipped', 'over_total', body.length);
       audit.push(entry('instruction_file_cut', path, 'over_total'));
       return;
     }
     used += shown;
-    shownTexts.add(clean);
-    files.push({ path, text: cutText(clean, allowance), chars: clean.length, shown });
-    statuses.push({ path, status: 'ok', code: 'ok', chars: clean.length, shown });
+    shownTexts.add(body);
+    files.push({ path, text: cutText(body, allowance), chars: body.length, shown });
+    statuses.push({ path, status: 'ok', code: 'ok', chars: body.length, shown });
+  };
+
+  entries.forEach((path, i) => {
+    const listing = listings[i];
+    if (listing == null) {
+      take(path, reads[i]!);
+      return;
+    }
+    if (listing.refused > 0) audit.push(entry('instruction_names_refused', path, String(listing.refused)));
+    if (listing.none) {
+      statuses.push({ path, status: 'empty', code: 'no_files', chars: 0, shown: 0 });
+      audit.push(entry('instruction_file_skipped', path, 'no_files'));
+      return;
+    }
+    listing.paths.forEach((file, j) => { take(file, inside[i]![j]!); });
+    if (listing.overCount) {
+      statuses.push({ path, status: 'skipped', code: 'over_count', chars: 0, shown: 0 });
+      audit.push(entry('instruction_file_skipped', path, 'over_count'));
+    }
   });
   return { files, statuses, audit };
 }

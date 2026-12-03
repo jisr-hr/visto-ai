@@ -644,9 +644,11 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
     }
     // The instruction files are read once, from the default branch, only when a file is sent to the model (4.6). The read
     // never rejects and is made past the guard: a file that cannot be read is left out, and is never a source error of the review.
+    // A file whose header names paths is for the path or the old path of a file sent to the model.
     const listed = input.repoConfig.instructionFiles ?? [];
-    const read = listed.length > 0 && plan.send.some((c) => c.plan.kind === 'model' || c.plan.kind === 'model_whole')
-      ? await readInstructions(deps.source, pr, listed)
+    const toModel = plan.send.filter((c) => c.plan.kind === 'model' || c.plan.kind === 'model_whole');
+    const read = listed.length > 0 && toModel.length > 0
+      ? await readInstructions(deps.source, pr, listed, toModel.flatMap((c) => (c.file.previousPath === null ? [c.file.path] : [c.file.path, c.file.previousPath])))
       : { files: [], statuses: [], audit: [] };
     // Until the fit decides, a file read and kept is recorded as not shown: a review that fails before the fit showed none.
     if (read.statuses.length > 0) {

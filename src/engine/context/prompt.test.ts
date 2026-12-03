@@ -14,7 +14,7 @@ import { memoryParts, PULL_REQUEST_MEMORY_RULES, REVERTED_LINE_RULES } from './m
 import type { MemoryContext } from './memory.ts';
 import { LESSON_RULES, lessonsPart } from './lessons.ts';
 import { rulesPart } from './rules.ts';
-import { instructionsPart } from './instructions.ts';
+import { INSTRUCTION_FILE_CHARS, INSTRUCTION_TOTAL_CHARS, instructionsPart } from './instructions.ts';
 import type { InstructionFile } from './instructions.ts';
 import type { RepoRule } from '../score/floors.ts';
 import type { LessonsContext } from './lessons.ts';
@@ -532,4 +532,13 @@ test('the instruction files stand in a message of their own after memory\'s repo
       fixedTokens('CONTRACT', pr, true, 'Earlier.', ext, memory, lessons, { rules: repoRules }),
     extra,
   );
+});
+
+test('a full set of instruction files, 24,000 characters in two cut files, costs 8,548 tokens a call', () => {
+  const full: InstructionFile[] = [
+    { path: 'AGENTS.md', text: `${'a'.repeat(INSTRUCTION_FILE_CHARS)} [cut]`, chars: 20_000, shown: INSTRUCTION_FILE_CHARS },
+    { path: 'CLAUDE.md', text: `${'b'.repeat(INSTRUCTION_TOTAL_CHARS - INSTRUCTION_FILE_CHARS)} [cut]`, chars: 20_000, shown: 8_000 },
+  ];
+  assert.deepEqual([INSTRUCTION_FILE_CHARS, INSTRUCTION_TOTAL_CHARS], [16_000, 24_000]);
+  assert.equal(fixedTokens('CONTRACT', pr, false, undefined, undefined, undefined, undefined, { instructions: full }) - fixedTokens('CONTRACT', pr), 8_548);
 });

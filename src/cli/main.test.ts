@@ -467,16 +467,13 @@ test("a local review is shown the base tip's rules and instruction files, not th
     assert.doesNotMatch(rules[0]!, /branch own name/);
     assert.match(files[0]!, /Base tip guidance: keep exports small\./);
     assert.doesNotMatch(files[0]!, /Branch guidance/);
-    // a directory is not a file: the read fails, the review goes on
-    assert.doesNotMatch(files[0]!, /A directory where a file could stand/);
-    // the same local source, asked for the two files: the directory is recorded as an error, the file as ok
+    // a listed path that is a directory gives the .md files directly inside it
+    assert.match(files[0]!, /A directory where a file could stand\./);
+    // the same local source, asked for the two paths: the directory's file stands where the directory stood
     const branch = await openLocalBranch({ cwd: r.dir, base: 'main', head: 'HEAD', env: r.env });
-    const read = await readInstructions(branch.source, branch.info, ['REVIEW.md', 'AGENTS.md']);
-    assert.deepEqual(read.statuses, [
-      { path: 'REVIEW.md', status: 'error', code: 'team_file_unreadable', chars: 0, shown: 0 },
-      { path: 'AGENTS.md', status: 'ok', code: 'ok', chars: read.statuses[1]!.chars, shown: read.statuses[1]!.shown },
-    ]);
-    assert.ok(read.audit.some((a) => a.action === 'instruction_file_failed' && a.subject === 'REVIEW.md' && a.reason === 'team_file_unreadable'));
+    const read = await readInstructions(branch.source, branch.info, ['REVIEW.md', 'AGENTS.md'], ['src/a.ts']);
+    assert.deepEqual(read.statuses.map((x) => [x.path, x.status, x.code]), [['REVIEW.md/notes.md', 'ok', 'ok'], ['AGENTS.md', 'ok', 'ok']]);
+    assert.deepEqual(read.audit, []);
   } finally {
     h.done();
     r.done();
