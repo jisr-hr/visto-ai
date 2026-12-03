@@ -391,12 +391,13 @@ test('a review is run on the live pull request, recorded with what would be post
 });
 test('the review is given the repository\'s instruction files, a fork\'s too', async () => {
   const settings: RepoSettings = { ...SETTINGS, instructionFiles: ['AGENTS.md'] };
-  // The job reads no origin: a pull request from a fork gets the same input as the repository's own.
-  for (const pullRequest of [41, 42]) {
-    const h = await harness({ pullRequest, settings });
-    await runReviewJob(h.job, h.deps);
-    assert.deepEqual(h.inputs.map((i) => i.repoConfig), [{ primaryBranches: ['main'], scoreThreshold: 70, instructionFiles: ['AGENTS.md'] }]);
-  }
+  const expected = { primaryBranches: ['main'], scoreThreshold: 70, instructionFiles: ['AGENTS.md'] };
+  const own = await harness({ pullRequest: 41, settings });
+  await runReviewJob(own.job, own.deps);
+  assert.deepEqual([own.inputs.length, own.inputs[0]!.pullRequest.fromFork, own.inputs[0]!.repoConfig], [1, undefined, expected]);
+  const fork = await harness({ pullRequest: 42, settings, live: { ...LIVE, info: { ...LIVE.info, fromFork: true } } });
+  await runReviewJob(fork.job, fork.deps);
+  assert.deepEqual([fork.inputs.length, fork.inputs[0]!.pullRequest.fromFork, fork.inputs[0]!.repoConfig], [1, true, expected]);
   const plain = await harness({ pullRequest: 43 });
   await runReviewJob(plain.job, plain.deps);
   assert.equal('instructionFiles' in plain.inputs[0]!.repoConfig, false);
