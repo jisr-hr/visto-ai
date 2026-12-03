@@ -85,7 +85,9 @@ The model checks each file a rule is for against it and reports a finding only w
 Rule R2: this migration drops `legacy_id` while the previous release still reads it.
 ```
 
-The service enforces the rule's severity as a floor: a finding that names a shown rule is raised to the rule's severity when it is lower, and never lowered. A finding that names a rule the review did not show is left as it is. Like any finding, a `major` or `blocker` one stops [automatic approval](automatic-approval.md) and counts as open in the [merge gate](merge-gate.md).
+A finding names a rule when its text starts with the rule's id and a colon (`Rule R2:`). The service also reads that prefix after leading spaces, in bold, italics or a code span (`**Rule R2:**`), with a space before the colon, and naming several rules separated by commas or `and` (`Rule R1, R2:`, `Rules R1 and R2:`). The prefix must start the text: `See Rule R2:` names no rule, and neither does `rule R2:` or `Rule R02:`.
+
+The service enforces the rule's severity as a floor: a finding that names a shown rule is raised to the rule's severity when it is lower, and never lowered. A finding that names several rules is raised to the highest severity among the named rules the review showed. A rule the review did not show changes nothing. Like any finding, a `major` or `blocker` one stops [automatic approval](automatic-approval.md) and counts as open in the [merge gate](merge-gate.md).
 
 ### What a rule cannot do
 
@@ -100,7 +102,7 @@ A rule only adds findings. No setting, such as the approval mode, is read from i
 - A new rule reaches a file an earlier review covered only in a full review, not in an incremental one.
 - Kept and reused scores are not touched by rules or instruction files.
 - The service enforces the severity floor of a rule and keeps rules and files out of floors, kept and reused scores, settings and what a second scorer is asked. Which findings the model reports, and that it does not lower a score because of a rule or a file, rest on the texts it is given, as with a description.
-- Rules count against the file's 20,000 characters and against `limits.inputTokensPerCall` in every call.
+- Rules count against the file's 20,000 characters and against `limits.inputTokensPerCall` in every call. The rules' sentences and patterns together, as read once YAML anchors and aliases are expanded, also hold at most 20,000 characters, or the file is `bad_rules`.
 - A release older than the one that added `rules` reads the key as `unknown_key` and sends every file to a person. Upgrade the service and the CLI before committing the key.
 
 ## Instruction files
@@ -116,7 +118,7 @@ repositories:
       instructionFiles: []
 ```
 
-The default is those five paths, in that order, so after an upgrade a repository that holds any of them has them shown with no setting changed: up to about 5,900 tokens more in each call of a review, as the service counts them against `limits.inputTokensPerCall`. `[]` reads none and turns that off. An override's list replaces the defaults whole. A list holds at most 10 paths, each a path from the repository root of 1 to 200 characters: no leading slash, no backslash, no control character, no empty, `.` or `..` segment (so not `./AGENTS.md`), no `*`, `?` or `[`, and not a secret file's name; none repeats another ignoring case.
+The default is those five paths, in that order, so after an upgrade a repository that holds any of them has them shown with no setting changed: up to about 5,900 tokens more in each call of a review, as the service counts them against `limits.inputTokensPerCall`. `[]` reads none and turns that off. An override's list replaces the defaults whole. A list holds at most 10 paths, each a path from the repository root of 1 to 200 characters: no leading slash, no backslash, no control character, no invisible or direction-changing character, no space at its start or end, no empty, `.` or `..` segment (so not `./AGENTS.md`), no `*`, `?`, `[`, `<`, `>` or backtick, and not a secret file's name; none repeats another ignoring case.
 
 - **Where it reads.** From the repository's default branch, at exactly the listed paths, one read per path and only when the review sends a file to the model. A pull request's own edit to one of them is reviewed as any change, but the review is shown the default branch's version. A file of the same name in another folder, or one a listed file links to, is not read unless it is listed.
 - **What it leaves out.** A path that is not there is not recorded. A path that is a directory is left out with `not_a_file` on GitHub; in a local review of a branch the read fails with `team_file_unreadable` and shows as Failed. A file that is not text is left out with `not_text`, and one that is empty once cleaned with `empty`. A file whose cleaned text is the same as that of an earlier file that is shown, such as a `CLAUDE.md` that links to `AGENTS.md`, is left out with `same_text` and uses none of the 16,000.

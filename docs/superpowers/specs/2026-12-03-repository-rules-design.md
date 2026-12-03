@@ -46,13 +46,13 @@ rules:
 A rule is a sentence, or a mapping with `rule` (the sentence, required), `paths` and `severity` (both optional).
 
 - **Sentence.** Trimmed, then 10 to 500 characters, one line, with no character `stripControl` would remove and no default-ignorable code point (the check `lessonText` already makes).
-- **`paths`.** 1 to 20 patterns in `human_review`'s syntax, normalised by the same function, also refusing a backtick (a pattern is shown in a code span), a line feed, and any character `stripControl` would remove. Without `paths`, a rule is for every file.
+- **`paths`.** 1 to 20 patterns in `human_review`'s syntax, normalised by the same function, also refusing a backtick (a pattern is shown in a code span), a line feed, any character `stripControl` would remove and any default-ignorable code point, as a sentence does. Without `paths`, a rule is for every file.
 - **`severity`.** `minor`, `major` or `blocker`; absent is `minor`.
 - **List.** At most 30 rules. Absent, null or empty means none.
 
 A rule's id is `R` and its place in the list from 1: the third rule is `R3` whether or not the first two are shown.
 
-**A bad value makes the file unusable, as any bad value does today.** The parser returns the new code `bad_rules` when `rules` is not a list, holds more than 30 entries, or holds an entry that is neither a sentence nor a mapping, whose sentence is refused, whose mapping has another key, whose `paths` is empty, over 20 or holds a refused pattern (a backtick, a line feed or a hidden character included), or whose `severity` is unknown. Then, as for `bad_patterns`, every file scores 100% with source `team_file_invalid`, the review names the code, and no rule is shown. `unknown_key` now means a key other than `human_review` and `rules`. The file's 20,000-character limit is unchanged and bounds what rules cost.
+**A bad value makes the file unusable, as any bad value does today.** The parser returns the new code `bad_rules` when `rules` is not a list, holds more than 30 entries, or holds an entry that is neither a sentence nor a mapping, whose sentence is refused, whose mapping has another key, whose `paths` is empty, over 20 or holds a refused pattern (a backtick, a line feed or a hidden character included), or whose `severity` is unknown. Then, as for `bad_patterns`, every file scores 100% with source `team_file_invalid`, the review names the code, and no rule is shown. `unknown_key` now means a key other than `human_review` and `rules`. The file's 20,000-character limit is unchanged. Because YAML anchors and aliases expand after the raw text is measured, the parser also sums the rules' trimmed sentences and their patterns as parsed, after aliases; a sum over 20,000 is `bad_rules`. Together the two bound what rules cost.
 
 ### 4.2 Which rules a review shows
 
@@ -89,7 +89,7 @@ A rule without `paths` reads `Rule R1, severity minor, for every file:`.
 
 A rule adds findings and nothing else; `submit_review` does not change.
 
-**Severity is a floor the engine enforces.** After an answer is checked, a finding whose body starts with `Rule R<n>:` naming a rule this review showed is raised to the rule's severity when lower, never lowered; the audit records `rule_severity_raised`. A body naming an id not shown is left as it is, with `rule_unknown` in the audit. A rule finding passes every check any finding passes.
+**Severity is a floor the engine enforces.** After an answer is checked, a finding whose body starts with `Rule R<n>:` naming a rule this review showed is raised to the rule's severity when lower, never lowered. The prefix is read after leading spaces or tabs, inside emphasis marks (`*`, `_`) or backticks, with spaces before the colon, and with several ids separated by commas or `and` (`Rule R1, R2:`, `Rules R1 and R2:`); it must still start the body, `R` is a capital and an id is never zero-padded. Each id not shown gets one `rule_unknown` in the audit. The finding is raised to the highest severity among the shown ids it names, when that is above its own, with one `rule_severity_raised` naming the id whose severity was applied. A body naming only ids not shown is left as it is. A rule finding passes every check any finding passes.
 
 A `major` or `blocker` rule finding therefore stops automatic approval (`blocking_finding`) and counts as open in the merge gate, through the existing conditions. The posted comment reads `**[major]**`, then the body `Rule R2: ...`; the guide says `R2` is the second entry under `rules`.
 
@@ -107,7 +107,7 @@ repositories:
 ```
 
 - **Default.** The five paths above, in that order. `[]` turns reading off. An override's list replaces the defaults' whole.
-- **Validation**, in the config schema, so the file, the UI and the CLI refuse alike: at most 10 entries; each a path from the repository root of 1 to 200 characters, with no leading slash, backslash, control character, empty, `.` or `..` segment, and none of `*`, `?`, `[`; not a secret name (`isSecretPath`); no entry repeated ignoring case, as `autoApproveAuthors` refuses. Messages: `must be a path from the repository root, such as AGENTS.md` and `must not repeat an entry`.
+- **Validation**, in the config schema, so the file, the UI and the CLI refuse alike: at most 10 entries; each a path from the repository root of 1 to 200 characters, with no leading slash, backslash, control character, character `stripControl` would remove, default-ignorable code point, space at either end, empty, `.` or `..` segment, and none of `*`, `?`, `[`, `<`, `>` and the backtick, so that the path read, the label the model is shown and the card's row agree; not a secret name (`isSecretPath`); no entry repeated ignoring case, as `autoApproveAuthors` refuses. Messages: `must be a path from the repository root, such as AGENTS.md` and `must not repeat an entry`.
 - **Plumbing.** `RepoSettings` and, through `repoConfigFor`, the engine's `RepoConfig` gain it (`instructionFiles?: string[]`, absent reads none); `editable.ts` lists it after `newHead`. A saved change applies to the next review.
 - **Settings.** A row in a repository pane's Review box, after "A new commit is reviewed", drawn with the existing `List`, add label `Add a file`, empty label `None`. Label **Instruction files**. Help: "Read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. Up to 8,000 characters of each and 16,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none."
 
@@ -115,7 +115,7 @@ repositories:
 
 - **When and where.** Once per review, after `.visto-ai.yml`, only when the review plans to send a file, in parallel, through `getDefaultBranchFile`, at exactly the listed path.
 - **Absent.** `null` means no file. It is not recorded.
-- **Not a file.** On GitHub, a listed path that is a directory is left out with `not_a_file` and never shown. The local reader already throws `team_file_unreadable` for anything that is not a blob, and keeps doing so (see Failures). `.visto-ai.yml`'s handling does not change.
+- **Not a file.** On GitHub, a listed path that is a directory is left out with `not_a_file` and never shown. The read asks with `onlyFile`, and every answer under exactly `application/json` is `not_a_file`, whatever its body: a file's bytes always come under `application/vnd.github.raw+json`. The local reader already throws `team_file_unreadable` for anything that is not a blob, and keeps doing so (see Failures). `.visto-ai.yml`'s handling does not change.
 - **Not text.** GitHub's default-branch reader returns text whatever the bytes, so a text holding NUL is left out with `not_text`.
 - **Cleaned.** `stripControl`, then trimmed; removals counted as `control_characters_stripped`, subject the path. Empty afterwards: left out with `empty`.
 - **Same text.** A file whose cleaned text equals that of an earlier file that is shown, such as a `CLAUDE.md` that links to `AGENTS.md`, is left out with `same_text` and uses none of the 16,000.
@@ -126,7 +126,7 @@ repositories:
 
 ### 4.7 Files in the prompt
 
-Files are optional context, shown only when they cost the changed files nothing, by the rule memory, lessons and extension text follow. They are fitted **last**, after memory, lessons, extension text and the MCP tools, each of which keeps the room it has today. The longest leading run of the list that fits is shown; each file after it is left out with `over_call_budget`. At most about 5,400 tokens a call.
+Files are optional context, shown only when they cost the changed files nothing, by the rule memory, lessons and extension text follow. They are fitted **last**, after memory, lessons, extension text and the MCP tools, each of which keeps the room it has today. The longest leading run of the list that fits is shown; each file after it is left out with `over_call_budget`. At most about 5,900 tokens a call: the service counts a token as three characters, and two files of 8,000 characters with the fixed text and the markers count 5,881.
 
 They stand in a user message of their own, after memory's repository message when there is one and before the pull request's message. Memory's message keeps no token, so its prefix stays stable across reviews; the files' message is the same in every call of one review. Each file is `wrapData('file <path>', text, token)`, under a text in the code pinned by the contract's test. Proposed wording:
 
@@ -146,7 +146,7 @@ instructions?: Array<{ path: string; status: 'ok' | 'empty' | 'skipped' | 'error
 ```
 
 - `rules`, when the file is usable and holds a rule: `ok`/`ok`; `empty`/`no_match` when none is for a file of 4.2; `skipped`/`no_model_call`. `written` is how many the file holds.
-- `instructions`, one entry per listed file that exists, in list order: `ok`/`ok`; `empty`/`empty`; `skipped` with `not_a_file`, `not_text`, `same_text`, `over_total`, `no_room` or `no_model_call`; `error` with the read's code. `chars` is its cleaned length, `shown` the characters shown.
+- `instructions`, one entry per listed file that exists, in list order: `ok`/`ok`; `empty`/`empty`; `skipped` with `not_a_file`, `not_text`, `same_text`, `over_total`, `no_room` or `no_model_call`; `error` with the read's code. `chars` is its cleaned length, `shown` the characters shown. Until the fit decides, a file read and kept is recorded `skipped`/`no_model_call` with `shown` 0, so a review that fails between the read and the fit records no file as shown.
 
 Audit entries (`stage: 'context'`): `rule_shown` (subject the id, reason `every_file` or `path`), `rule_severity_raised` (reason the new severity), `rule_unknown`; `instruction_file_shown` (subject the path, reason `whole` or `cut`), `instruction_file_cut` (`over_call_budget`, `over_total`), `instruction_file_skipped` (`not_a_file`, `empty`, `not_text`, `same_text`), `instruction_file_failed` (the read's code). `team_file_invalid` gains the reason `bad_rules`.
 
@@ -211,7 +211,7 @@ The "Dependencies on this review" card gains two kinds after lessons, read from 
 
 ## 7. The writer's calls, for the owner to check
 
-Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this design; 13 to 27 while writing it; 28 to 32 answer a builder's questions; 33 answers the plan's review; 34 answers the whole-branch review.
+Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this design; 13 to 27 while writing it; 28 to 32 answer a builder's questions; 33 answers the plan's review; 34 to 37 answer the whole-branch review.
 
 1. **Rules in `.visto-ai.yml`, from the default branch; none in the UI or the deployment config.** The file already holds the team's protection and a change to it always goes to a person. Cost: a rule needs a merge.
 2. **Sentence or `{rule, paths, severity}`, 30 rules, 10 to 500 characters, 20 patterns; a bad value is `bad_rules`.** One behaviour for a bad file. Cost: a typo sends every file to a person until fixed.
@@ -247,6 +247,9 @@ Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this
 32. **Rule ids stay places in the list; nothing is built for threads.** Ids that follow a rule would need a stored identity. Cost: an earlier thread's `R2` may name another rule after an edit; the guide tells teams to add rules at the end.
 33. **A rule's pattern holding a line feed or a hidden character is refused, as a backtick is, and the file is `bad_rules`.** The pattern is shown in the rule's line, outside the data markers. Cost: none known.
 34. **A file whose cleaned text equals that of an earlier shown file is left out with `same_text`.** A `CLAUDE.md` that links to `AGENTS.md` is common, GitHub answers a link with its target's content, and the same text shown twice would take the room of later files. Cost: two different paths that hold the same text are shown once, under the first path's label.
+35. **The rules' sentences and patterns, as parsed after YAML aliases, hold at most 20,000 characters, or the file is `bad_rules`.** The raw text's limit is checked before aliases expand, so a short file could fill every call with about 139,000 characters. Cost: none known; a file without aliases can never reach the sum.
+36. **The severity floor reads the prefix in emphasis, in backticks, after leading spaces, with spaces before the colon, and with several ids.** Models often bold a prefix, and an exact match then skipped the floor without an audit entry. Cost: a finding that names several rules takes the highest shown severity among them, so a mention of a stricter rule in the prefix raises it.
+37. **An instruction path with a hidden or default-ignorable character, a space at either end, `<`, `>` or a backtick is refused.** The path read, the label the model is shown and the card's row must agree. Cost: a repository whose file name holds one of these cannot list it.
 
 ## 8. Left to the builder
 
