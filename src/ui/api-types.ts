@@ -154,7 +154,7 @@ export interface Quality {
   rows: QualityRow[]; stepped: SteppedBlock[];
   reverts: { merged: number; approved: number }; audits: { drawn: number; needed: number };
   feedback: { helpful: number; notHelpful: number; reasons: Array<{ reason: string; count: number }> };
-  approval?: ApprovalCard;   // modes shadow and on; mode off only while the window holds a shadow decision
+  approval?: ApprovalCard;   // modes shadow and on; mode off only while the window holds a shadow decision; none for a repository with no pull request stored
 }
 export type QualityState = 'ready' | 'computing' | 'failed';
 /** `quality` only when `state` is ready. `approval`: the mode in force, present exactly when `quality.approval` is. */

@@ -10,7 +10,7 @@ import { isShortCode } from '../shell/codes.ts';
 import { commented, labelledRuns, steppedIn } from './approval-card.ts';
 import type { LabelledRun } from './approval-card.ts';
 import {
-  QUALITY_COMMENTS, QUALITY_DEADLINE_MS, QUALITY_GROUP, QUALITY_GROUP_BYTES, QUALITY_PULLS, QUALITY_RESULT_BYTES, QUALITY_RUN_ROWS, QUALITY_RUNS,
+  QUALITY_COMMENTS, QUALITY_DEADLINE_MS, QUALITY_GROUP, QUALITY_GROUP_BYTES, QUALITY_PULLS, QUALITY_RESULT_BYTES, QUALITY_RUN_ROWS, QUALITY_RUNS, STOPPED,
   measurePulls,
 } from './quality.ts';
 import type { ClosedPull, QualityBounds } from './quality.ts';
@@ -28,8 +28,6 @@ const HEAD = /^[0-9a-fA-F]{7,64}$/;
 const VERSION = /^[0-9A-Za-z.+-]{1,50}$/;
 const STATES: ReadonlySet<string> = new Set(['open', 'merged', 'closed']);
 const DISMISSED_BY: ReadonlySet<string> = new Set(['app', 'git_service']);
-/** What a statement asked for after the service's stop rejects with. */
-const STOPPED = 'stopped';
 
 /** UTC dates, both included; null: every decision. */
 export type ExportRange = { from: string; to: string } | null;

@@ -19,7 +19,7 @@ import type { Counts } from '../eval/backtest/metrics.ts';
 import { blockKey, countedComments, liveCases, storedScores } from '../eval/live/labels.ts';
 import type { LiveCases, LiveComment, LiveFile, LivePull, LiveRun } from '../eval/live/labels.ts';
 import { codeOf, isShortCode } from '../shell/codes.ts';
-import { approvalCard, labelledRuns } from './approval-card.ts';
+import { approvalCard, approves, labelledRuns } from './approval-card.ts';
 import type { CardInput, LabelledRun } from './approval-card.ts';
 import type {
   ApprovalCard, ApprovalMode, ApprovalShort, Measure, Quality, QualityAnswer, QualityRow, QualityWindow, Repositories, SteppedBlock,
@@ -74,8 +74,8 @@ export interface QualityCache {
 }
 
 const COMPUTING: Measured = { state: 'computing' };
-/** What a statement asked for after the stop rejects with. */
-const STOPPED = 'stopped';
+/** What a statement asked for after the stop rejects with: the cache's, the export's and the route's one word for it. */
+export const STOPPED = 'stopped';
 
 /** The computation's answer, or `computing` once `waitMs` has passed or the cache stops; the computation goes on either way. */
 async function waitFor(job: Promise<Measured>, waitMs: number, waiting: Set<() => void>): Promise<Measured> {
@@ -360,8 +360,7 @@ async function cardOf(
   }
   if (mode === 'off' && decisions.length === 0) return null;
   // The rows come the highest number first: so do the approved pull requests.
-  const approves = (r: DecisionRow): boolean => (shown === 'shadow' ? r.shadow_code === 'approved' : r.approved);
-  const approved = [...new Set(decisions.filter(approves).map((r) => r.number))];
+  const approved = [...new Set(decisions.filter((r) => approves(shown, r)).map((r) => r.number))];
   const changes = new Map<number, Date[]>();
   const facts = new Map<number, { title: string | null; merged: boolean }>();
   if (approved.length > 0) {
@@ -391,7 +390,11 @@ function nothingStored(name: string, window: QualityWindow, t: number): Quality 
   };
 }
 
-/** One repository's quality over a window at a threshold (calls 23 to 29); rejects `too_slow` past QUALITY_DEADLINE_MS, and `stopped` once the cache is. */
+/**
+ * One repository's quality over a window at a threshold (calls 23 to 29); rejects `too_slow` past QUALITY_DEADLINE_MS, and `stopped`
+ * once the cache is. `mode` is the repository's approval mode in force: it chooses the automatic approval card (shadow or on), or
+ * none for mode off unless the window holds a shadow decision.
+ */
 export async function computeQuality(
   deps: InsightDeps, repository: string, window: QualityWindow, threshold: number, mode: ApprovalMode, bounds: Partial<QualityBounds> = {},
 ): Promise<Quality> {

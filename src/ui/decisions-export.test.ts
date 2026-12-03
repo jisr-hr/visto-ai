@@ -90,7 +90,7 @@ function harness(inner: Db): Harness {
 }
 const KINDS: Array<[string, string]> = [
   ['exportSize', 'count(distinct number)'], ['exportRows', 'decided_threshold'], ['runModels', "result -> 'models'"],
-  ['pullStates', 'select number, author, state'], ['revertedBy', 'distinct on (reverts)'], ['changesRequested', "state = 'changes_requested'"],
+  ['pullStates', 'select number, author, state'], ['revertedBy', 'distinct on (r.reverts)'], ['changesRequested', "state = 'changes_requested'"],
   ['inlineCommentsOf', "kind = 'inline_comment'"], ['okRuns', 'select id, number, head_sha, started_at'], ['findingThreads', 'from visto_ai.review_comments'],
   ['runScores', "result -> 'scores'"],
 ];

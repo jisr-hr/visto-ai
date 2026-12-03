@@ -373,6 +373,12 @@ test('a shadow decision is recorded with its publication, beside no approval', a
   assert.deepEqual(await decisionOf(db, id), [{
     approved: false, approval_code: null, shadow_code: 'approved', shadow_rule: 'off', decided_threshold: 70, decided_threads: 'strict', decided_read: null,
   }]);
+  // A rule's state given without a shadow code is not stored.
+  const ruleAlone = await recordRun(db, run({ headSha: 'h2' }));
+  assert.equal(await markPublished(db, ruleAlone, { ...publication, shadowRule: 'on' }), true);
+  assert.deepEqual(await decisionOf(db, ruleAlone), [{
+    approved: false, approval_code: null, shadow_code: null, shadow_rule: null, decided_threshold: null, decided_threads: null, decided_read: null,
+  }]);
   await db.close();
 });
 test('a real decision keeps its detail and never a shadow code', async () => {

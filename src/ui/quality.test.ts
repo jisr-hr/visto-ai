@@ -113,8 +113,9 @@ const KINDS: Array<[string, string]> = [
   ['closedPulls', "state in ('merged', 'closed')"], ['okRuns', 'select id, number, head_sha, started_at'], ['runScores', "result -> 'scores'"],
   ['inlineCommentsOf', "kind = 'inline_comment'"], ['findingThreads', 'from visto_ai.review_comments'], ['mergedReverts', 'p.reverts is not null'],
   ['auditedPulls', "approval_code = 'audit_sample'"], ['feedbackCounts', "filter (where vote = 'up')"], ['feedbackReasons', 'array_agg'],
-  ['decisionsOf', 'shadow_code'], ['changesRequested', "state = 'changes_requested'"], ['pullFacts', "state = 'merged' as merged"],
+  // newestShadowRule's statement names shadow_code too: it is told first.
   ['newestShadowRule', 'shadow_rule is not null'],
+  ['decisionsOf', 'shadow_code'], ['changesRequested', "state = 'changes_requested'"], ['pullFacts', "state = 'merged' as merged"],
 ];
 const kindOf = (text: string): string => KINDS.find(([, part]) => text.includes(part))?.[0] ?? 'other';
 const kinds = (h: Harness, from = 0): string[] => h.sent.slice(from).map((s) => kindOf(s.text));

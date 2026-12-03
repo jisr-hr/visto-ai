@@ -252,7 +252,7 @@ const EXPORT_REFUSED: Readonly<Record<string, string>> = {
   busy: 'Another export is running. Try again when it has ended.',
 };
 
-/** An admin's button: the decisions of the window shown, saved as a CSV file. */
+/** An admin's button: the decisions of the window shown, saved as a CSV file. Keyed by repository and window, so that each starts clean. */
 function ExportButton({ repository, window, now }: { repository: string; window: QualityWindow; now: string }) {
   const { api } = useApp();
   const [busy, setBusy] = useState(false);
@@ -262,16 +262,18 @@ function ExportButton({ repository, window, now }: { repository: string; window:
     setRefused(null);
     api.decisions(repository, rangeOf(window, now)).then(
       ({ name, file }) => {
-        saveFile(name, file);
-        setBusy(false);
+        try {
+          saveFile(name, file);
+        } catch {
+          setRefused('The export failed.');
+        }
       },
       (error: unknown) => {
         const failed = error instanceof RequestFailed ? error : null;
         const code = failed === null ? '' : `${failed.status} ${failed.code}`;
         setRefused(code === '422 range_too_large' ? EXPORT_REFUSED.range_too_large! : code === '503 busy' ? EXPORT_REFUSED.busy! : 'The export failed.');
-        setBusy(false);
       },
-    );
+    ).finally(() => setBusy(false));
   };
   return (
     <div className="flex flex-wrap items-center gap-2.5">
@@ -381,7 +383,7 @@ function ApprovalSection({ card, short, repository, window, now }: { card: Appro
         <div className="flex flex-wrap items-center gap-3">
           {short.mode === 'shadow' ? <span className={LINE}>Decided on every review, posted on none.</span> : null}
           {short.mode === 'off' ? <span className={LINE}>Off now. These are the shadow decisions of this window.</span> : null}
-          {me.role === 'admin' ? <ExportButton repository={repository} window={window} now={now} /> : null}
+          {me.role === 'admin' ? <ExportButton key={`${repository} ${window}`} repository={repository} window={window} now={now} /> : null}
         </div>
       </div>
       <div className="flex flex-wrap border-t border-border">

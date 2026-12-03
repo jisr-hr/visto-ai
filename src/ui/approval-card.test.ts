@@ -124,6 +124,11 @@ test('the others are grouped by the code of their newest decision, the most freq
   assert.deepEqual(card.reasons, [{ code: 'needs_human', count: 2 }, { code: 'draft', count: 1 }]);
   const tie = approvalCard(input({ pulls: [1, 3, 5], decisions: [...decisions, shadow(50, 5, -100, 'base_branch')] }));
   assert.deepEqual(tie.reasons, [{ code: 'base_branch', count: 1 }, { code: 'draft', count: 1 }, { code: 'needs_human', count: 1 }]);
+  // A stored code that is not of a short code's shape is told as unknown, and grouped as such.
+  const odd = approvalCard(input({ pulls: [6, 7], decisions: [shadow(60, 6, -100, 'Not A Code'), real(70, 7, -100, 'x'.repeat(41), false)] }));
+  assert.deepEqual(odd.reasons, [{ code: 'unknown', count: 1 }]);
+  const both = approvalCard(input({ pulls: [6, 8], decisions: [shadow(60, 6, -100, 'Not A Code'), shadow(80, 8, -100, 'drafty\nline')] }));
+  assert.deepEqual(both.reasons, [{ code: 'unknown', count: 2 }]);
 });
 
 test('with approval on the same rules count real decisions', () => {

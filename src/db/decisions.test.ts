@@ -183,8 +183,9 @@ test('pullStates reads each stored pull request\'s author, state and times', asy
   await db.close();
 });
 
-test('revertedBy names, for each pull request a merged one reverts, the earliest merged that does', async () => {
+test('revertedBy names, for each merged pull request a merged one reverts, the earliest merged that does', async () => {
   const db = await testDb();
+  for (const number of [8, 9, 10]) await savePullRequest(db, facts(number, 'merged', { mergedAt: at(-3 * DAY) }));
   await savePullRequest(db, facts(20, 'merged', { reverts: 8, mergedAt: at(-DAY) }));
   await savePullRequest(db, facts(21, 'merged', { reverts: 8, mergedAt: at(-2 * DAY) }));
   await savePullRequest(db, facts(22, 'closed', { reverts: 9 }));
@@ -192,5 +193,10 @@ test('revertedBy names, for each pull request a merged one reverts, the earliest
   await savePullRequest(db, facts(24, 'merged', { reverts: 10, ref: refOf(24, 'other') }));
   assert.deepEqual(await revertedBy(db, { ...SHOP, owner: 'ACME' }, [8, 9, 10]), [{ number: 8, by: 21 }]);
   assert.deepEqual(await revertedBy(db, SHOP, []), []);
+  // A target that was closed unmerged, or is not stored, is not answered, though a merged pull request names it.
+  await savePullRequest(db, facts(11, 'closed'));
+  await savePullRequest(db, facts(25, 'merged', { reverts: 11 }));
+  await savePullRequest(db, facts(26, 'merged', { reverts: 12 }));
+  assert.deepEqual(await revertedBy(db, SHOP, [8, 11, 12]), [{ number: 8, by: 21 }]);
   await db.close();
 });

@@ -1179,11 +1179,29 @@ test('a malformed range, another method, a malformed name, and no insight', asyn
 });
 
 test('a range too large, and a second export while one runs', async () => {
-  const large = recording('range_too_large');
-  const a = await harness(true, (real) => real, false, true, false, false, large.stub);
+  let tooLarge = true;
+  const large: Export = async () => {
+    if (tooLarge) { tooLarge = false; return 'range_too_large'; }
+    return { csv: 'x\r\n', rows: 1 };
+  };
+  const a = await harness(true, (real) => real, false, true, false, false, large);
   const first = await adminSession(a);
   assert.deepEqual(await a.send('GET', DECISIONS, { cookie: first.cookie }), error(422, 'range_too_large'));
+  // A refused range lets the next one in.
+  assert.equal((await a.send('GET', DECISIONS, { cookie: first.cookie })).status, 200);
   await a.db.close();
+
+  let throws = true;
+  const boom: Export = async () => {
+    if (throws) { throws = false; throw new Error('boom'); }
+    return { csv: 'x\r\n', rows: 1 };
+  };
+  const b = await harness(true, (real) => real, false, true, false, false, boom);
+  const second = await adminSession(b);
+  assert.equal((await b.send('GET', DECISIONS, { cookie: second.cookie })).status, 500);
+  // An export that threw lets the next one in.
+  assert.equal((await b.send('GET', DECISIONS, { cookie: second.cookie })).status, 200);
+  await b.db.close();
 
   let release: () => void = () => {};
   let started: () => void = () => {};

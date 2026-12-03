@@ -1042,3 +1042,41 @@ test('with approval on the outcome carries what its sentence needs', async () =>
   const out = await publishRun(other.deps, other.args);
   assert.deepEqual(out.kind === 'published' && out.approval?.detail, { threshold: 60, threads: 'gate', read: null });
 });
+
+test("a failed rule read whose message is a state's name is unreadable, never the state", async () => {
+  for (const message of ['on', 'off']) {
+    // Approval on: never an approval, never rule_off.
+    const h = onHarness({ rule: new Error(message) });
+    const out = await publishRun(h.deps, h.args);
+    const body = withPara(approvable(), para('rule_unreadable', { code: 'internal_error' }));
+    assert.deepEqual(out, {
+      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false,
+      approval: { approved: false, code: 'rule_unreadable', dismissed: false, detail: det('internal_error') },
+    }, message);
+    assert.deepEqual(h.drafts, [{ commit: 'h1', body, comments: RUN_OK.comments }], message);
+    // Shadow: the stored rule is the read that failed, not the state.
+    const s = shadowHarness({ rule: new Error(message) });
+    const shadowOut = await publishRun(s.deps, s.args);
+    assert.deepEqual(shadowOut.kind === 'published' && shadowOut.shadow, { code: 'approved', rule: 'internal_error', detail: det() }, message);
+    assert.deepEqual(s.drafts, (await offRun({ rule: new Error(message) })).drafts, message);
+  }
+});
+
+test('in shadow a decision that throws posts what approval off posts, with no decision told', async () => {
+  const throwing = (mode: 'on' | 'shadow'): ApprovalContext => {
+    const c = ctx({ mode });
+    Object.defineProperty(c, 'runs', { get: () => { throw new Error('boom'); } });
+    return c;
+  };
+  const h = shadowHarness({ approval: throwing('shadow') });
+  const out = await publishRun(h.deps, h.args);
+  const off = await offRun();
+  assert.deepEqual(out, off.out);
+  assert.equal('shadow' in out, false);
+  assert.equal('approval' in out, false);
+  assert.deepEqual(h.drafts, off.drafts);
+  // With approval on a throw is never an approval: the publication fails as it did.
+  const on = onHarness({ approval: throwing('on') });
+  assert.deepEqual(await publishRun(on.deps, on.args), { kind: 'failed', code: 'boom' });
+  assert.deepEqual(on.drafts, []);
+});

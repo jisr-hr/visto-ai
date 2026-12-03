@@ -508,3 +508,38 @@ test('a refused export says why', async () => {
   }
   expect(screen.queryByText('Another export is running. Try again when it has ended.')).toBeNull();
 });
+
+test('an export whose file cannot be saved says it failed, and the button is enabled again', async () => {
+  const user = userEvent.setup();
+  vi.mocked(saveFile).mockClear();
+  vi.mocked(saveFile).mockImplementationOnce(() => { throw new Error('no download'); });
+  const { api } = fakeApi({
+    repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard()), decisions: () => Promise.resolve({ name: 'x.csv', file: new Blob([]) }),
+  });
+  open(api);
+  const button = await screen.findByRole('button', { name: 'Export decisions (CSV)' });
+  await user.click(button);
+  expect(await screen.findByText('The export failed.')).toBeInTheDocument();
+  expect(button).toBeEnabled();
+});
+
+test('a refused export is not said again for another window or another repository', async () => {
+  const user = userEvent.setup();
+  const { api } = fakeApi({
+    repositories: () => Promise.resolve(LIST), quality: (repository: never) => Promise.resolve({ ...withCard(), quality: quality({ repository, approval: withCard().quality!.approval }) }),
+    decisions: () => Promise.reject(new RequestFailed(503, 'busy')),
+  });
+  open(api);
+  const busy = 'Another export is running. Try again when it has ended.';
+  await user.click(await screen.findByRole('button', { name: 'Export decisions (CSV)' }));
+  expect(await screen.findByText(busy)).toBeInTheDocument();
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Window' }), 'Last 90 days');
+  await screen.findByRole('button', { name: 'Export decisions (CSV)' });
+  expect(screen.queryByText(busy)).toBeNull();
+
+  await user.click(await screen.findByRole('button', { name: 'Export decisions (CSV)' }));
+  expect(await screen.findByText(busy)).toBeInTheDocument();
+  await user.click(within(screen.getByRole('tablist', { name: 'Repository' })).getByRole('tab', { name: 'acme/web' }));
+  await screen.findByRole('button', { name: 'Export decisions (CSV)' });
+  expect(screen.queryByText(busy)).toBeNull();
+});

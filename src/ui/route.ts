@@ -17,7 +17,7 @@ import type { AccountChanges, Actor, Made, Refusal } from './accounts.ts';
 import { activity, guestMe, me, reviews } from './api.ts';
 import { memory, switchMemory, switchOf } from './memory.ts';
 import { health, overview } from './overview.ts';
-import { quality, repositories } from './quality.ts';
+import { STOPPED, quality, repositories } from './quality.ts';
 import type { InsightDeps } from './insight.ts';
 import { pullReviews, review, reviewAgain } from './review.ts';
 import type { ApiDeps } from './api.ts';
@@ -280,8 +280,8 @@ export function createUiRoute(deps: {
             const name = `${owner}/${repo}`;
             const threshold = repoSettingsFor(insight.inForce(), name).scoreThreshold;
             const made = await exportDecisions({ db: insight.db, clock: insight.clock, threshold, turn: (work) => insight.quality.turn(work), stopped: () => insight.quality.stopped() }, name, range)
-              .catch((error: unknown) => (error instanceof Error && error.message === 'stopped' ? 'stopped' as const : Promise.reject(error)));
-            if (made === 'stopped') return refused(503, 'busy');
+              .catch((error: unknown) => (error instanceof Error && error.message === STOPPED ? STOPPED : Promise.reject(error)));
+            if (made === STOPPED) return refused(503, 'busy');
             if (made === 'range_too_large') return refused(422, 'range_too_large');
             deps.log({ event: 'decisions_export', way: 'ui', repo: name, rows: made.rows });
             return csv(exportFileName(name, range), made.csv);

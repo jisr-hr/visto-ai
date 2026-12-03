@@ -75,9 +75,9 @@ async function decide(deps: PublishDeps, ref: PullRequestRef, installation: stri
   const failed = await refusal(deps, ref, installation, run, info, ctx);
   if (failed !== null) return shadow ? { shadow, ...failed, rule: null } : { shadow, ...failed };
   const rule = await ruleState(deps, ref, installation, info, ctx);
-  if (shadow) return { shadow, code: 'approved', rule };
-  if (rule === 'off') return { shadow, code: 'rule_off' };
-  if (rule !== 'on') return { shadow, code: 'rule_unreadable', detail: rule };
+  if (shadow) return { shadow, code: 'approved', rule: rule.state === 'unreadable' ? rule.code : rule.state };
+  if (rule.state === 'off') return { shadow, code: 'rule_off' };
+  if (rule.state !== 'on') return { shadow, code: 'rule_unreadable', detail: rule.code };
 
   // 6. The audit sample, asked once and last: only an answer of exactly false approves; any other, or a throw, sends it to a person.
   let drawn: unknown;
@@ -126,20 +126,27 @@ async function refusal(
   return null;
 }
 
-/** The base branch's rule (condition 10): 'on' when it dismisses stale approvals or requires the gate's check, 'off' when it keeps them, else the short code of the read that failed. */
-async function ruleState(deps: PublishDeps, ref: PullRequestRef, installation: string, info: PullRequestInfo, ctx: ApprovalContext): Promise<string> {
-  if (deps.approvals === undefined) return 'internal_error';
+/** The base branch's rule, as read: a failed read is told apart from the two states, whatever its code. */
+type RuleState = { state: 'on' } | { state: 'off' } | { state: 'unreadable'; code: string };
+
+/**
+ * The base branch's rule (condition 10): on when it dismisses stale approvals or requires the gate's check, off when it keeps them,
+ * else unreadable with the short code of the read that failed. A failed read whose code is a state's name reads as internal_error.
+ */
+async function ruleState(deps: PublishDeps, ref: PullRequestRef, installation: string, info: PullRequestInfo, ctx: ApprovalContext): Promise<RuleState> {
+  const unreadable = (code: string): RuleState => ({ state: 'unreadable', code: code === 'on' || code === 'off' ? 'internal_error' : code });
+  if (deps.approvals === undefined) return unreadable('internal_error');
   let rule: unknown;
   try {
     // Where the gate enforces, a branch that requires its check also holds a new commit until the commit is reviewed.
     const check = ctx.enforcedCheck(info.baseBranch);
     rule = await deps.approvals.staleApprovals(ref, installation, info.baseBranch, check ?? undefined);
   } catch (error) {
-    return codeOf(error);
+    return unreadable(codeOf(error));
   }
   // Any answer but the three is no answer.
-  if (rule === 'dismissed' || rule === 'gated') return 'on';
-  return rule === 'kept' ? 'off' : 'internal_error';
+  if (rule === 'dismissed' || rule === 'gated') return { state: 'on' };
+  return rule === 'kept' ? { state: 'off' } : unreadable('internal_error');
 }
 
 /** Publishes one recorded review, or says why not. Writes nothing to the database. Never rejects. */
@@ -213,7 +220,20 @@ export async function publishRun(deps: PublishDeps, args: {
     // 3. The decision, with approval on; the paragraph the body ends with says it. In shadow it is held apart and the decision stays
     // null, so that the review is posted as with approval off.
     const ctx = args.approval;
-    const decided = ctx === undefined ? null : await decide(deps, ref, installation, run, info, ctx);
+    let decided: Decision | null = null;
+    if (ctx !== undefined) {
+      if (ctx.mode === 'on') {
+        // A throw here fails the publication: it never approves.
+        decided = await decide(deps, ref, installation, run, info, ctx);
+      } else {
+        // In shadow a decision that throws is not told, and the review is posted as with approval off.
+        try {
+          decided = await decide(deps, ref, installation, run, info, ctx);
+        } catch {
+          decided = null;
+        }
+      }
+    }
     const shadowed = decided?.shadow === true ? decided : null;
     let decision: { code: ApprovalCode; detail?: string } | null = decided?.shadow === false ? decided : null;
     /** The paragraph of the decision as it stands; none with approval off. */

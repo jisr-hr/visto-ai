@@ -29,6 +29,7 @@ export async function decisionsOf(db: Db, repo: RepoKey, numbers: readonly numbe
 /**
  * The reviews that ask for changes on those pull requests, by an account other than the pull request's author (letter case aside),
  * the highest number first and each pull request's oldest first, as `inlineCommentsOf` orders; at most `limit`. No body is read.
+ * A review whose pull request is not stored is kept, as its author cannot be compared.
  */
 export async function changesRequested(db: Db, repo: RepoKey, numbers: readonly number[], limit: number): Promise<Array<{ number: number; at: Date }>> {
   return db.query(
@@ -54,7 +55,7 @@ export async function pullFacts(db: Db, repo: RepoKey, numbers: readonly number[
 export async function newestShadowRule(db: Db, repo: RepoKey): Promise<{ rule: string; branch: string | null } | null> {
   const rows = await db.query<{ rule: string; branch: string | null }>(
     `select shadow_rule as rule, base_branch as branch from visto_ai.review_runs
-     where service = $1 and owner = $2 and repo = $3 and published and not dry_run and shadow_rule is not null
+     where service = $1 and owner = $2 and repo = $3 and published and not dry_run and shadow_code is not null and shadow_rule is not null
      order by id desc
      limit 1`,
     keyOf(repo));
@@ -113,11 +114,15 @@ export async function pullStates(db: Db, repo: RepoKey, numbers: readonly number
     [...keyOf(repo), listOf(numbers)]);
 }
 
-/** For each of those pull requests that a merged pull request reverts, the earliest merged one that does. */
+/**
+ * For each of those pull requests that is stored as merged and that a merged pull request reverts, the earliest merged one that
+ * does; as the card counts a revert, a target that is not stored as merged is not answered.
+ */
 export async function revertedBy(db: Db, repo: RepoKey, numbers: readonly number[]): Promise<Array<{ number: number; by: number }>> {
   return db.query(
-    `select distinct on (reverts) reverts as number, number as by from visto_ai.pull_requests
-     where service = $1 and owner = $2 and repo = $3 and state = 'merged' and reverts in (select (jsonb_array_elements_text($4::jsonb))::int)
-     order by reverts desc, merged_at, number`,
+    `select distinct on (r.reverts) r.reverts as number, r.number as by from visto_ai.pull_requests r
+     join visto_ai.pull_requests t on t.service = r.service and t.owner = r.owner and t.repo = r.repo and t.number = r.reverts and t.state = 'merged'
+     where r.service = $1 and r.owner = $2 and r.repo = $3 and r.state = 'merged' and r.reverts in (select (jsonb_array_elements_text($4::jsonb))::int)
+     order by r.reverts desc, r.merged_at, r.number`,
     [...keyOf(repo), listOf(numbers)]);
 }

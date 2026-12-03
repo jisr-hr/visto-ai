@@ -3,6 +3,7 @@
 // A pull request counts by its first approving review (the owner's O-S-7): what people did is counted from that review on.
 import type { DecisionRow } from '../db/decisions.ts';
 import type { LiveCases } from '../eval/live/labels.ts';
+import { isShortCode } from '../shell/codes.ts';
 import type { ApprovalCard, ApprovalNeeded } from './api-types.ts';
 
 export const NEEDED_SHOWN = 20;
@@ -38,6 +39,11 @@ export interface CardInput {
   audits: { drawn: number; needed: number };
 }
 
+/** Whether a decision approves, or would have in shadow: what the card counts as an approval for the mode it shows. */
+export function approves(shown: 'shadow' | 'on', r: DecisionRow): boolean {
+  return shown === 'shadow' ? r.shadow_code === 'approved' : r.approved;
+}
+
 const isShadow = (r: DecisionRow): boolean => r.shadow_code !== null;
 const isReal = (r: DecisionRow): boolean => r.approved || r.approval_code !== null;
 
@@ -45,8 +51,11 @@ export function approvalCard(input: CardInput): Omit<ApprovalCard, 'rule'> {
   const shadow = input.shown === 'shadow';
   const ofKind = shadow ? isShadow : isReal;
   const ofOther = shadow ? isReal : isShadow;
-  const approves = (r: DecisionRow): boolean => (shadow ? r.shadow_code === 'approved' : r.approved);
-  const codeOf = (r: DecisionRow): string => (shadow ? r.shadow_code : r.approval_code) ?? '';
+  // A stored code reaches the page only when it is of a short code's shape; any other is told as unknown, and grouped as such.
+  const codeOf = (r: DecisionRow): string => {
+    const code = shadow ? r.shadow_code : r.approval_code;
+    return code !== null && isShortCode(code) ? code : 'unknown';
+  };
 
   const byNumber = new Map<number, DecisionRow[]>();
   for (const r of input.decisions) {
@@ -73,7 +82,7 @@ export function approvalCard(input: CardInput): Omit<ApprovalCard, 'rule'> {
       continue;
     }
     card.decided += 1;
-    const approving = kind.filter(approves);
+    const approving = kind.filter((r) => approves(input.shown, r));
     if (approving.length > 0 || kind.some((r) => r.approval_code === 'audit_sample')) audited += 1;
     const counted = approving[0];
     if (counted === undefined) {
