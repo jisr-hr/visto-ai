@@ -487,7 +487,7 @@
   - `repository` as stored. `pull_request` the number, `review` the run's id. `head` when it is 7 to 64 hex digits, else empty.
   - Times as `toISOString()`, empty when null.
   - `mode` and `decision`: a shadow code gives `shadow` with `would_approve` (`approved`) or `would_not_approve`; else `on` with `approved` (the row is approved), `audit_sample` (that code), or `not_approved`.
-  - `code`: the shadow code or the approval code, empty for an adopted approval. `rule`: `shadow_rule`. `dismissed_by` as stored. Each of the three is written only when it is a short code (`isShortCode`), else `unknown`.
+  - `code`: the shadow code or the approval code, empty for an adopted approval. `rule`: `shadow_rule`. Each of the two is written only when it is a short code (`isShortCode`), else `unknown`. `dismissed_by`: `app` or `git_service` as stored, any other value `unknown` (a login is a short code too, so the shape alone does not keep one out).
   - `highest_score` as stored. `threshold`: `decided_threshold`, empty when null.
   - `models`: `modelsOf({ models })` joined by one space. `service_version` when it is 1 to 50 characters of `[0-9A-Za-z.+-]`, else empty.
   - `pull_request_state`: `open`, `merged` or `closed`; anything else `unknown`.
@@ -496,7 +496,7 @@
     1. `yes` when a kept review asking for changes is at or after this review's publication;
     2. `not_computed` when the labels were not built in full, or the pull request is cut for changes;
     3. `yes` or `no` by `steppedIn` from this run.
-  - `person_commented`: `not_computed` when the labels were not built in full. Else `yes` when `person_stepped_in` is `no` and `commented` holds from this run, else `no`. So it is `yes` only for a pull request that was not stepped in, as on the card.
+  - `person_commented`: `not_computed` when the labels were not built in full, and also when `person_stepped_in` is `not_computed` and `commented` holds from this run (whether it is `yes` or `no` then depends on what was not computed). Else `yes` when `person_stepped_in` is `no` and `commented` holds, else `no`. So it is `yes` only for a pull request that was not stepped in, as on the card, and never `no` where the answer is not known.
   - `reverted_by`: the number, or empty.
 
 - [ ] **Step 1: Write the failing tests** in `src/ui/decisions-export.test.ts`, with `deps = { db, clock, threshold: 70, turn: (work) => work(), stopped: () => false }`:
