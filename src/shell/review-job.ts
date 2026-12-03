@@ -239,7 +239,8 @@ function rulesOf(result: unknown): { shown: number; written: number } | null {
   const entry = dependenciesOf(result)?.rules;
   if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null;
   const { status, shown, written } = entry as { status?: unknown; shown?: unknown; written?: unknown };
-  if (!isMemoryState(status) || status === 'error') return null;
+  // A rules entry takes three statuses; an error is not one of them.
+  if (status !== 'ok' && status !== 'empty' && status !== 'skipped') return null;
   if (!isWhole(shown) || !isWhole(written)) return null;
   return { shown, written };
 }

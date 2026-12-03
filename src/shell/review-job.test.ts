@@ -2802,6 +2802,14 @@ test('a result with neither key gives the review line it gave before', async () 
     { rules: 'x' }, { rules: { status: 'ok', shown: -1 } }, { rules: { status: 'ok', code: 'ok', shown: 1.5, written: 2 } }, { rules: { status: 'fine', code: 'ok', shown: 1, written: 1 } },
     { instructions: {} }, { instructions: 'x' }, { instructions: null },
   ];
+  // a key that is an array is counted, whatever it holds: an empty list and entries with no known status read as none
+  const none = { read: 0, shown: 0, failed: 0 };
+  for (const [number, instructions] of [[90, []], [91, [{ path: 'AGENTS.md', status: 'fine' }, null, 'x', {}]]] as const) {
+    const dependencies = { model: 'ok', instructions } as unknown as ReviewResult['dependencies'];
+    const h = await live({ pullRequest: number, live: LIVE_OK, result: approvable({ dependencies }) });
+    await runReviewJob(h.job, h.deps);
+    assert.deepEqual(reviewLine(h).instructions, none, String(number));
+  }
   let number = 64;
   for (const extra of damaged) {
     const dependencies = { model: 'ok', ...(extra as object) } as unknown as ReviewResult['dependencies'];

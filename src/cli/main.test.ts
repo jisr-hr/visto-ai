@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeRepo } from '../forge/git/testing.ts';
 import { ConfigError } from '../config/load.ts';
+import { openLocalBranch } from '../forge/git/local-source.ts';
+import { readInstructions } from '../engine/context/instructions.ts';
 import { cleanText, configPathOf, main, parseCliConfig, parseCommand, parsePullRequestRef, USAGE, UsageError } from './main.ts';
 import type { CliIo } from './main.ts';
 
@@ -467,6 +469,14 @@ test("a local review is shown the base tip's rules and instruction files, not th
     assert.doesNotMatch(files[0]!, /Branch guidance/);
     // a directory is not a file: the read fails, the review goes on
     assert.doesNotMatch(files[0]!, /A directory where a file could stand/);
+    // the same local source, asked for the two files: the directory is recorded as an error, the file as ok
+    const branch = await openLocalBranch({ cwd: r.dir, base: 'main', head: 'HEAD', env: r.env });
+    const read = await readInstructions(branch.source, branch.info, ['REVIEW.md', 'AGENTS.md']);
+    assert.deepEqual(read.statuses, [
+      { path: 'REVIEW.md', status: 'error', code: 'team_file_unreadable', chars: 0, shown: 0 },
+      { path: 'AGENTS.md', status: 'ok', code: 'ok', chars: read.statuses[1]!.chars, shown: read.statuses[1]!.shown },
+    ]);
+    assert.ok(read.audit.some((a) => a.action === 'instruction_file_failed' && a.subject === 'REVIEW.md' && a.reason === 'team_file_unreadable'));
   } finally {
     h.done();
     r.done();
