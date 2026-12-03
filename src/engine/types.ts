@@ -155,6 +155,9 @@ export interface LessonsStatus { status: MemoryState; code: string; shown: numbe
 export interface MemoryStatus { status: MemoryState; code: string; lines: number; lessons?: LessonsStatus }   // code: a short code; lines: the lines shown
 // code: ok, no_match (no rule is for a file the review sends) or no_model_call; shown: the rules shown; written: the rules the file holds
 export interface RulesStatus { status: 'ok' | 'empty' | 'skipped'; code: string; shown: number; written: number }
+// One per listed instruction file that exists, in list order. code: ok, empty, not_a_file, not_text, over_total, no_room, no_model_call or the read's code;
+// chars: the cleaned length; shown: the characters of it shown
+export interface InstructionStatus { path: string; status: 'ok' | 'empty' | 'skipped' | 'error'; code: string; chars: number; shown: number }
 
 /** How far a review's model calls have got. */
 export interface ReviewProgress {

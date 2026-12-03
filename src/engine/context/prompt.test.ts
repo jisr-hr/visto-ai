@@ -14,6 +14,8 @@ import { memoryParts, PULL_REQUEST_MEMORY_RULES, REVERTED_LINE_RULES } from './m
 import type { MemoryContext } from './memory.ts';
 import { LESSON_RULES, lessonsPart } from './lessons.ts';
 import { rulesPart } from './rules.ts';
+import { instructionsPart } from './instructions.ts';
+import type { InstructionFile } from './instructions.ts';
 import type { RepoRule } from '../score/floors.ts';
 import type { LessonsContext } from './lessons.ts';
 import { submitReviewTool, submitToolFor } from '../model/submit-review.ts';
@@ -492,4 +494,42 @@ test('the rules stand in the header message after memory\'s part and before less
   assert.ok(extra > 0);
   assert.equal(fixedTokens('CONTRACT', pr, false, undefined, undefined, undefined, undefined, { rules: repoRules }) - fixedTokens('CONTRACT', pr), extra);
   assert.equal(fixedTokens('CONTRACT', pr, true, 'Earlier.', ext, memory, lessons, { rules: repoRules }) - fixedTokens('CONTRACT', pr, true, 'Earlier.', ext, memory, lessons), extra);
+});
+
+// Instruction files (plan Task 6).
+const instructionFiles: InstructionFile[] = [
+  { path: 'AGENTS.md', text: 'Run npm test before a commit.', chars: 29, shown: 29 },
+  { path: 'docs/CONVENTIONS.md', text: 'Money is kept in cents. [cut]', chars: 9_000, shown: 23 },
+];
+test('with no instruction files the messages and the fixed tokens are what they were', () => {
+  for (const base of [args, { ...args, memory }, { ...args, memory, extension: ext, lessons, rules: repoRules }]) {
+    assert.deepEqual(buildMessages({ ...base, instructions: [] }), buildMessages(base));
+  }
+  assert.equal(fixedTokens('CONTRACT', pr, false, undefined, undefined, undefined, undefined, { instructions: [] }), fixedTokens('CONTRACT', pr));
+  assert.equal(
+    fixedTokens('CONTRACT', pr, true, 'Earlier.', ext, memory, lessons, { rules: repoRules, instructions: [] }),
+    fixedTokens('CONTRACT', pr, true, 'Earlier.', ext, memory, lessons, { rules: repoRules }),
+  );
+  assert.equal(fixedTokens('CONTRACT', pr), 1525);
+});
+test('the instruction files stand in a message of their own after memory\'s repository message and before the pull request\'s, the same in every batch, and count in the fixed tokens', () => {
+  const shown = buildMessages({ ...args, memory, extension: ext, lessons, rules: repoRules, instructions: instructionFiles });
+  const without = buildMessages({ ...args, memory, extension: ext, lessons, rules: repoRules });
+  assert.equal(shown.length, 5);
+  assert.deepEqual(shown[0], without[0]);
+  assert.deepEqual(shown[1], { role: 'user', content: memoryParts(memory).repository });
+  assert.deepEqual(shown[2], { role: 'user', content: instructionsPart(instructionFiles, 'tok') });
+  assert.deepEqual(shown.slice(3), without.slice(2));
+  const second = buildMessages({ ...args, batchIndex: 1, memory, extension: ext, lessons, rules: repoRules, instructions: instructionFiles });
+  assert.deepEqual(shown.slice(0, 4), second.slice(0, 4));
+  const alone = buildMessages({ ...args, instructions: instructionFiles });
+  assert.deepEqual(alone.map((m) => m.content), [msgs[0]!.content, instructionsPart(instructionFiles, 'tok'), msgs[1]!.content, msgs[2]!.content]);
+  const extra = estimateTokens(instructionsPart(instructionFiles, MEASURE_TOKEN));
+  assert.ok(extra > 0);
+  assert.equal(fixedTokens('CONTRACT', pr, false, undefined, undefined, undefined, undefined, { instructions: instructionFiles }) - fixedTokens('CONTRACT', pr), extra);
+  assert.equal(
+    fixedTokens('CONTRACT', pr, true, 'Earlier.', ext, memory, lessons, { rules: repoRules, instructions: instructionFiles }) -
+      fixedTokens('CONTRACT', pr, true, 'Earlier.', ext, memory, lessons, { rules: repoRules }),
+    extra,
+  );
 });

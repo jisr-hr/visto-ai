@@ -9,6 +9,21 @@ const BINARY_SCAN_BYTES = 8000;
 
 const encodePath = (path: string): string => path.split('/').map(encodeURIComponent).join('/');
 
+// True when GitHub's answer describes a directory or a submodule rather than giving a file's bytes.
+function isListing(contentType: string | null, text: string): boolean {
+  if (contentType?.split(';')[0]!.trim().toLowerCase() !== 'application/json') return false;
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (Array.isArray(body)) return true;
+  if (typeof body !== 'object' || body === null) return false;
+  const type = (body as { type?: unknown }).type;
+  return type === 'dir' || type === 'submodule';
+}
+
 export function createGithubReadSource(opts: { token: string; fetch: typeof fetch; apiBase?: string }): Source {
   const http = createGithubHttp(opts);
   const { send } = http;
@@ -17,7 +32,10 @@ export function createGithubReadSource(opts: { token: string; fetch: typeof fetc
   // A file at a commit that is binary or too large is null: there is nothing to show. The team's
   // file on the default branch is different: only a 404 means no file, and anything else is
   // returned as text so that the parser can refuse it and every file goes to a person.
-  async function readText(pr: PullRequestInfo, path: string, query: string, asText: boolean): Promise<string | null> {
+  // With `onlyFile`, a path that is not a file rejects `not_a_file`: GitHub answers a directory with the JSON list of its
+  // entries, whatever media type is asked, and a submodule with an object whose `type` says so, while a file's raw bytes come
+  // under application/vnd.github.raw. A file whose own bytes are JSON is still a file.
+  async function readText(pr: PullRequestInfo, path: string, query: string, asText: boolean, onlyFile = false): Promise<string | null> {
     if (path.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) throw new Error('github_bad_path');
     const res = await send('GET', `${repoUrl(pr)}/contents/${encodePath(path)}${query}`, 'application/vnd.github.raw+json');
     if (res.status === 404) return null;
@@ -31,6 +49,7 @@ export function createGithubReadSource(opts: { token: string; fetch: typeof fetc
     const bytes = new Uint8Array(body);
     if (!asText && bytes.subarray(0, BINARY_SCAN_BYTES).includes(0)) return null;
     const text = new TextDecoder().decode(bytes);
+    if (onlyFile && isListing(res.headers.get('content-type'), text)) throw new Error('not_a_file');
     if (text.length <= MAX_CONTENT_CHARS) return text;
     return asText ? text.slice(0, MAX_CONTENT_CHARS) : null;
   }
@@ -61,8 +80,8 @@ export function createGithubReadSource(opts: { token: string; fetch: typeof fetc
     },
 
     // With no ref, GitHub serves the repository's default branch.
-    async getDefaultBranchFile(pr, path) {
-      return readText(pr, path, '', true);
+    async getDefaultBranchFile(pr, path, options) {
+      return readText(pr, path, '', true, options?.onlyFile === true);
     },
   };
 }
