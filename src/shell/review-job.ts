@@ -100,6 +100,8 @@ export interface ReviewJobDeps {
   auditKey?: string;
   /** Whether the job writes its stage on its row; absent: none is written and the engine is given no progress. */
   stages?: boolean;
+  /** The release of the service, stored with every run; absent: null is stored. */
+  version?: string;
 }
 
 /** The newest published run of these, or null. */
@@ -799,6 +801,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
         baseBranch: live?.info.baseBranch ?? null,
         outcome: 'failed', failureStage: failure!.stage, failureCode: failure!.code, needsHuman: true, highestScore: 100,
         body: '', comments: [], result: {}, usage: NO_USAGE, startedAt: nowIso, finishedAt: deps.clock().toISOString(),
+        serviceVersion: deps.version ?? null,
       }
       : {
         ref: job.ref, job: job.id, trigger: job.trigger, mode: result.mode, dryRun: deps.dryRun,
@@ -806,6 +809,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
         outcome: result.status, failureStage: result.failure?.stage ?? null, failureCode: result.failure?.code ?? null,
         needsHuman: result.verdict.needsHuman, highestScore: result.verdict.highest,
         body, comments, result, usage: result.usage, startedAt: nowIso, finishedAt: deps.clock().toISOString(),
+        serviceVersion: deps.version ?? null,
       });
 
     const gitFailed = failure?.stage === 'prepare'
@@ -913,13 +917,13 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
           return null;
         }
       };
-      /** With approval on (the settings as they read now), what the decision is made from besides the live reads; with it off, nothing. */
+      /** With approval on or in shadow (the settings as they read now), what the decision is made from besides the live reads; with it off, nothing. */
       const approvalContext = async (): Promise<ApprovalContext | undefined> => {
         const settings = deps.settingsFor(repo);
         const approval = approvalOf(settings);
-        if (approval.mode !== 'on') return undefined;
+        if (approval.mode === 'off') return undefined;
         return {
-          mode: 'on', rule: approval.threads, clearByReply: settings.gate.clearByReply, threshold: settings.scoreThreshold,
+          mode: approval.mode, rule: approval.threads, clearByReply: settings.gate.clearByReply, threshold: settings.scoreThreshold,
           // The newest review that could not be read stands for a record that cannot be: never approved.
           runs: newestUnread ? null : await orNull(() => listRuns(db, job.ref)),
           stored: await orNull(() => listComments(db, job.ref)),
@@ -957,6 +961,8 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
           await markPublished(tx, target.id, {
             reviewId: out.reviewId, publishedAt: later(0), body: out.body, inlineDropped: out.inlineDropped,
             approved: out.approval?.approved === true, approvalCode: out.approval?.code ?? null,
+            // In shadow, the decision made and not acted on; with either, what it was made with.
+            shadowCode: out.shadow?.code ?? null, shadowRule: out.shadow?.rule ?? null, decided: (out.shadow ?? out.approval)?.detail ?? null,
           });
           // An adopted review GitHub holds as a dismissed approval.
           if (out.approval?.dismissed === true) await markDismissed(tx, target.id, later(0), 'git_service');
@@ -1026,6 +1032,8 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
       resumed: resumed !== null, adopted: publish?.kind === 'published' && publish.adopted,
       // Only when the publication carried a decision (its code) or an adopted approval (null): with approval off the line is what it was.
       ...(publish?.kind === 'published' && publish.approval !== undefined ? { approved: publish.approval.approved, approval: publish.approval.code } : {}),
+      // In shadow, the decision made and not acted on; never beside the two above.
+      ...(publish?.kind === 'published' && publish.shadow !== undefined ? { shadow: publish.shadow.code } : {}),
       threads_due: threadsDueOf(result ?? resumed?.result), verdicts: verdictsOf(result ?? resumed?.result).length, duplicates: duplicatesOf(result ?? resumed?.result),
       blocking_on_unchanged: blockingOnUnchangedOf(result ?? resumed?.result), nothing_new: endedNothingNew,
       notes: endedNothingNew ? 0 : notesOf(run.comments), notes_dropped: publish?.kind === 'published' ? publish.notesDropped : null,

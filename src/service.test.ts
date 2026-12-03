@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { pgliteDb } from './db/pglite.ts';
 import type { Db, InstanceLock } from './db/types.ts';
 import { loadMigrations, MIGRATIONS_DIR, migrate } from './db/migrate.ts';
@@ -1471,7 +1472,10 @@ test('an answer a module reports for a published review is stored, and one for a
   await (await out.start()).settled;
   await out.webhook(pr('opened'), 'd1');
   await out.until(async () => (await out.db.query("select id from visto_ai.review_runs where published")).length === 1);
-  const [published] = await out.db.query<{ id: number }>('select id from visto_ai.review_runs');
+  const [published] = await out.db.query<{ id: number; service_version: string | null }>('select id, service_version from visto_ai.review_runs');
+  // The run is stored with the release that made it: the version of package.json.
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  assert.equal(published!.service_version, version);
   const report = createFeedback({ db: out.db, clock: () => new Date(out.now), log: () => {} });
   assert.deepEqual(await report('chat', { run: published!.id, login: 'octo-lead', vote: 'up' }), { ok: true });
   assert.equal((await out.db.query('select id from visto_ai.review_feedback')).length, 1);
