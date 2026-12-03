@@ -37,7 +37,7 @@
 | The two new decisions of a review's answer | `would_approve`, `would_not_approve` |
 | The card's data | `Quality.approval?: ApprovalCard`, `QualityAnswer.approval?: ApprovalShort` |
 | The export route | `GET /api/repositories/<owner>/<name>/decisions.csv?from=&to=` |
-| The command | `npm run decisions -- --config <path> --repo <owner/name> [--from <YYYY-MM-DD> --to <YYYY-MM-DD>]` |
+| The command | `npm run --silent decisions -- --config <path> --repo <owner/name> [--from <YYYY-MM-DD> --to <YYYY-MM-DD>]` (`--silent`: without it npm writes its own lines to standard output before the file) |
 | Refusal of a range too large | `range_too_large` (422 on the route) |
 | New log line | `decisions_export` |
 
@@ -181,7 +181,7 @@
   - Both `RunRecord` literals carry `serviceVersion: deps.version ?? null`; `src/service.ts` gives the job `version` from `serviceVersion()` when it is not null.
 
 - [ ] **Step 1: Write the failing tests** in `src/shell/review-job.test.ts`, with `const SHADOW: RepoSettings = { ...SETTINGS, approval: { mode: 'shadow', threads: 'strict', auditShare: 5 } }`:
-  - `in shadow the job posts and writes what it does with approval off, and records the would-be decision` (the anti-goal): next to the three runs of `with approval off the job records, posts and logs what it did`, one under `SHADOW` with the approvals fake. Its drafts and writes deep-equal the bare run's; the job ends `published`; no withdraw job is stored and `woken()` is 0; the fake's calls are `[['staleApprovals', 'main']]`. Its row reads `approved false, approval_code null, shadow_code 'approved', shadow_rule 'on', decided_threshold 70, decided_threads 'strict', decided_read null`. Its `review` line has no `approved` and no `approval` key and `shadow: 'approved'`, and with `shadow` removed it deep-equals the bare run's line (job, run, number and duration aside).
+  - `in shadow the job posts and writes what it does with approval off, and records the would-be decision` (the anti-goal): next to the three runs of `with approval off the job records, posts and logs what it did`, one under `SHADOW` with the approvals fake. Its drafts deep-equal the bare run's. Its writes hold exactly one `['listThreads']`, before `publishReview` (the harness records the decision's thread read among the writes; the bare run's hold none), and with that entry left out they deep-equal the bare run's. The job ends `published`; no withdraw job is stored and `woken()` is 0; the fake's calls are `[['staleApprovals', 'main']]`. Its row reads `approved false, approval_code null, shadow_code 'approved', shadow_rule 'on', decided_threshold 70, decided_threads 'strict', decided_read null`. Its `review` line has no `approved` and no `approval` key and `shadow: 'approved'`, and with `shadow` removed it deep-equals the bare run's line (job, run, number and duration aside).
   - `in shadow a review that would not approve records its code and the read that failed`: a result scored 80 stores `shadow_code 'needs_human'`, `shadow_rule null`, and logs `shadow: 'needs_human'`; `authors: ['acme/core']` with no `deps.isTeamMember` stores `shadow_code 'author_unreadable'` and `decided_read 'internal_error'`.
   - `in shadow a push that tells nothing new ends nothing_new, also after an approval`: with `standing()` and `SHADOW`, a nothing-new result ends `nothing_new` with no draft, and the statement `select approved from` is never sent (`statementsOf`).
   - `in shadow the earlier threads are settled as with approval off`: in `with approval on the earlier state is judged under the thread rule in force, the live author and clearing by reply`, a case under mode `shadow` gives the engine the `earlier` that mode `off` gives.
@@ -234,11 +234,11 @@
 - Consumes: `ApprovalDecision`'s two new values and `approval.code` / `approval.text` (Task 5).
 - Copy, exactly:
   - `would_approve`: tone `info`, title **Would have approved**, body `Automatic approval is in shadow mode on <repository>, so this review was posted as a comment. Every condition for an approval held.`
-  - `would_not_approve`: tone `muted`, title **Would not have approved**, body `Decided as <code>` (the code in the code face), then `: <text>` when `text` is not null and `.` when it is, then ` Automatic approval is in shadow mode on <repository>, so the review was posted as a comment either way.`
+  - `would_not_approve`: tone `muted`, title **Would not have approved**, body `Decided as <code>` (the code in the code face), then `: <text>` when `text` is not null and `.` when it is, then ` Automatic approval is in shadow mode on <repository>, so the review was posted as a comment either way.` The reason text is drawn through `Spans`, as the banner draws a posted paragraph: `approvalReason` writes a failed read's code between backticks (`threads_unreadable`, `author_unreadable`), and it shows in the code face, with no backtick on the page. The text is not passed through `sentence`: it follows a colon.
   - Approval record, "This review": `<Badge tone="info">Shadow: would approve</Badge>` and `<Badge tone="muted">Shadow: would not approve (<code>)</Badge>`.
 - `TONES` gains `info: { border: 'border-info bg-info-bg', icon: 'text-info' }`. Both new cases sit before `not_decided` in `bannerOf` and before the default in `decisionBadge`.
 
-- [ ] **Step 1: Write the failing test** `a review decided in shadow says what it would have done, in the banner and in the Approval record`: for each of the two answers of Task 5's test, the banner's title and body are the copy above with `acme/shop`; the banner section has the classes `border-info` and `bg-info-bg` for the first and `border-border` and `bg-card` for the second; the Approval record shows the badge; the page holds neither `Approved automatically` nor `No approval decided`.
+- [ ] **Step 1: Write the failing test** `a review decided in shadow says what it would have done, in the banner and in the Approval record`: for each of the two answers of Task 5's test, the banner's title and body are the copy above with `acme/shop`; the banner section has the classes `border-info` and `bg-info-bg` for the first and `border-border` and `bg-card` for the second; the Approval record shows the badge; the page holds neither `Approved automatically` nor `No approval decided`. A third answer, `{ decision: 'would_not_approve', code: 'threads_unreadable', text: 'the review threads of this pull request could not be read (`github_502`).' }`, shows `github_502` in an element of the code face (as `mono` draws one) inside the banner, and the banner's text holds no backtick.
 - [ ] **Step 2: Run** `cd ui && npx vitest run src/pages/review.test.tsx`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `cd ui && npm test && npm run typecheck && npm run lint`. Expected: PASS.
@@ -300,12 +300,16 @@
   export interface DecisionRow { id: number; number: number; published_at: Date; highest_score: number; approved: boolean; approval_code: string | null; shadow_code: string | null; dismissed_at: Date | null }
   /** The published runs of those pull requests that carry a decision, never a dry run, the highest number first then by id; `kind` 'shadow' reads shadow decisions alone; at most `limit`. */
   export function decisionsOf(db: Db, repo: RepoKey, numbers: readonly number[], kind: 'all' | 'shadow', limit: number): Promise<DecisionRow[]>;
-  /** The reviews that ask for changes on those pull requests, by an account other than the pull request's author (letter case aside), oldest first; at most `limit`. No body is read. */
+  /**
+   * The reviews that ask for changes on those pull requests, by an account other than the pull request's author (letter case aside),
+   * the highest number first and each pull request's oldest first, as `inlineCommentsOf` orders; at most `limit`. No body is read.
+   */
   export function changesRequested(db: Db, repo: RepoKey, numbers: readonly number[], limit: number): Promise<Array<{ number: number; at: Date }>>;
   export function pullFacts(db: Db, repo: RepoKey, numbers: readonly number[]): Promise<Array<{ number: number; title: string | null; merged: boolean }>>;
   /** The rule's state of the repository's newest shadow decision that read it, with that run's base branch; null when none did. */
   export function newestShadowRule(db: Db, repo: RepoKey): Promise<{ rule: string; branch: string | null } | null>;
   ```
+  Both callers of `changesRequested` (Tasks 9 and 10) give it the measure's comment bound and one more, `QUALITY_COMMENTS + 1` (the measure's `b.comments + 1`), keep the first `QUALITY_COMMENTS` rows, and read a row past them as a cut: the pull requests at or below the number of the first row dropped may lack rows.
 - Produces, in `src/ui/approval-card.ts` (pure):
   ```ts
   export const NEEDED_SHOWN = 20;
@@ -340,15 +344,15 @@
   - **Audit**: null in shadow; on, `input.audits` with `of` the pull requests approved or holding a row coded `audit_sample`.
 
 - [ ] **Step 1: Write the failing tests** in `src/ui/approval-card.test.ts`, each on rows written in the test:
-  - `a pull request counts by its first would-be approval`: pull request 7 has run 10 `needs_human`, run 11 `approved` (score 38) and run 12 `approved` (score 20). With a strict label on run 10 alone it is approved and not stepped in; with one on run 11 it is stepped in, and `needed[0]` is `{ number: 7, run: 11, what: 'stepped_in', by: null, score: 38, title: ... }`.
+  - `a pull request counts by its first would-be approval`: pull request 7 has run 10 `needs_human`, run 11 `approved` (score 38) and run 12 `approved` (score 20). With a strict label on run 10 alone it is approved and not stepped in; with one on run 11 it is stepped in, and `needed[0]` is `{ number: 7, run: 11, what: 'stepped_in', by: null, score: 38, title: ... }`. Pull request 8 has run 20 `approved` (score 31) and run 21 `needs_human` (the owner's O-S-7: approved at its first review, not at its second): `approved` is 1, `reasons` is `[]`, the counted run is 20 with score 31; a strict label on run 20, and likewise a review asking for changes between the two publications, steps in with `needed[0]` `{ number: 8, run: 20, score: 31, ... }`.
   - `a review asking for changes counts from the counted review's publication on`: one a second before does not step in; one at that instant does.
   - `a comment that changed nothing is counted beside, never as stepping in`: a loose label on run 12 gives `commented: 1, steppedIn: 0, neither: 1`.
   - `reverted counts among the merged, the earliest revert named, and wins in the list`: an approved, merged pull request named by merged reverts 9 and 12 is `reverted` with `by: 9`, also when stepped in; one closed without a merge is never reverted.
   - `the others are grouped by the code of their newest decision, the most frequent first`: `[{ code: 'needs_human', count: 2 }, { code: 'draft', count: 1 }]`, and a pull request whose newest row is `approved` after a `draft` row is in no group.
-  - `with approval on the same rules count real decisions`: an adopted approval (`approved`, no code) is approved; a reverted pull request whose approving rows are all dismissed is not reverted; `audit` is `{ drawn, needed, of }` with `of` counting approved and audited pull requests once each.
+  - `with approval on the same rules count real decisions`: pull request 8 again with real rows (run 20 `approved` at score 31, run 21 with the code `needs_human`) is approved by run 20, in no reason group, and stepped in by a strict label on run 20 or a review asking for changes between the two publications; an adopted approval (`approved`, no code) is approved; a reverted pull request whose approving rows are all dismissed is not reverted; `audit` is `{ drawn, needed, of }` with `of` counting approved and audited pull requests once each.
   - `a pull request decided only in the other mode is counted in otherMode and nowhere else` (Review Focus 1): in shadow, a pull request with a real row alone gives `otherMode: 1` and leaves `decided` as it was; one with both kinds is counted by the kind shown and not in `otherMode`.
   - `the list holds twenty at most, the newest close first`.
-- [ ] **Step 2: Write the failing tests** in `src/db/decisions.test.ts` (`testDb()`): `decisionsOf` reads published rows with a decision in its order, never a dry run or an unpublished run, and `'shadow'` leaves real decisions out; `changesRequested` leaves out the author's own review (`Octo-Dev` against `octo-dev`), a `commented` and an `approved` review; `pullFacts` gives the title and `merged`; `newestShadowRule` is the newest by id with its base branch, and null with none.
+- [ ] **Step 2: Write the failing tests** in `src/db/decisions.test.ts` (`testDb()`): `decisionsOf` reads published rows with a decision in its order, never a dry run or an unpublished run, and `'shadow'` leaves real decisions out; `changesRequested` leaves out the author's own review (`Octo-Dev` against `octo-dev`), a `commented` and an `approved` review, answers pull request 9's rows before pull request 8's and each one's oldest first, and with `limit` 2 over three rows answers the first two of that order; `pullFacts` gives the title and `merged`; `newestShadowRule` is the newest by id with its base branch, and null with none.
 - [ ] **Step 3: Run** `node --import ./test/setup.ts --test src/ui/approval-card.test.ts src/db/decisions.test.ts`. Expected: FAIL (modules missing).
 - [ ] **Step 4: Implement** the reads and the pure functions.
 - [ ] **Step 5: Run** the same command, `npm run typecheck` and `npm run lint`. Expected: PASS.
@@ -372,25 +376,32 @@
   export function qualityKey(repository: string, window: QualityWindow, threshold: number, mode: ApprovalMode): string;
   export function computeQuality(deps: InsightDeps, repository: string, window: QualityWindow, threshold: number, mode: ApprovalMode, bounds?: Partial<QualityBounds>): Promise<Quality>;
   export interface ClosedPull { number: number; author: string | null; closed_at: Date }
-  export interface PullsMeasured { cut: { comments: boolean; runs: boolean }; unreadable: number; partial: Set<number> }
+  export interface PullsMeasured { cut: { comments: boolean; runs: boolean }; unreadable: number }
   /**
    * The labels of those closed pull requests, read and measured group by group under the bounds, each statement through `step`.
-   * `each` is called once for every pull request whose last run's scores were read, with its plan and its cases.
+   * `each` is called once for every pull request whose last run's scores were read, with its plan, its cases, and `partial`:
+   * whether its labels may be incomplete. A rejection of `step` rejects it; what `each` was given before stands.
    */
   export function measurePulls(db: Db, key: RepoKey, pulls: readonly ClosedPull[], threshold: number, b: QualityBounds,
-    step: <T>(read: () => Promise<T>) => Promise<T>, each: (pull: Planned, cases: LiveCases) => void): Promise<PullsMeasured>;
+    step: <T>(read: () => Promise<T>) => Promise<T>, each: (pull: Planned, cases: LiveCases, partial: boolean) => void): Promise<PullsMeasured>;
   ```
-- `measurePulls` is the block of `computeQuality` that reads comments, runs and finding threads and measures the groups, moved out unchanged; `computeQuality` calls it and counts in `each` what it counts today. `partial` names the pull requests whose labels may be incomplete: every one at or below the number of the last comment row kept when the comments were cut, the same for the run rows, one whose plan left a head out (`Planned.cut`), and those not read past `b.runs`. Only the export (Task 10) reads `partial`.
-- The card in `computeQuality`, after the measure, each read through `step`:
-  1. `shown` is `on` for mode `on`, else `shadow`. `decisionsOf(numbers, mode === 'off' ? 'shadow' : 'all', b.runRows + 1)`; more than `b.runRows` rows sets `cut.runs` and the first `b.runRows` are counted.
-  2. Mode `off` with no row: no card, and no further read. Modes `shadow` and `on` always have a card.
-  3. `changesRequested` and `pullFacts` for the approved pull requests (none when there is none), and in shadow `newestShadowRule`. `rule` is null for `on` or no read; `{ state: 'off', code: null, branch }` for `off`; else `{ state: 'unreadable', code, branch }`, the code as stored when it is a short code, else `unknown`.
-  4. `approvalCard(...)` with the labels `each` collected (`labelledRuns`), the reverts and the audits the measure already read.
+- `measurePulls` is the block of `computeQuality` that reads comments, runs and finding threads and measures the groups, moved out unchanged; `computeQuality` calls it, counts in `each` what it counts today, and ignores `partial`, which only the export (Task 10) reads.
+- `partial` is true for a pull request exactly when one of these holds, each known before its group is measured:
+  - the comment rows were cut (more than `b.comments` read) and its number is at or below the number of the first row dropped, the row at index `b.comments` of the `b.comments + 1` read. Pull requests above that number have every comment among the rows kept;
+  - the run rows were cut, by the same rule on the row at index `b.runRows`;
+  - its plan left a head out (`Planned.cut`).
+  A pull request with no run to read, one not read past `b.runs`, one whose last run's scores cannot be read and one a rejected `step` did not reach are never given to `each`.
+- The card's reads sit in `computeQuality` after `auditedPulls` and before `feedbackCounts`, each through `step`, in this order:
+  1. `shown` is `on` for mode `on`, else `shadow`. With a closed pull request in the window: `decisionsOf(numbers, mode === 'off' ? 'shadow' : 'all', b.runRows + 1)`; more than `b.runRows` rows sets `cut.runs` and the first `b.runRows` are counted. With none (`numbers` is empty), `decisionsOf` is not sent, as `auditedPulls` is not, and there is no row.
+  2. Mode `off` with no row: no card, and no further read. Modes `shadow` and `on` always have a card, of zeros when there is no row.
+  3. With at least one approved pull request: `changesRequested(approved numbers, b.comments + 1)`, where a row past `b.comments` sets `cut.comments` and the first `b.comments` are counted; then `pullFacts(approved numbers)`. With none, neither is sent.
+  4. When `shown` is `shadow`, with or without a closed pull request: `newestShadowRule`. `rule` is null for `on` or no read; `{ state: 'off', code: null, branch }` for `off`; else `{ state: 'unreadable', code, branch }`, the code as stored when it is a short code, else `unknown`.
+  5. `approvalCard(...)` with the labels `each` collected (`labelledRuns`), the reverts and the audits the measure already read.
 - `quality()` and `qualityOf` read the mode in force, pass it to the key and to `computeQuality`, and the answer carries `approval: approvalShort(deps, name)` exactly when its quality has a card. `nothingStored` has no card. `src/ui/overview.ts` builds its key with the mode.
 
-- [ ] **Step 1: Write the failing tests** in `src/ui/quality.test.ts`. Existing calls of `computeQuality` and `qualityKey`, in this file and in `src/ui/overview.test.ts`, gain `'off'`; `KINDS` gains `['decisionsOf', 'shadow_code']`, and the tests that list a measure's statements gain that one read after `auditedPulls`.
+- [ ] **Step 1: Write the failing tests** in `src/ui/quality.test.ts`. Existing calls of `computeQuality` and `qualityKey`, in this file and in `src/ui/overview.test.ts`, gain `'off'`; `KINDS` gains `['decisionsOf', 'shadow_code']`, and the tests that list the statements of a measure whose window holds a closed pull request gain that one read after `auditedPulls`; a measure of a window with none lists what it lists today.
   - `in shadow the card counts would-be approvals on the pull requests closed in the window, each by its first, and what people then did`: `acme/shop` written `shadow`, every pull request merged in the window unless said:
-    - 1: approved at head A, reviewed again at head B, a guest's comment at A on lines B changed (stepped in).
+    - 1: approved at head A, reviewed again at head B as `needs_human`, a guest's comment at A on lines B changed (approved by its first review, and stepped in).
     - 2: approved, a guest's comment at its last head (commented).
     - 3: approved, reverted by merged pull request 9.
     - 4: approved, then a `changes_requested` review by `octo-guest` (stepped in).
@@ -402,7 +413,10 @@
   - `with approval off the card shows only while the window holds a shadow decision`: with none, the quality has no `approval` key, deep-equals what it is today, and `decisionsOf` is the one statement sent for the card; with one shadow row, the card is there with `shown: 'shadow'`.
   - `the mode is part of what is kept`: `qualityKey('Acme/Shop', 'all', 65, 'shadow')` is `'acme/shop\nall\n65\nshadow'`; after `h.use(...)` switches `acme/shop` from `shadow` to `true`, the next request measures again and answers `shown: 'on'`.
   - `the answer says the mode in force beside a card, and nothing beside none`: `answer.approval` deep-equals `approvalShort(h.deps, 'acme/shop')` with a card, and `'approval' in answer` is false without one. `an answer holds no field the screens do not show` keeps today's keys for approval off, and has those and `approval` with a card.
-  - `the pull requests past a cut are named partial`: `measurePulls` with `comments: 1` and two commented pull requests returns `cut.comments` true and `partial` holding the lower number.
+  - `a window with no closed pull request sends no read of decisions`: under approval off the statements are today's and there is no card; under `shadow` the card is all zeros with `reasons` and `needed` empty, `decisionsOf` is not sent, and `newestShadowRule` is.
+  - `reviews asking for changes past the bound are cut, and said so`: with `comments: 1` and two such reviews on approved pull requests, `cut.comments` is true and only the first row counts.
+  - `a pull request at or past a cut is given as partial`: `measurePulls` with `comments: 1` on pull requests 8 and 9, each with one run and one guest comment, reads the rows of 9 then 8, keeps 9's and drops 8's; it returns `cut.comments` true, and `each` is called for 9 with `partial` false and for 8 with `partial` true. With `comments: 2` both are false.
+  - `what each was given stands when a step rejects`: on eleven pull requests of one run each (two statements of scores, of ten runs and of one), with a `step` that rejects `too_slow` at the second `runScores`, `measurePulls` rejects `too_slow` after `each` was called for the ten of the first statement and not for the eleventh.
 - [ ] **Step 2: Run** `node --import ./test/setup.ts --test src/ui/quality.test.ts src/ui/overview.test.ts`. Expected: the new tests FAIL.
 - [ ] **Step 3: Implement.** Move the block first and run the file: every existing test passes before the card is added.
 - [ ] **Step 4: Run** `npm test`, `npm run typecheck` and `npm run lint`. Expected: PASS.
@@ -455,16 +469,18 @@
   /** One cell: the formula guard first, then RFC 4180 quoting. */
   export function csvCell(value: string): string;
   export interface ExportDeps { db: Db; clock: () => Date; threshold: number; turn: <T>(work: () => Promise<T>) => Promise<T>; stopped: () => boolean }
-  /** `limits` is for tests. */
+  /** `limits` is for tests: `pulls` and `rows` stand for the two bounds, `group` for `QUALITY_PULLS`, `comments` for `QUALITY_COMMENTS` (the measure's comment rows and the reviews asking for changes). */
   export function decisionsCsv(deps: ExportDeps, repository: string, range: ExportRange,
-    limits?: Partial<{ pulls: number; rows: number; group: number }>): Promise<{ csv: string; rows: number } | 'range_too_large'>;
+    limits?: Partial<{ pulls: number; rows: number; group: number; comments: number }>): Promise<{ csv: string; rows: number } | 'range_too_large'>;
   ```
 - How `decisionsCsv` steps through the database (one statement at a time, no connection held between them):
+  - **The service's stop ends it at its next statement.** Every statement of the export is sent through one helper that first asks `deps.stopped()` and rejects `stopped`: `exportSize`, each page of `exportRows`, `pullStates`, `changesRequested`, `revertedBy`, each `runModels` statement, and, through its `step`, each statement of `measurePulls`. A rejection `stopped` rejects the export; nothing is written.
   1. `exportSize`; more than `EXPORT_PULLS` pull requests or `EXPORT_ROWS` rows is `range_too_large`.
   2. `exportRows` in pages of 1,000 by id. The rows are sorted by publication time, then id, once all are read.
   3. The pull requests in groups of at most `QUALITY_PULLS` (300), each group inside one `deps.turn(...)`:
-     - `pullStates`, `changesRequested` and `revertedBy` for the group.
-     - `measurePulls` on its closed pull requests (`closed_at` is the merge time, else the close time), with a `step` that rejects `too_slow` once `QUALITY_DEADLINE_MS` has passed since the group began and `stopped` when `deps.stopped()`. `too_slow` ends the group's measuring and the export goes on; `stopped` rejects the export.
+     - `pullStates` and `revertedBy` for the group.
+     - `changesRequested(the group's numbers, QUALITY_COMMENTS + 1)`. A row past `QUALITY_COMMENTS` is a cut: the first `QUALITY_COMMENTS` rows are kept, and the pull requests at or below the number of the first row dropped are **cut for changes**.
+     - `measurePulls` on its closed pull requests (`closed_at` is the merge time, else the close time), with a `step` that rejects `too_slow` once `QUALITY_DEADLINE_MS` has passed since the group began. `too_slow` ends the group's measuring and the export goes on: the labels and the `partial` that `each` was given before it stand, and the pull requests it did not reach have none.
      - `runModels` for the group's rows, in statements closed at `QUALITY_GROUP` runs or `QUALITY_GROUP_BYTES` stored, with `QUALITY_RESULT_BYTES` as `maxBytes`.
   4. One line per row, then the header first, every line ended `\r\n`.
 - The cells of a row:
@@ -475,13 +491,19 @@
   - `highest_score` as stored. `threshold`: `decided_threshold`, empty when null.
   - `models`: `modelsOf({ models })` joined by one space. `service_version` when it is 1 to 50 characters of `[0-9A-Za-z.+-]`, else empty.
   - `pull_request_state`: `open`, `merged` or `closed`; anything else `unknown`.
-  - `person_stepped_in`: `yes` when a review asking for changes is at or after this review's publication. Else `not_computed` when the labels were not built in full: the pull request is not closed, `each` was not called for it, or it is in `partial`. Else `yes` or `no` by `steppedIn` from this run.
-  - `person_commented`: `not_computed` in the same cases. Else `yes` when `person_stepped_in` is `no` and `commented` holds from this run, else `no`.
+  - The labels of a pull request were **built in full** when it is closed, `each` was called for it, and `each` gave it `partial` false.
+  - `person_stepped_in`, the first that holds:
+    1. `yes` when a kept review asking for changes is at or after this review's publication;
+    2. `not_computed` when the labels were not built in full, or the pull request is cut for changes;
+    3. `yes` or `no` by `steppedIn` from this run.
+  - `person_commented`: `not_computed` when the labels were not built in full. Else `yes` when `person_stepped_in` is `no` and `commented` holds from this run, else `no`. So it is `yes` only for a pull request that was not stepped in, as on the card.
   - `reverted_by`: the number, or empty.
 
 - [ ] **Step 1: Write the failing tests** in `src/ui/decisions-export.test.ts`, with `deps = { db, clock, threshold: 70, turn: (work) => work(), stopped: () => false }`:
   - `one row for each published review with a decision in the range, oldest first`: a real approval, a real `needs_human`, an `audit_sample`, an adopted approval, a shadow `approved` with rule `off` and a shadow `needs_human` each give a row; a published run with no decision, a dry run and an unpublished run give none. A row published at `23:59:59.999Z` of `to` is in and one at `00:00:00.000Z` of the next day is out. The first line is `EXPORT_HEADER` joined by commas, the text ends `\r\n`, and the shadow approval's line is exactly `acme/shop,7,<run id>,<head>,2026-03-01T10:01:00.000Z,shadow,would_approve,approved,off,35,70,vendor/model-a,0.10.0,,,,merged,2026-03-02T10:00:00.000Z,no,no,`. The adopted approval's `code` cell is empty and its `decision` is `approved`.
-  - `the person columns say not_computed, never no, where the labels were not built` (Review Focus 4): an open pull request gives `not_computed,not_computed`; an open one with a later review asking for changes gives `yes,not_computed`; a closed one whose last run's scores cannot be read gives `not_computed` twice; a closed one with a strict label after the review gives `yes,no`, and with a loose one alone `no,yes`. With a clock a database hook moves past `QUALITY_DEADLINE_MS` during the first group, that group's unreached pull requests read `not_computed` and the export still answers every row.
+  - `the person columns say not_computed, never no, where the labels were not built` (Review Focus 4): an open pull request gives `not_computed,not_computed`; an open one with a later review asking for changes gives `yes,not_computed`; a closed one whose last run's scores cannot be read gives `not_computed` twice; a closed one with a strict label after the review gives `yes,no`, and with a loose one alone `no,yes`. With a clock a database hook moves past `QUALITY_DEADLINE_MS` at the group's second statement of scores (eleven closed pull requests of one run each), the ten measured before it read `yes` or `no`, the eleventh reads `not_computed`, and the export still answers every row.
+  - `a pull request at or past a cut reads not_computed, unless a kept row already says yes`: with pull requests 8 and 9 closed and labelled and a bound lowered through `limits` (`comments: 1`): for a cut of the comment rows, 9 reads `yes` or `no` and 8 reads `not_computed` twice; for a cut of the reviews asking for changes (two on 9 after its review, one on 8, and one inline comment at most in the scenario, so that the labels are built in full), 9's row reads `yes` from its kept row, and 8's `person_stepped_in` reads `not_computed` while its `person_commented` is still `yes` or `no`.
+  - `a stop of the service ends the export before its next statement`: with `stopped` turning true after the first page of `exportRows`, and again after the first `runModels` statement, the export rejects `stopped` and the database is sent no statement after that one.
   - `a cell that could start a formula is guarded, and quoting follows RFC 4180` (Review Focus 3): `csvCell('=1+1')` is `'=1+1`; `+a`, `-a`, `@a` and a cell starting with a tab each gain the apostrophe; one starting with a carriage return gains it and is quoted; `csvCell('a,b')` is `"a,b"`, `csvCell('a"b')` is `"a""b"`, `csvCell('plain')` is `plain`. A run whose stored models are `['=cmd|x', 'vendor/model,b']` exports the cell `"'=cmd|x vendor/model,b"`.
   - `nothing personal and no free text leaves` (the anti-goal): with the title `TITLE-TEXT`, the author `octo-dev`, the head branch `feature/cart`, a comment body `COMMENT-TEXT` on `src/cart/discount.ts` and a reviewer `octo-guest`, the file holds none of `TITLE-TEXT`, `octo-`, `feature/`, `COMMENT-TEXT` and `src/cart`. A stored `approval_code` of `not a code!` is written `unknown`.
   - `rows from before the migration export with what they hold` (Review Focus 5): a real approval whose `decided_threshold` and `service_version` are null has empty `threshold` and `service_version` cells and every other cell.
@@ -561,7 +583,7 @@
 - The card, a `data-slot="card"` section titled **Automatic approval** (an `h2`), drawn by `Numbers` after `Headline` and `Notes` and before `Thresholds`, only when the quality has `approval`. `m` is the answer's `ApprovalShort`, `c` the card. Copy, exactly:
   - **Badge.** Mode `shadow`: `Shadow`, tone info. Mode `on`: `approvalWords(m)`. Mode `off`: `Off`, tone muted.
   - **Beside the title.** Mode `shadow`: `Decided on every review, posted on none.` Mode `off`: `Off now. These are the shadow decisions of this window.`
-  - **Export decisions (CSV)**, a button for admins only. Pressed, it calls `api.decisions(repository, range)` and `saveFile`, and is disabled until answered. `range` is null for **Since install**; else `to` is the UTC day of the answer's `now` and `from` is `days - 1` UTC days before it. A refusal shows beside it: 422 `Too many pull requests in this window to export at once. Choose a shorter window, or use the command with dates.`; 503 `Another export is running. Try again when it has ended.`; any other `The export failed.`
+  - **Export decisions (CSV)**, a button for admins only. Pressed, it calls `api.decisions(repository, range)` and `saveFile`, and is disabled until answered. `range` is null for **Since install**; else `to` is the UTC day of the answer's `now` and `from` is `days - 1` UTC days before it. A refusal shows beside it: 422 `This window holds too many decisions to export at once. Choose a shorter window, or use the command with dates.` (true for the bound on pull requests and for the one on rows); 503 `Another export is running. Try again when it has ended.`; any other `The export failed.`
   - **The three numbers, shown `shadow`:**
     - `Would have approved`, `c.approved`, `of <decided> pull requests reviewed and closed, <percent>`.
     - `A person stepped in`, `c.steppedIn`, `of the <approved>, <percent>. They commented and the lines changed afterwards, or asked for changes. On <commented> more a person commented and nothing changed.`
@@ -608,10 +630,10 @@
     - that nothing on GitHub differs from approval off: no approval, no paragraph, no check, no label, no withdrawal;
     - that a push that tells nothing new and the settling of threads behave as with approval off, so shadow can count slightly fewer would-be approvals than real approval would post;
     - what it reads and costs, and that no `feature_off` is raised at start for a repository that is only in shadow;
-    - where to see it (the Repositories card, a review's page), and the limits of the numbers (4.4's last paragraph);
+    - where to see it (the Repositories card, a review's page), and the limits of the numbers: 4.4's last paragraph, and one more, that labels attach a comment to a run and not to a time, so a comment made at a head no run scored lands on the pull request's last run, and "commented, nothing changed" can include a comment made before the counted review;
     - how to go from shadow to on: the branch rule, the required review, `Administration` read, the card's notice gone, then `autoApprove: true`;
     - that a switch from on to shadow or off leaves standing approvals to the withdrawal rules.
-  - A new section `## Export the decisions`: the columns table of 4.7 with this plan's cell rules, `not_computed`, the bounds (2,000 pull requests, groups of 300 in the measure's place, one export at a time), the admin's download, and the command with its example `docker compose exec app npm run decisions -- --config /config/config.yml --repo acme/shop --from 2026-11-01 --to 2026-11-30 > decisions.csv`.
+  - A new section `## Export the decisions`: the columns table of 4.7 with this plan's cell rules, `not_computed`, the bounds (2,000 pull requests, groups of 300 in the measure's place, one export at a time), the admin's download, and the command with its example `docker compose exec -T app npm run --silent decisions -- --config /config/config.yml --repo acme/shop --from 2026-11-01 --to 2026-11-30 > decisions.csv`, with one sentence saying why `--silent` is there: without it npm writes its own lines to standard output before the file. The table says of `person_commented` that it is `yes` only when the pull request was not stepped in, and of `person_stepped_in` that a review asking for changes can make it `yes` where the labels were not built.
   - "Dry run": nothing is decided, shadow or not.
   - "Alerts and log lines": the `review` line's `shadow` key, the line `decisions_export` (`way`, `repo`, `rows`), and that `feature_off` is not raised for shadow.
   - "What is recorded": the six columns, and a query that lists a pull request's shadow decisions.
@@ -646,10 +668,10 @@ Made by the controller after the last fix, on the final code, as the plans befor
   - **Repositories**, in shadow: the card with its numbers, the notice, both lists, the foot. Then with `acme/shop` set to On: the badge and the three numbers of that mode. The card holds its shape at 390 pixels wide.
   - **One review**: a would-be approval (the info banner, `Shadow: would approve` in the Approval record) and a would-not (the muted banner with its code and sentence).
   - **Settings**: the choice of Off, Shadow and On, its rows and its Shadow text; and the Overview's row reading `Shadow, strict`.
-  - An admin presses **Export decisions (CSV)**: a file arrives under its name, and its text equals what `docker compose exec app npm run decisions -- --config /config/config.yml --repo acme/shop --from <from> --to <to>` prints for the same range. It holds a `not_computed` for an open pull request and no login, title, branch or path.
+  - An admin presses **Export decisions (CSV)**: a file arrives under its name, and its text equals, byte for byte from its first one, what `docker compose exec -T app npm run --silent decisions -- --config /config/config.yml --repo acme/shop --from <from> --to <to>` writes to standard output for the same range. It holds a `not_computed` for an open pull request and no login, title, branch or path.
   - A viewer sees no export button, and the route answers the viewer's session 403 `forbidden`.
   - The console shows no violation of the content security policy, the download included.
-- [ ] **Step 7: The export's size.** With 2,001 pull requests with a decision written by statements, the route answers 422 `range_too_large`; with 2,000, the file arrives. Record its time, the longest statement from Postgres's log (`log_min_duration_statement = 0`; each under the pool's 15 seconds), and the time of one review through the stubs made meanwhile.
+- [ ] **Step 7: The export's size.** With 2,001 pull requests with a decision written by statements, the route answers 422 `range_too_large`; with 2,000, the file arrives. Record its time, the longest statement from Postgres's log (`log_min_duration_statement = 0`; each under the pool's 15 seconds), the time of one review through the stubs made meanwhile, and how long a Repositories measure asked for during the export waited behind it (the time from its first `computing` answer to `ready`). Stop the service during a second export: it ends at its next statement, the request is answered 503 `busy`, and the stop does not wait for the file.
 - [ ] **Step 8: Throughout.** Every log line is one JSON object; no new line holds a login, a branch, a path or a message; everything the run made (containers, volumes, the run's images, its files) is removed.
 
 ### After the tasks
