@@ -324,6 +324,24 @@ test('/done by someone who may not command does not take a waiting job\'s place'
   assert.deepEqual((await unfinishedJobs(db)).map((j) => [j.kind, j.reason, j.trigger]), [['gate', 'sync', 'automatic']]);
   assert.deepEqual([logged.at(-1)!.command, 'gate' in logged.at(-1)!, queued], ['done', false, 0]);
 });
+test("/done and /review by a bot the gate lists are a collaborator's and store no activity; its skip and an unlisted bot's /done stay ignored", async () => {
+  const listed: RepoSettings = { ...GATED, gate: { ...GATED.gate, commandBots: ['CI-Bot[bot]'] } };
+  const bot = { author: 'ci-bot[bot]', authorIsBot: true, association: 'none' };
+  assert.deepEqual(await deliver(said('/done', bot), 'c1', { settings: listed }), { status: 202, body: 'accepted' });
+  assert.deepEqual(
+    (await unfinishedJobs(db)).map((j) => [j.kind, j.reason, j.trigger, j.requestedBy, j.association]),
+    [['gate', 'done', 'manual', 'ci-bot[bot]', 'collaborator']]);
+  assert.deepEqual([logged.at(-1)!.outcome, logged.at(-1)!.command, logged.at(-1)!.gate, queued], ['accepted', 'done', true, 1]);
+  assert.deepEqual(await listActivity(db, REF), []);
+  assert.deepEqual(await deliver(said('/review', { ...bot, id: '32' }), 'c2', { settings: listed }), { status: 202, body: 'accepted' });
+  assert.deepEqual(
+    (await reviewJobs()).map((j) => [j.reason, j.trigger, j.requestedBy, j.association]), [['command', 'manual', 'ci-bot[bot]', 'collaborator']]);
+  assert.equal(logged.at(-1)!.command, 'review');
+  assert.deepEqual(await listActivity(db, REF), []);
+  assert.deepEqual(await deliver(said('/ai-review-skip hotfix', { ...bot, id: '35' }), 'c5', { settings: listed }), { status: 202, body: 'ignored' });
+  assert.deepEqual(await deliver(said('/done', { ...bot, id: '33', author: 'other-bot[bot]' }), 'c3', { settings: listed }), { status: 202, body: 'ignored' });
+  assert.deepEqual(await deliver(said('/done', { ...bot, id: '34' }), 'c4', { settings: GATED }), { status: 202, body: 'ignored' });
+});
 test('in dry run /done is a /review and the skip is nothing', async () => {
   await deliver(said('/done'), 'c1', { settings: GATED, dryRun: true });
   assert.deepEqual(

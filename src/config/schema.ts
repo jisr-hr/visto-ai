@@ -209,6 +209,7 @@ const gateFields = {
   clearByReply: z.boolean(),
   skipTeam: z.string().regex(/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, { message: 'must be <org>/<team-slug>' }).nullable(),
   requiredChecks: z.array(z.string().min(1).max(200)).max(20),
+  commandBots: z.array(z.string().regex(/^[A-Za-z0-9-]{1,39}\[bot\]$/, { message: 'must be a bot login, <app-slug>[bot]' })).max(20),
 };
 
 /** The merge gate (section 9). Every key has its default, so a block that is not written is a gate that is off. */
@@ -221,6 +222,7 @@ const gate = z
     clearByReply: gateFields.clearByReply.default(true),
     skipTeam: gateFields.skipTeam.default(null),
     requiredChecks: gateFields.requiredChecks.default([]),
+    commandBots: gateFields.commandBots.default([]),
   })
   .strict();
 
@@ -233,6 +235,7 @@ const gateOverride = z
     clearByReply: gateFields.clearByReply.optional(),
     skipTeam: gateFields.skipTeam.optional(),
     requiredChecks: gateFields.requiredChecks.optional(),
+    commandBots: gateFields.commandBots.optional(),
   })
   .strict();
 
