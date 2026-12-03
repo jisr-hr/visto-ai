@@ -118,8 +118,10 @@ test('a list of parts reads as words joined with a comma and an and', () => {
 });
 
 test('automatic approval reads in short', () => {
-  expect(approvalWords({ enabled: false, threads: 'strict', auditShare: 5 })).toEqual({ tone: 'muted', text: 'Off' });
-  expect(approvalWords({ enabled: true, threads: 'strict', auditShare: 5 })).toEqual({ tone: 'ok', text: 'On, strict, 5% audit' });
-  expect(approvalWords({ enabled: true, threads: 'gate', auditShare: 10 })).toEqual({ tone: 'ok', text: 'On, gate rule, 10% audit' });
-  expect(approvalWords({ enabled: true, threads: 'strict', auditShare: 0 })).toEqual({ tone: 'ok', text: 'On, strict, no audit' });
+  expect(approvalWords({ mode: 'off', threads: 'strict', auditShare: 5 })).toEqual({ tone: 'muted', text: 'Off' });
+  expect(approvalWords({ mode: 'shadow', threads: 'strict', auditShare: 5 })).toEqual({ tone: 'info', text: 'Shadow, strict' });
+  expect(approvalWords({ mode: 'shadow', threads: 'gate', auditShare: 0 })).toEqual({ tone: 'info', text: 'Shadow, gate rule' });
+  expect(approvalWords({ mode: 'on', threads: 'strict', auditShare: 5 })).toEqual({ tone: 'ok', text: 'On, strict, 5% audit' });
+  expect(approvalWords({ mode: 'on', threads: 'gate', auditShare: 10 })).toEqual({ tone: 'ok', text: 'On, gate rule, 10% audit' });
+  expect(approvalWords({ mode: 'on', threads: 'strict', auditShare: 0 })).toEqual({ tone: 'ok', text: 'On, strict, no audit' });
 });

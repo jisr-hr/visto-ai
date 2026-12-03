@@ -426,5 +426,5 @@ export async function repositories(deps: InsightDeps): Promise<Repositories> {
 /** A repository's automatic approval in short, from the settings in force. */
 export function approvalShort(deps: InsightDeps, repository: string): ApprovalShort {
   const approval = approvalOf(repoSettingsFor(deps.inForce(), repository));
-  return { enabled: approval.mode === 'on', threads: approval.threads, auditShare: approval.auditShare };
+  return { mode: approval.mode, threads: approval.threads, auditShare: approval.auditShare };
 }

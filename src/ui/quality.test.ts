@@ -776,9 +776,11 @@ test('the repositories are those seen, by name', async () => {
 test('the automatic approval in short is read from the settings in force', async () => {
   const db = await testDb();
   const h = harness(db);
-  assert.deepEqual(approvalShort(h.deps, 'acme/shop'), { enabled: false, threads: 'strict', auditShare: 5 });
+  assert.deepEqual(approvalShort(h.deps, 'acme/shop'), { mode: 'off', threads: 'strict', auditShare: 5 });
   h.use(configOf('repositories:\n  overrides:\n    acme/web: { score: { autoApprove: true, approvalThreads: gate, auditShare: 10 } }\nauditKey: { env: AUDIT }\n'));
-  assert.deepEqual(approvalShort(h.deps, 'Acme/Web'), { enabled: true, threads: 'gate', auditShare: 10 });
+  assert.deepEqual(approvalShort(h.deps, 'Acme/Web'), { mode: 'on', threads: 'gate', auditShare: 10 });
+  h.use(configOf('repositories:\n  overrides:\n    acme/web: { score: { autoApprove: shadow } }\nauditKey: { env: AUDIT }\n'));
+  assert.equal(approvalShort(h.deps, 'acme/web').mode, 'shadow');
   await db.close();
 });
 

@@ -160,8 +160,10 @@ export function dependencyWords(dependency: DependencyShown, now: string): { tit
   return { title, tone, badge, line: stateLine(dependency, now) };
 }
 
-export function approvalWords(approval: ApprovalShort): { tone: Tone; text: string } {
-  if (!approval.enabled) return { tone: 'muted', text: 'Off' };
+export function approvalWords(approval: ApprovalShort): { tone: Tone | 'info'; text: string } {
+  if (approval.mode === 'off') return { tone: 'muted', text: 'Off' };
+  const rule = approval.threads === 'strict' ? 'strict' : 'gate rule';
+  if (approval.mode === 'shadow') return { tone: 'info', text: `Shadow, ${rule}` };
   const audit = approval.auditShare > 0 ? `${approval.auditShare}% audit` : 'no audit';
-  return { tone: 'ok', text: `On, ${approval.threads === 'strict' ? 'strict' : 'gate rule'}, ${audit}` };
+  return { tone: 'ok', text: `On, ${rule}, ${audit}` };
 }

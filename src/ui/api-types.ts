@@ -129,7 +129,9 @@ export type WindowDays = 7 | 30 | 90;
 export type QualityWindow = WindowDays | 'all';
 /** `share`: `part` of `of`, three decimals; null when `of` is 0. */
 export interface Measure { share: number | null; part: number; of: number }
-export interface ApprovalShort { enabled: boolean; threads: 'strict' | 'gate'; auditShare: number }
+/** Written again here: this file imports nothing. */
+export type ApprovalMode = 'off' | 'shadow' | 'on';
+export interface ApprovalShort { mode: ApprovalMode; threads: 'strict' | 'gate'; auditShare: number }
 export interface QualityRow { threshold: number; current: boolean; safetyBlocks: Measure; safetyFiles: Measure; benefit: Measure; focus: Measure }
 export interface SteppedBlock { path: string; number: number; score: number }
 /** `closed`: the pull requests closed in the window that were read (at most 300); `pullRequests`: those of them measured (a last run read). */
