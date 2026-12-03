@@ -66,6 +66,7 @@ export const LABELS: Readonly<Record<string, string>> = {
   'gate.clearByReply': 'A reply clears a blocking finding',
   'gate.skipTeam': 'Team that may skip',
   'gate.requiredChecks': 'Required checks',
+  'gate.commandBots': 'Bots that may give commands',
 };
 
 /** Where a setting is on the page: General, Model, the defaults, or its repository. */

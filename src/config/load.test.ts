@@ -483,7 +483,7 @@ test('an enabled gate with no branch is refused, for the defaults and for one re
 test('a gate key of the wrong kind, an unknown gate key and a malformed team are refused by name', () => {
   const bad = [
     'mode: audit', "checkName: ''", 'checkName: "a\\nb"', 'skipTeam: release-managers', "skipTeam: 'acme/release managers'",
-    `requiredChecks: [${Array.from({ length: 21 }, (_, i) => `c${i}`).join(', ')}]`, 'colour: red',
+    `requiredChecks: [${Array.from({ length: 21 }, (_, i) => `c${i}`).join(', ')}]`, 'commandBots: [octo-dev]', 'commandBots: ["bot[bot] x"]', 'colour: red',
   ];
   for (const key of bad) {
     const issues = issuesOf(`${SERVICE_YAML}repositories:\n  defaults: { gate: { ${key} } }\n`);
@@ -517,6 +517,7 @@ test('the example with its gate block switched on parses to a gate on main', () 
   const c = parseConfig(uncomment(example(), '    # gate:'), exampleEnv);
   assert.deepEqual(c.repositories.defaults.gate, {
     enabled: true, branches: ['main'], checkName: 'AI Review', mode: 'enforce', clearByReply: true, skipTeam: 'acme/release-managers', requiredChecks: ['build'],
+    commandBots: ['release-bot[bot]'],
   });
   assert.deepEqual(parseConfig(uncomment(example(), '    # score:'), exampleEnv).repositories.defaults.gate, GATE_OFF);
 });
