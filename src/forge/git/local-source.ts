@@ -146,6 +146,23 @@ export function createLocalSource(git: Git, teamCommit: string): Source {
       if (entry.type !== 'blob' || entry.size === null || entry.size > MAX_CONTENT_BYTES) throw new LocalGitError('team_file_unreadable');
       return cutText(new TextDecoder().decode(await blob(entry.oid)), MAX_CONTENT_CHARS);
     },
+
+    // A blob is a file, read as the team file is; a tree is a directory whose files are its direct blobs that are not links.
+    async getDefaultBranchEntry(_pr, path) {
+      const entry = await entryAt(teamCommit, path);
+      if (entry === null) return null;
+      if (entry.type === 'tree') {
+        const { stdout } = await git(['ls-tree', '-z', entry.oid]);
+        const files: string[] = [];
+        for (const record of stdout.toString('utf8').split('\0')) {
+          const m = /^([0-7]+) ([a-z]+) [0-9a-f]+\t([^]*)$/.exec(record);
+          if (m !== null && m[2] === 'blob' && m[1] !== '120000') files.push(m[3]!);
+        }
+        return { kind: 'directory', files };
+      }
+      if (entry.type !== 'blob' || entry.size === null || entry.size > MAX_CONTENT_BYTES) throw new LocalGitError('team_file_unreadable');
+      return { kind: 'file', text: cutText(new TextDecoder().decode(await blob(entry.oid)), MAX_CONTENT_CHARS) };
+    },
   };
 }
 

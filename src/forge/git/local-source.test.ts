@@ -190,3 +190,37 @@ test('a team file that is absent is null; a binary or long one is text; a folder
     await assert.rejects(source.getDefaultBranchFile(pr, 'dir/.visto-ai.yml'), /^LocalGitError: team_file_unreadable$/);
   });
 });
+
+test('a default branch entry is a blob\'s text, a tree\'s files that are not links, null when absent, and refuses anything else', async () => {
+  await withRepo((r) => {
+    r.write('AGENTS.md', 'Run the tests.\n');
+    r.write('long.md', 'c'.repeat(2_000_001));
+    r.write('.cursor/rules/forms.mdc', 'Forms.\n');
+    r.write('.cursor/rules/Shared.md', 'Shared.\n');
+    r.write('.cursor/rules/nested/deep.md', 'Deep.\n');
+    symlinkSync('forms.mdc', join(r.dir, '.cursor/rules/linked.mdc'));
+    symlinkSync('nested', join(r.dir, '.cursor/rules/linked-dir'));
+    r.write('bin.md', Buffer.from([0x61, 0x00, 0x62]));
+    r.write('README', 'x\n');
+    // A repository inside the work tree is added as a submodule's entry.
+    r.write('vendor-kit/kit.md', 'Kit.\n');
+    r.git('-C', 'vendor-kit', 'init', '-q', '-b', 'main');
+    r.git('-C', 'vendor-kit', 'add', '-A');
+    r.git('-C', 'vendor-kit', 'commit', '-q', '--no-verify', '-m', 'kit');
+    r.git('add', '--no-warn-embedded-repo', 'vendor-kit');
+  }, (r) => { r.write('.cursor/rules/late.md', 'Late.\n'); }, async (r, baseId, headId) => {
+    const source = createLocalSource(createGit(r.dir, r.env), baseId);
+    const pr = prOf(baseId, headId);
+    assert.deepEqual(await source.getDefaultBranchEntry!(pr, 'AGENTS.md'), { kind: 'file', text: 'Run the tests.\n' });
+    assert.deepEqual(await source.getDefaultBranchEntry!(pr, 'bin.md'), { kind: 'file', text: 'a\u0000b' });
+    const long = await source.getDefaultBranchEntry!(pr, 'long.md');
+    assert.equal(long?.kind === 'file' ? long.text.length : -1, 2_000_000);
+    const listed = await source.getDefaultBranchEntry!(pr, '.cursor/rules');
+    assert.deepEqual(listed?.kind === 'directory' ? [...listed.files].sort() : listed, ['Shared.md', 'forms.mdc']);
+    assert.equal(await source.getDefaultBranchEntry!(pr, '.claude/rules'), null);
+    await assert.rejects(source.getDefaultBranchEntry!(pr, 'vendor-kit'), /^LocalGitError: team_file_unreadable$/);
+    await assert.rejects(source.getDefaultBranchEntry!(pr, 'a/../b'), /^LocalGitError: bad_path$/);
+    // The file reader is unchanged: a directory still fails there.
+    await assert.rejects(source.getDefaultBranchFile(pr, '.cursor/rules'), /^LocalGitError: team_file_unreadable$/);
+  });
+});

@@ -24,7 +24,8 @@ export function createGithubReadSource(opts: { token: string; fetch: typeof fetc
   // With `onlyFile`, a path that is not a file rejects `not_a_file`: GitHub answers a directory with the JSON list of its
   // entries and a submodule with an object, both under application/json whatever media type is asked, while a file's raw
   // bytes come under application/vnd.github.raw. A file whose own bytes are JSON is still a file.
-  async function readText(pr: PullRequestInfo, path: string, query: string, asText: boolean, onlyFile = false): Promise<string | null> {
+  // The bytes and content type GitHub answers for a path; null for a 404.
+  async function contents(pr: PullRequestInfo, path: string, query: string): Promise<{ bytes: Uint8Array; contentType: string | null } | null> {
     if (path.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) throw new Error('github_bad_path');
     const res = await send('GET', `${repoUrl(pr)}/contents/${encodePath(path)}${query}`, 'application/vnd.github.raw+json');
     if (res.status === 404) return null;
@@ -35,10 +36,16 @@ export function createGithubReadSource(opts: { token: string; fetch: typeof fetc
     } catch {
       throw new Error('github_network');                // the body broke while it was read
     }
-    const bytes = new Uint8Array(body);
+    return { bytes: new Uint8Array(body), contentType: res.headers.get('content-type') };
+  }
+
+  async function readText(pr: PullRequestInfo, path: string, query: string, asText: boolean, onlyFile = false): Promise<string | null> {
+    const answer = await contents(pr, path, query);
+    if (answer === null) return null;
+    const { bytes } = answer;
     if (!asText && bytes.subarray(0, BINARY_SCAN_BYTES).includes(0)) return null;
     const text = new TextDecoder().decode(bytes);
-    if (onlyFile && isListing(res.headers.get('content-type'))) throw new Error('not_a_file');
+    if (onlyFile && isListing(answer.contentType)) throw new Error('not_a_file');
     if (text.length <= MAX_CONTENT_CHARS) return text;
     return asText ? text.slice(0, MAX_CONTENT_CHARS) : null;
   }
@@ -71,6 +78,29 @@ export function createGithubReadSource(opts: { token: string; fetch: typeof fetc
     // With no ref, GitHub serves the repository's default branch.
     async getDefaultBranchFile(pr, path, options) {
       return readText(pr, path, '', true, options?.onlyFile === true);
+    },
+
+    // One read: under exactly application/json, an array is a directory's listing, whose entries of type file are its files (a
+    // link to a file is listed as one, a link to a directory is not); any other body there is not a file. Else a file's text.
+    async getDefaultBranchEntry(pr, path) {
+      const answer = await contents(pr, path, '');
+      if (answer === null) return null;
+      const text = new TextDecoder().decode(answer.bytes);
+      if (!isListing(answer.contentType)) return { kind: 'file', text: text.slice(0, MAX_CONTENT_CHARS) };
+      let body: unknown;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        throw new Error('not_a_file');
+      }
+      if (!Array.isArray(body)) throw new Error('not_a_file');
+      const files: string[] = [];
+      for (const item of body as unknown[]) {
+        if (typeof item !== 'object' || item === null) continue;
+        const { name, type } = item as { name?: unknown; type?: unknown };
+        if (type === 'file' && typeof name === 'string') files.push(name);
+      }
+      return { kind: 'directory', files };
     },
   };
 }
