@@ -78,14 +78,32 @@ function filesOf(directory: string, names: unknown): { paths: string[]; refused:
   return { paths, refused };
 }
 
-// A value as written: trimmed, with one pair of matching quotes removed.
+// A part as written: trimmed, with one pair of matching quotes removed.
 function unquoted(value: string): string {
   const v = value.trim();
   return v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0] ? v.slice(1, -1) : v;
 }
 
+// A value as written, before its patterns are read: a value that does not start with a quote ends at a `#` that follows a space.
+function lineValue(raw: string): string {
+  const v = raw.trim();
+  if (v.startsWith('"') || v.startsWith("'")) return v;
+  const comment = /(?:^|[ \t])#/.exec(v);
+  return (comment === null ? v : v.slice(0, comment.index)).trim();
+}
+
+// The patterns of a value read line by line: one pair of brackets around it dropped, split on the commas outside braces, each
+// part trimmed and unquoted, empty parts dropped.
+function linePatterns(raw: string): string[] {
+  let v = lineValue(raw);
+  if (v.startsWith('[') && v.endsWith(']')) v = v.slice(1, -1);
+  return splitPatterns(v).map(unquoted).filter((part) => part !== '');
+}
+
 const KEY_LINE = /^([A-Za-z_][A-Za-z0-9_-]*):(?:$| (.*)$)/;
 const ITEM_LINE = /^ *- (.*)$/;
+// The words YAML's core schema reads as true.
+const TRUE_WORDS = new Set(['true', 'True', 'TRUE']);
 
 /**
  * A header that is not YAML, read line by line for the four keys a file's scope needs: tools write patterns that start with `*`
@@ -102,23 +120,19 @@ function linesHeader(text: string): Record<string, unknown> | null {
     if (key !== null) {
       keys += 1;
       const [, name, raw] = key;
-      const value = raw === undefined ? '' : raw.trim();
+      const value = lineValue(raw ?? '');
       open = null;
       if (name === 'alwaysApply') {
-        if (value === 'true') meta.alwaysApply = true;
+        if (TRUE_WORDS.has(value)) meta.alwaysApply = true;
       } else if (name === 'globs' || name === 'paths' || name === 'applyTo') {
-        if (value === '') {
-          open = [];
-          meta[name] = open;
-        } else {
-          meta[name] = unquoted(value);
-        }
+        open = value === '' ? [] : null;
+        meta[name] = open ?? linePatterns(value);
       }
       continue;
     }
     const item = ITEM_LINE.exec(line);
     if (item !== null) {
-      open?.push(unquoted(item[1]!));
+      open?.push(...linePatterns(item[1]!));
       continue;
     }
     if (line.startsWith(' ') || line.startsWith('\t')) continue;   // a continuation

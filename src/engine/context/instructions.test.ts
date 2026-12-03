@@ -523,3 +523,35 @@ test('a file left out as import_only or bad_patterns uses none of the total', as
     ['AGENTS.md', 'ok', 16_000], ['CLAUDE.md', 'import_only', 0], ['REVIEW.md', 'bad_patterns', 0], ['.cursorrules', 'ok', 8_000],
   ]);
 });
+
+test('read line by line, a value in brackets or in quoted parts gives its patterns, beside a line YAML refuses', async () => {
+  const refused = 'description: Rules: read first';
+  for (const value of ['globs: ["src/**", "lib/**"]', 'globs: [*.ts, *.tsx]', "globs: '*.ts', '*.tsx'", 'globs:\n  - "src/**", "lib/**"']) {
+    const text = `---\n${refused}\n${value}\n---\nBody.`;
+    assert.deepEqual(await headed(text, value.includes('*.ts') ? ['src/a.tsx'] : ['lib/a.rb']), { status: ['.cursor/rules/x.mdc', 'ok', 'ok'], shown: 'Body.', chars: 5 }, value);
+    assert.equal((await headed(text, ['src/a.ts'])).status[2], 'ok', value);
+    assert.equal((await headed(text, ['docs/readme.txt'])).status[2], 'no_match', value);
+  }
+});
+
+test('read line by line, a # after a space in an unquoted value starts a comment', async () => {
+  const text = '---\ndescription: Rules: read first\nglobs: src/** # the code\n---\nBody.';
+  assert.equal((await headed(text, ['src/a.ts'])).status[2], 'ok');
+  assert.equal((await headed(text, ['docs/readme.txt'])).status[2], 'no_match');
+  // A # with no space before it is part of the pattern, and so is one inside a quoted value.
+  const inside = '---\ndescription: Rules: read first\nglobs: src/a#b.ts\n---\nBody.';
+  assert.equal((await headed(inside, ['src/a#b.ts'])).status[2], 'ok');
+  const quoted = "---\ndescription: Rules: read first\nglobs: 'src/ #x'\n---\nBody.";
+  assert.equal((await headed(quoted, ['src/ #x'])).status[2], 'ok');
+  const always = '---\ndescription: Rules: read first\nglobs: src/**\nalwaysApply: true # always\n---\nBody.';
+  assert.equal((await headed(always, ['docs/readme.txt'])).status[2], 'ok');
+});
+
+test('alwaysApply is read alike as YAML and line by line: true, True and TRUE are true, "true" and yes are not', async () => {
+  for (const [value, code] of [['true', 'ok'], ['True', 'ok'], ['TRUE', 'ok'], ['"true"', 'no_match'], ['yes', 'no_match']] as const) {
+    const yaml = `---\nglobs: src/**\nalwaysApply: ${value}\n---\nBody.`;
+    const lines = `---\ndescription: Rules: read first\nglobs: src/**\nalwaysApply: ${value}\n---\nBody.`;
+    assert.equal((await headed(yaml, ['docs/readme.txt'])).status[2], code, `yaml ${value}`);
+    assert.equal((await headed(lines, ['docs/readme.txt'])).status[2], code, `lines ${value}`);
+  }
+});
