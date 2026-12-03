@@ -368,7 +368,7 @@ Notes say when only the newest 300 pull requests were measured, when comments or
 
 A card titled **Automatic approval** sits under the four headline numbers and above **At each threshold**. It is shown for a repository in shadow or with approval on. With approval off, it is shown only when the window holds shadow decisions, and then says `Off now. These are the shadow decisions of this window.` With approval off and none, there is no card. A repository that never uses shadow or approval has the page it has always had.
 
-It shows the repository's mode as a badge (`Shadow`, or `On, strict, 5% audit` as in the Overview) and three numbers.
+It shows the repository's mode as a badge (`Shadow`, `Off` for approval off with shadow decisions in the window, or `On, strict, 5% audit` as in the Overview) and three numbers.
 
 | Mode | Numbers |
 |---|---|
@@ -379,12 +379,12 @@ Each pull request counts by its **first** would-be approval (in shadow) or its f
 
 Below them:
 
-- **A notice**, in shadow, when the newest stored state of the base branch's rule is not `on`: `Setup still to do before real approval.`, saying that the branch does not dismiss stale approvals nor require the merge gate's check, or that its rule could not be read (with the read's code), and that shadow decisions leave this condition out. With no base branch stored, it reads `The rule of the base branch could not be read (<code>).`
+- **A notice**, in shadow, when the newest stored state of the base branch's rule is not `on`: `Setup still to do before real approval.`, saying that the branch does not dismiss stale approvals nor require the merge gate's check, or that its rule could not be read (with the read's code), and that shadow decisions leave this condition out. With no base branch stored, it reads `The base branch does not dismiss ...` when the rule is off, and `The rule of the base branch could not be read (<code>).` when it could not be read.
 - **The too-few line**, `Fewer than 20 would-be approvals in this window: too few for these numbers to mean much.` (`approvals` with approval on). The numbers stay shown.
 - **Why the others would not be approved**: the pull requests with a decision and no approval, grouped by the code of their newest decision, most frequent first.
 - **Would-be approvals that needed a person** (`Approved pull requests that needed a person` with approval on): the pull requests a person stepped in on or a revert undid, newest first, at most 20, each with its number, title as stored, what happened (`Stepped in`, or `Reverted by #<n>`) and the highest score of the counted review.
 - **A closing line** saying that pull requests closed in the window were counted, each by its first approval, that a comment outside the diff that asks for no changes is not counted, and that changes after the last review are not seen.
-- **Export decisions (CSV)**, for admins only (see [Export the decisions](automatic-approval.md#export-the-decisions)). It passes the window shown, and **Since install** passes none.
+- **Export decisions (CSV)**, for admins only (see [Export the decisions](automatic-approval.md#export-the-decisions)). It passes the window shown, and **Since install** passes none. The card and the file select differently: the card takes the pull requests closed in the window, the file takes the reviews published in the range, those of open pull requests included.
 
 The card's **Reverted** can differ from **Outside signals**. The card's number is a share of the card's own approved pull requests: the merged ones among them that a merged revert names. **Outside signals** counts the reverts merged in the window, wherever the pull request they undo closed.
 
@@ -484,7 +484,7 @@ Until then, such a setting says `Takes effect when the service restarts`. A save
 
 Everyone signed in, admin or viewer, sees the same data for every repository the service holds records of. **Nothing narrows this to a person's access on GitHub**: someone with no read access to a repository still sees its pull request titles, authors and branches; the login of whoever asked for a review with `/review` or `/done`; the model's own words on each review page, including reasons below the threshold and dry-run findings that **never appeared on GitHub**; who resolved each thread; feedback reasons; and in Memory, the start of what people wrote (one line of at most 200 characters) with their logins.
 
-Only admins export decisions. The file holds no login, title, branch, path or message, and no other free text, so it shows no more than the Repositories card does.
+Only admins export decisions. The file holds no login, title, branch, path or message, and no other free text.
 
 A login beside a feedback reason is what an extension module reported, unverified, and is shown only when it has GitHub's shape. No answer holds the loaded config, a secret, a review's posted body or comments, the model's summary, a quote of code, thread replies or GitHub's ids, and no answer but the one that made it holds a one-time password.
 
@@ -648,7 +648,7 @@ The UI is a React app over a JSON API under `/api/`. Every route but `/api/auth/
 | `GET /api/overview?days=` | The Overview; `days` 7, 30 or 90 (default 30) |
 | `GET /api/health` | Dependencies, open alerts (at most 50) and recent ones (at most 5) |
 | `GET /api/repositories` | Repositories with a stored pull request, at most 200 |
-| `GET /api/repositories/<owner>/<name>/decisions.csv?from=&to=` | Admin. The repository's approval decisions as `text/csv`, one row for each review published from `from` to `to` (UTC dates, both included, both or neither); 422 `range_too_large`; 503 `busy` while another export runs |
+| `GET /api/repositories/<owner>/<name>/decisions.csv?from=&to=` | Admin. The repository's approval decisions as `text/csv`, one row for each published review with a decision from `from` to `to` (UTC dates, both included, both or neither); 422 `range_too_large`; 503 `busy` while another export runs or while the service stops |
 | `GET /api/repositories/<owner>/<name>/quality?days=` | `days` 7, 30, 90 or `all` (default 30). 200 with `state` `ready`, `computing` or `failed`, never 500 |
 | `GET /api/memory?kind=&repo=&q=&before=` | A page of records; `kind` is `human_signal`, `revert` or `lesson` |
 | `PUT /api/memory/<id>` | Admin, token. `{ "on": true }` or `{ "on": false }`: 200 with the record; 404 if missing or expired |

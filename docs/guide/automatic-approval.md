@@ -157,7 +157,7 @@ A read that fails gives its usual code (`record_unreadable`, `author_unreadable`
 
 ### What it leaves alone
 
-Nothing on GitHub differs from approval off: no approval, no paragraph at the end of the review, no check, no label and no withdrawal. The review is posted as a comment, as it is with approval off, and no withdraw job is stored for it. The merge gate does not read a shadow decision. A review stored in shadow has `approved` false and `approval_code` null, so everything that reads those two columns sees a review with no decision.
+Nothing on GitHub differs from approval off: no approval, no paragraph at the end of the review, no check, no label and no withdrawal. The review is posted as a comment, as it is with approval off. Shadow stores no withdraw job of its own; an approval that still stands from a time approval was on is withdrawn as it is with approval off. The merge gate does not read a shadow decision. A review stored in shadow has `approved` false and `approval_code` null, so everything that reads those two columns sees a review with no decision.
 
 Two things that approval on changes about a review do not apply in shadow, and both behave as with approval off:
 
@@ -168,7 +168,7 @@ With approval on, later reviews judge some threads again and can close them. So 
 
 ### What it reads and costs
 
-A shadow decision reads what a real one reads up to the condition where it stops: the pull request's runs and stored comments from the database, the listed teams for an author not listed by login, the review threads, and the rule when conditions 1 to 9 held (see [What it costs](#what-it-costs)). It makes no audit draw, stores no withdraw job and adds no paragraph to the review.
+A shadow decision reads what a real one reads up to the condition where it stops: the pull request's runs and stored comments from the database, the listed teams for an author not listed by login, the review threads, and the rule when conditions 1 to 9 held (see [What it costs](#what-it-costs)). It makes no audit draw, stores no withdraw job of its own and adds no paragraph to the review.
 
 At start, the check of the app's permissions is made for repositories with approval on only. A repository that is only in shadow raises no `feature_off` for a missing `Administration` read or `Members` read: the read fails with its code at each decision, and the Repositories card shows it.
 
@@ -193,9 +193,11 @@ In dry run nothing is decided, in shadow or not.
 
 1. Make the base branch dismiss stale approvals, or require the gate's check (see [Make the base branch dismiss stale approvals](#make-the-base-branch-dismiss-stale-approvals)).
 2. Require an approving review on the base branch (see [Require an approving review](#require-an-approving-review)).
-3. Give the app `Administration` read, and have each installation accept it (see [Give the app `Administration` read](#give-the-app-administration-read)).
+3. Give the app `Administration` read, and have each installation accept it (see [Give the app `Administration` read](#give-the-app-administration-read)). With a team among the approved authors, the app also needs `Members` read, which the service checks at start once approval is on (see [Limit approval to some authors](#limit-approval-to-some-authors)).
 4. Look at the Repositories card: its notice that the rule is off or could not be read is gone once the newest shadow decision read the rule as `on`.
 5. Write `autoApprove: true`.
+
+A pull request that is open at the switch gets its first real decision at its next posted review.
 
 A switch from on to shadow or off leaves the approvals that stand to the withdrawal rules (see [Withdrawal](#withdrawal)): nothing is withdrawn because of the switch alone.
 
@@ -214,10 +216,10 @@ There is one row for each published review with a decision, oldest first: a deci
 | `published_at` | When the review was posted, UTC, ISO 8601 |
 | `mode` | `on` or `shadow` |
 | `decision` | `approved`, `not_approved`, `audit_sample`, `would_approve` or `would_not_approve` |
-| `code` | The decision's code (see [Reasons for not approving](#reasons-for-not-approving)); for a shadow decision, `approved` or the first condition that failed. Empty for an approval adopted from GitHub. A code the service does not know is written `unknown` |
+| `code` | The decision's code (see [Reasons for not approving](#reasons-for-not-approving)); for a shadow decision, `approved` or the first condition that failed. Empty for an approval adopted from GitHub. A stored value that is not of a short code's shape is written `unknown` |
 | `rule` | In shadow, the base branch's rule as read: `on`, `off` or the short code of the read that failed. Empty otherwise, and for a shadow decision made before conditions 1 to 9 held |
 | `highest_score` | The review's highest score |
-| `threshold` | The threshold in force when the decision was made. Empty for a decision made before the migration `0019_approval_shadow` |
+| `threshold` | The threshold in force when the decision was made. Empty for a decision made before the migration `0019_approval_shadow`, and for an approval adopted from GitHub |
 | `models` | The models the run used, joined by a space. Empty when the run's stored result is over 2 MB |
 | `service_version` | The release of the service that made the run. Empty for a run made before it was stored |
 | `dismissed_at` | For an approval, when it was dismissed |
@@ -227,19 +229,20 @@ There is one row for each published review with a decision, oldest first: a deci
 | `merged_at` | When the pull request was merged, if it was |
 | `person_stepped_in` | `yes`, `no` or `not_computed`, from this review on, by the rules above. A review asking for changes, at or after this review, makes it `yes` even where the labels were not built |
 | `person_commented` | `yes`, `no` or `not_computed`. `yes` only when the pull request was not stepped in and a person commented from this review on; `not_computed` when the labels were not built in full, and also when `person_stepped_in` is `not_computed` and a comment is on record. It is never `no` where the answer is not known |
-| `reverted_by` | The number of the merged pull request that reverted this one, or empty |
+| `reverted_by` | For a pull request that was merged, the number of the merged pull request that reverted it; else empty |
 
-The two person columns are written `not_computed`, never `no`, wherever the labels could not be built in full: the pull request is still open, its comments or runs were cut by the measure's bounds, its scores could not be read, or the group's time ran out before it was reached. A file meant as evidence never says `no` for what was not looked at.
+The two person columns are never written `no` wherever the answer is not known. They are written `not_computed` wherever the labels could not be built in full (though a review asking for changes still makes `person_stepped_in` `yes`): the pull request is still open, its comments or runs were cut by the measure's bounds, its scores could not be read, or the group's time ran out before it was reached. A file meant as evidence never says `no` for what was not looked at.
 
 ### Bounds
 
 - **At most 2,000 pull requests with a decision, and 50,000 rows.** A range past either is refused with `range_too_large`: shorten it. A decision published while the file is read counts, so a range near a bound can be refused after it began.
 - **Groups of up to 300 pull requests**, the size of one measure for the Repositories page, each under the same bounds for its comments and runs. Each group takes the measure's place in the service, so an export and the Repositories page never measure at once, and no connection is held for the whole file.
 - **One export at a time** in the service. A second one is refused with 503 `busy` until the first ends.
+- **Long ranges go to the command.** The route builds the whole file before it answers, so behind a proxy with a read timeout a long export can fail in the browser; [the command](#run-the-command) has no such limit.
 
 ### Download it
 
-An admin finds **Export decisions (CSV)** on the card of the Repositories page. It passes the window shown, and **Since install** passes none. The file's name holds the repository and the dates (`visto-ai-decisions-acme-shop-2026-11-01-2026-11-30.csv`). Viewers and guests are not shown the button, and the route refuses them (see [API reference](the-ui.md#api-reference)).
+An admin finds **Export decisions (CSV)** on the card of the Repositories page. It passes the window shown, and **Since install** passes none. The card and the file select differently: the card takes the pull requests closed in the window, the file takes the reviews published in the range, those of open pull requests included. The file's name holds the repository and the dates (`visto-ai-decisions-acme-shop-2026-11-01-2026-11-30.csv`). Viewers and guests are not shown the button, and the route refuses them (see [API reference](the-ui.md#api-reference)).
 
 ### Run the command
 
@@ -250,6 +253,8 @@ docker compose exec -T app npm run --silent decisions -- --config /config/config
 ```
 
 `--from` and `--to` are both written or both left out (every decision). `--silent` is there because without it npm writes its own lines to standard output before the file.
+
+The command does not wait for the service's measure and is not held to one export at a time: it runs each group as soon as the one before it ends, on database connections of its own. The bounds on pull requests and rows apply as they do to the route.
 
 The file goes to standard output. A refusal or a failure goes to standard error as a short code: `range_too_large`, `not_migrated` for a database without the migration `0019_approval_shadow`, or the failure's code. The exit code is 0 when the file is written, 1 for a refusal or a failure and 2 for a usage or config problem. The command never migrates and writes no log line.
 
@@ -579,7 +584,7 @@ A review decided in shadow records the same decision in other columns, and leave
 |---|---|
 | `shadow_code` | The would-be decision of a shadow review (`approved`, or the first condition that failed). Null on every other row |
 | `shadow_rule` | In shadow, the base branch's rule as read: `on`, `off` or the code of the read that failed. Null when it was not read |
-| `service_version` | The release of the service that made the run. Null for a run from before the migration |
+| `service_version` | The release of the service that made the run, stored for every run, decided or not. Null for a run from before the migration |
 | `decided_threshold` | The threshold in force when the decision was made, which can differ from the one the run was scored with |
 | `decided_threads` | The thread rule in force (`strict` or `gate`) |
 | `decided_read` | The code of the read that failed, when the decision names one |
@@ -605,7 +610,7 @@ where owner = 'acme' and repo = 'shop' and number = 7 and published and shadow_c
 - **Audited pull requests.** A pull request drawn for the audit sample has made every read above, as one that is approved, and is posted as a comment. The draw itself makes no read and no request. A condition that fails before the draw is named instead, so a pull request drawn at a head where another condition fails shows only that reason.
 - **Withdraw jobs.** A withdraw job runs after each publication on a pull request with a standing approval, the approving one included, and usually finds nothing to do. Each start reads the pull request and, on an open one, every standing approval, so the job after an approving publication reads that approval once. An approval withdrawn takes two or three calls.
 - **The paragraph.** Every review of a repository with approval on carries one more paragraph. In shadow it carries none.
-- **In shadow.** A decision makes the database reads and the GitHub reads of the conditions it reaches, up to the rule's read when conditions 1 to 9 held. It makes no audit draw and stores no withdraw job. An export reads the database only, one statement at a time, in the measure's place.
+- **In shadow.** A decision makes the database reads and the GitHub reads of the conditions it reaches, up to the rule's read when conditions 1 to 9 held. It makes no audit draw and stores no withdraw job of its own; an approval that still stands from approval on is withdrawn as with approval off. An export reads the database only, one statement at a time, in the measure's place.
 - **Notifiers.** An extension module's notifier is told of an approval, and of an audited review, as of any published review. Nothing in the notice tells them apart except the body's last paragraph, which the body of an adopted review lacks.
 - **With approval off too.** Out of dry run, every delivery of a push, a retarget, a reopening, a merge and a dismissed review reads `review_runs` once in its transaction, and so do each publication, each start and each gate evaluation. The withdraw lane looks for due jobs with the other lanes. The state of the app's listed reviews and the access of thread comments are read and not stored. A review GitHub holds as an approval, found already posted, is recorded as one. A review another job recorded, when GitHub refuses its inline comments, is written whole naming no requester.
 
