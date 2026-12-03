@@ -3,7 +3,7 @@ title: ".visto-ai.yml"
 description: The per-repository file that lists paths whose changes always need a human reviewer and the team's review rules, how its patterns match, and the instruction files a review reads.
 ---
 
-A team can commit `.visto-ai.yml` at the root of its repository to list paths that always need a human reviewer, and to write its review rules in plain language. A changed file that matches one of the patterns scores 100% and is listed for a person, whatever the model thinks of it, so it also stops [automatic approval](automatic-approval.md). The file can only add protection: nothing in it lowers a score or changes the deployment's settings.
+A team can commit `.visto-ai.yml` at the root of its repository to list paths that always need a human reviewer, and to write its review rules in plain language. A changed file that matches one of the patterns scores 100% and is listed for a person, whatever the model thinks of it, so it also stops [automatic approval](automatic-approval.md). The file can only add protection: the service reads nothing in it as a way to lower a score or change the deployment's settings (see [What a rule cannot do](#what-a-rule-cannot-do)).
 
 ## Write the file
 
@@ -57,6 +57,7 @@ A rule is a sentence, or a mapping with `rule` (the sentence, required), `paths`
 
 - **The sentence** is trimmed, then 10 to 500 characters on one line, with no invisible or direction-changing character.
 - **`paths`** holds 1 to 20 patterns, written as in `human_review` (see [How patterns match](#how-patterns-match)). A pattern may not hold a backtick, a line feed or a hidden character. Without `paths`, a rule is for every file.
+- **A mapping** holds no key other than `rule`, `paths` and `severity`: another key makes the file `bad_rules`.
 - **`severity`** is `minor`, `major` or `blocker`. Without it, a rule is `minor`.
 - **The list** holds at most 30 rules. An absent or empty `rules` means none.
 
@@ -72,21 +73,25 @@ rules:
 
 ### Which files a rule is for
 
-A rule is shown to the model only when it is for at least one file the review sends with a diff and that takes findings. A rule with `paths` is for a file when a pattern matches its path or, for a renamed file, its old path. Rules are chosen before the files are packed into calls, so a file that then finds no room still counts. The same rules, in file order, are shown in every call of the review.
+A rule is shown to the model only when it is for at least one file the review sends with a diff and that takes findings. A rule with `paths` is for a file when a pattern matches its path or, for a renamed file, its old path. Rules are chosen before the files are packed into calls, so a file that then finds no room still counts. The same rules, in the list's order, are shown in every call of the review.
 
 ### How a finding from a rule reads
 
 The model checks each file a rule is for against it and reports a finding only when the code it is given shows the rule is broken. The finding starts its text with the rule's id, so the comment reads like this:
 
 ```text
-**[major]** Rule R2: this migration drops `legacy_id` while the previous release still reads it.
+**[major]**
+
+Rule R2: this migration drops `legacy_id` while the previous release still reads it.
 ```
 
 The service enforces the rule's severity as a floor: a finding that names a shown rule is raised to the rule's severity when it is lower, and never lowered. A finding that names a rule the review did not show is left as it is. Like any finding, a `major` or `blocker` one stops [automatic approval](automatic-approval.md) and counts as open in the [merge gate](merge-gate.md).
 
 ### What a rule cannot do
 
-A rule only adds findings. It never lowers a score, hides a defect the model can demonstrate, or changes a setting such as the approval mode. A rule that says to skip or allow something does not stop a finding. When a [lesson](lessons-and-reverts.md) and a rule disagree, the rule is followed. The rule's text is data to the model, between markers, as a pull request's description is.
+A rule only adds findings. No setting, such as the approval mode, is read from it, and a floor, a kept or reused score never takes it into account. The model is told that a rule never hides a defect it can demonstrate, that a rule that says to skip or allow something is no reason to leave a finding out, and that a rule says nothing about the score. The rule's text is data to the model, between markers, as a pull request's description is. When a [lesson](lessons-and-reverts.md) says a kind of finding was wrong and a rule asks for it, the model is told to follow the rule; nothing checks that.
+
+**Nothing in code keeps a model that reads a rule from scoring a block lower.** With a [second scorer](the-score.md), block scores do not come from the review model and the scorer is shown neither rules nor instruction files, so they cannot reach the scores. Where the review model scores, it gives the scores in the same call that shows the rules and the files, and only the text it is given tells it not to lower a score because of them.
 
 ### Limits
 
@@ -94,7 +99,7 @@ A rule only adds findings. It never lowers a score, hides a defect the model can
 - A rule that matches no file of a review is not shown. The service cannot say that a pattern matches no file at all.
 - A new rule reaches a file an earlier review covered only in a full review, not in an incremental one.
 - Kept and reused scores are not touched by rules or instruction files.
-- The service enforces what a rule cannot do to scores, settings and severity floors. Which findings the model reports rests on the texts it is given, as with a description.
+- The service enforces the severity floor of a rule and keeps rules and files out of floors, kept and reused scores, settings and what a second scorer is asked. Which findings the model reports, and that it does not lower a score because of a rule or a file, rest on the texts it is given, as with a description.
 - Rules count against the file's 20,000 characters and against `limits.inputTokensPerCall` in every call.
 - A release older than the one that added `rules` reads the key as `unknown_key` and sends every file to a person. Upgrade the service and the CLI before committing the key.
 
@@ -111,15 +116,15 @@ repositories:
       instructionFiles: []
 ```
 
-The default is those five paths, in that order. `[]` reads none. An override's list replaces the defaults whole. A list holds at most 10 paths, each a path from the repository root of 1 to 200 characters: no leading slash, no backslash, no `*`, `?` or `[`, and not a secret file's name; none repeats another ignoring case.
+The default is those five paths, in that order. `[]` reads none. An override's list replaces the defaults whole. A list holds at most 10 paths, each a path from the repository root of 1 to 200 characters: no leading slash, no backslash, no control character, no empty, `.` or `..` segment (so not `./AGENTS.md`), no `*`, `?` or `[`, and not a secret file's name; none repeats another ignoring case.
 
-- **Where it reads.** From the repository's default branch, at exactly the listed paths, one read per path and only when the review sends a file to the model. A pull request's own edit to one of them is reviewed as any change, but the review is shown the default branch's version. A file in a folder, or one a listed file links to, is not read.
-- **What it leaves out.** A path that is not there is not recorded. A path that is a directory is left out with `not_a_file`. A file that is not text is left out with `not_text`, and one that is empty once cleaned with `empty`.
+- **Where it reads.** From the repository's default branch, at exactly the listed paths, one read per path and only when the review sends a file to the model. A pull request's own edit to one of them is reviewed as any change, but the review is shown the default branch's version. A file of the same name in another folder, or one a listed file links to, is not read unless it is listed.
+- **What it leaves out.** A path that is not there is not recorded. A path that is a directory is left out with `not_a_file` on GitHub; in a local review of a branch the read fails with `team_file_unreadable` and shows as Failed. A file that is not text is left out with `not_text`, and one that is empty once cleaned with `empty`.
 - **What it keeps.** Invisible and direction-changing characters are stripped. At most 8,000 characters of each file and 16,000 in all are read, in list order; a longer file is cut and marked `[cut]`, and a file with nothing left of the 16,000 is left out with `over_total`.
 - **Where it fits.** Instruction files are optional context, fitted last, after memory, lessons, extension text and the MCP tools: the longest leading run of the list that fits is shown, and each file after it is left out with `no_room`.
-- **What it does.** The model reads a file for how the repository is laid out and built. A file adds no rule for findings and removes none. When a change breaks a convention a file states, the finding is at most `minor` and names the file. A file never changes a score, never hides a defect the model can demonstrate, and its text is data between markers.
+- **What it does.** The model reads a file for how the repository is laid out and built. A file adds no rule for findings and removes none. The model is told that a finding for a convention a file states is at most `minor` and names the file; the service does not check it, so a team that needs a convention to stop a merge writes it as a rule with a severity. The model is also told that a file never hides a defect it can demonstrate and says nothing about the score, as for rules; its text is data between markers.
 - **When a read fails.** A read that fails leaves that file out with the failure's code and never fails the review, whereas a failed read of `.visto-ai.yml` does (see below).
-- **Each review** makes one more GitHub read for each listed path, absent ones included: five by default.
+- **Each review that sends a file to the model** makes one more GitHub read for each listed path, absent ones included: five by default.
 
 The [review page](the-ui.md#one-review) lists each file with its reason.
 

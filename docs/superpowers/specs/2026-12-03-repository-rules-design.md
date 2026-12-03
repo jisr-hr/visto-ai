@@ -194,6 +194,7 @@ The "Dependencies on this review" card gains two kinds after lessons, read from 
 - Kept and reused scores are not touched by rules or files.
 - The service enforces what a rule cannot do for scores, settings and severity floors; what the model chooses to report rests on the texts, as with the description.
 - A release older than this one reads `rules` as `unknown_key` and sends every file to a person: upgrade the service and the CLI before committing the key.
+- Where the review model gives the scores (no second scorer), only the texts tell it that a rule or a file says nothing about the score; nothing in code checks it.
 - Rules count against the file's 20,000 characters and against `limits.inputTokensPerCall` in every call.
 - Each review makes one more GitHub read per listed path, absent ones included: five by default.
 - Only listed paths are read: no nested file, no linked file.

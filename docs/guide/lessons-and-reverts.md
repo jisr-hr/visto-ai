@@ -93,7 +93,7 @@ Lessons are data between markers with the review's token, under `LESSON_RULES` i
 - says nothing about the score;
 - is never mentioned in the answer.
 
-When a lesson and a repository rule disagree, the rule is followed (see [Rules](visto-ai-yml.md#rules)).
+When a lesson says a kind of finding was wrong and a repository rule asks for it, the model is told to follow the rule; nothing in code checks it (see [Rules](visto-ai-yml.md#rules)).
 
 A lesson can keep a finding from being raised, which is what it is for, and one major finding fewer can change what the merge gate or an automatic approval decides. No floor, verdict or gate reads a lesson directly, and nothing in code checks what the model makes of it.
 
