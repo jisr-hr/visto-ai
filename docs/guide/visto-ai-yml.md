@@ -112,21 +112,43 @@ Files such as `AGENTS.md` that a team writes for people and coding agents are re
 ```yaml
 repositories:
   defaults:
-    instructionFiles: [AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md, REVIEW.md]
+    instructionFiles: [AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md, REVIEW.md, .cursor/rules, .claude/rules]
   overrides:
     acme/shop:
       instructionFiles: []
 ```
 
-The default is those five paths, in that order, so after an upgrade a repository that holds any of them has them shown with no setting changed: up to about 5,900 tokens more in each call of a review, as the service counts them against `limits.inputTokensPerCall`. `[]` reads none and turns that off. An override's list replaces the defaults whole. A list holds at most 10 paths, each a path from the repository root of 1 to 200 characters: no leading slash, no backslash, no control character, no invisible or direction-changing character, no space at its start or end, no empty, `.` or `..` segment (so not `./AGENTS.md`), no `*`, `?`, `[`, `<`, `>` or backtick, and not a secret file's name; none repeats another ignoring case.
+The default is those seven entries, in that order: five files, then two directories. After an upgrade a repository that holds any of them has them shown with no setting changed. `[]` reads none and turns that off. An override's list replaces the defaults whole. A list holds at most 10 entries, each a path from the repository root of 1 to 200 characters: no leading slash, no backslash, no control character, no invisible or direction-changing character, no space at its start or end, no empty, `.` or `..` segment (so not `./AGENTS.md`), no `*`, `?`, `[`, `<`, `>` or backtick, and not a secret file's name; none repeats another ignoring case.
 
-- **Where it reads.** From the repository's default branch, at exactly the listed paths, one read per path and only when the review sends a file to the model. A pull request's own edit to one of them is reviewed as any change, but the review is shown the default branch's version. A file of the same name in another folder, or one a listed file links to, is not read unless it is listed.
-- **What it leaves out.** A path that is not there is not recorded. A path that is a directory is left out with `not_a_file` on GitHub; in a local review of a branch the read fails with `team_file_unreadable` and shows as Failed. A file that is not text is left out with `not_text`, and one that is empty once cleaned with `empty`. A file whose cleaned text is the same as that of an earlier file that is shown, such as a `CLAUDE.md` that links to `AGENTS.md`, is left out with `same_text` and uses none of the 16,000.
-- **What it keeps.** Invisible and direction-changing characters are stripped. At most 8,000 characters of each file and 16,000 in all are read, in list order; a longer file is cut and marked `[cut]`, and a file with nothing left of the 16,000 is left out with `over_total`.
+- **File or directory.** An entry names a file or a directory, and the read finds out which. A file that is not there, or a directory that is not, is not recorded.
+- **What a directory gives.** The files directly inside it whose name ends in `.md` or `.mdc`, in any case, read in the order of their names by code unit. Nothing deeper is read, so a directory that holds only folders gives nothing. A name from the repository that could not be written as a configured path is not read; the review's audit counts such names (`instruction_names_refused`). A directory with no file to read is recorded as `no_files`. On the review page each file stands on its own row under its own path.
+- **How many files.** A review reads at most 30 files. The files listed directly count first, a read that failed included, then each directory's files in list order. A directory whose files do not all fit is read as far as the count goes and recorded as `over_count`. The directory itself does not count.
+- **A header.** A file may start with a line `---`, a header of YAML, and a closing line `---` within its first 4,000 characters, as Cursor and some other tools write. The header is read and never shown to the model; the file's text is what follows it. Three keys of the header name paths: `globs`, `paths` and `applyTo`. Each holds one string of patterns separated by commas, or a list of strings; `{a,b}` stands for both. A pattern is read as a rule's `paths` pattern is (see [How patterns match](#how-patterns-match)), so one with no slash matches at any depth. A pattern that holds `[` or a backslash, starts with `!`, or is not a usable pattern is dropped. A file with at least one pattern left is shown only when the change touches one of them, the old path of a renamed file included; otherwise it is left out with `no_match` and uses none of the room. A file whose header names paths but keeps none, or more than 200 patterns (counted as written and again after braces are expanded, before duplicates are removed), is left out with `bad_patterns`. `alwaysApply: true` makes the file one for every change, whatever the patterns. A key with no value, an empty string or an empty list names no path, so a file whose header has only that, or a `description`, is for every change. A text that starts with `---` and holds no such header is shown whole.
+- **A pointer.** A file in which every line that is not blank is `@` and a path, such as a `CLAUDE.md` that only imports `AGENTS.md`, is left out with `import_only`. The path it names is not read on its account: to have that file read, list it.
+- **Where it reads.** From the repository's default branch, at exactly the listed paths, and only when the review sends a file to the model. A pull request's own edit to one of them is reviewed as any change, but the review is shown the default branch's version. A file of the same name in another folder, or one a listed file links to, is not read unless it is listed.
+- **What it leaves out.** A file that is not text is left out with `not_text`, and one that is empty once cleaned (and once its header is taken away) with `empty`. A file whose text, after its header, is the same as that of an earlier file that is shown, such as a `CLAUDE.md` that links to `AGENTS.md`, is left out with `same_text` and uses none of the room. `not_a_file` shows only where a source cannot list a directory.
+- **What it keeps.** Invisible and direction-changing characters are stripped. At most 16,000 characters of each file and 24,000 in all are read, in list order; a longer file is cut and marked `[cut]`, and a file with nothing left of the 24,000 is left out with `over_total`.
 - **Where it fits.** Instruction files are optional context, fitted last, after memory, lessons, extension text and the MCP tools: the longest leading run of the list that fits is shown, and each file after it is left out with `no_room`.
+- **What it costs.** The service counts a token as three characters. Two files cut at 16,000 and 8,000 characters cost 8,548 tokens in each call of the review, and a test pins that number. It is not a ceiling: many short files that together fill 24,000 characters cost more, because each file shown adds its markers, about 20 tokens, and a third of its path's length. All of it counts against `limits.inputTokensPerCall`.
 - **What it does.** The model reads a file for how the repository is laid out and built. A file adds no rule for findings and removes none. The model is told that a finding for a convention a file states is at most `minor` and names the file; the service does not check it, so a team that needs a convention to stop a merge writes it as a rule with a severity. The model is also told that a file never hides a defect it can demonstrate and says nothing about the score, as for rules; its text is data between markers.
-- **When a read fails.** A read that fails leaves that file out with the failure's code and never fails the review, whereas a failed read of `.visto-ai.yml` does (see below).
-- **Each review that sends a file to the model** makes one more GitHub read for each listed path, absent ones included: five by default.
+- **When a read fails.** A read that fails leaves that file out with the failure's code and never fails the review, whereas a failed read of `.visto-ai.yml` does (see below). A failed listing of a directory is shown the same way, on the directory's row.
+- **GitHub reads.** Each review that sends a file to the model makes one GitHub read for each listed entry, absent ones included: seven by default. A listed directory adds one read for each file it gives.
+
+A rule file with a header, with invented content:
+
+```markdown
+---
+description: How invoices are rounded
+globs: "src/billing/**/*.ts"
+alwaysApply: false
+---
+
+Amounts are integers of the smallest unit. Round once, when the invoice is closed.
+```
+
+This file is shown only when a change touches a TypeScript file under `src/billing`. To show a review checklist kept somewhere else, such as `docs/review-checklist.md`, list its path.
+
+A directory is read at one level. A directory of skills that holds a folder for each skill gives nothing, and such packs are not meant for this setting: list the files that tell the model about the repository.
 
 **Instruction files are not protected paths.** A pull request that changes `.visto-ai.yml` always goes to a person, but one that changes a listed instruction file does not: with automatic approval on, an edit to `AGENTS.md` can be approved and merged with no person reviewing it, and then stands in every later prompt of the repository, held back only by what the model is told about it. When every edit to such a file should need a person, list it under `human_review`:
 
