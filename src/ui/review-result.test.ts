@@ -135,7 +135,7 @@ test("rules and instruction files are read with the card's guards", () => {
   ]);
   const eleven = Array.from({ length: 11 }, (_, i) => file(`f${i}.md`, 'ok', 'ok', 1, 1));
   assert.equal(dependenciesOf({ dependencies: { instructions: eleven } }).length, 10);
-  const bad = [file('a'.repeat(201), 'ok', 'ok', 1, 1), file('a\u000Ab', 'ok', 'ok', 1, 1), file('', 'ok', 'ok', 1, 1), file('x.md', 'weird', 'ok', 1, 1)];
+  const bad = [file('a'.repeat(201), 'ok', 'ok', 1, 1), file('a\u000Ab', 'ok', 'ok', 1, 1), file('a\u200Bb.md', 'ok', 'ok', 1, 1), file('', 'ok', 'ok', 1, 1), file('x.md', 'weird', 'ok', 1, 1)];
   assert.deepEqual(dependenciesOf({ dependencies: { instructions: bad, rules: { status: 'error', shown: 1, written: 1 } } }), []);
   assert.equal(dependenciesOf({ dependencies: { rules: { status: 'skipped', code: 'Not A Code', shown: -1, written: 1.5 } } })[0]?.code, null);
   assert.deepEqual(dependenciesOf({ dependencies: { rules: { status: 'skipped', code: 'Not A Code', shown: -1, written: 1.5 } } })[0], { kind: 'rules', name: null, status: 'skipped', code: null, count: null });

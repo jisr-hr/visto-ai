@@ -648,7 +648,10 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
     const read = listed.length > 0 && plan.send.some((c) => c.plan.kind === 'model' || c.plan.kind === 'model_whole')
       ? await readInstructions(deps.source, pr, listed)
       : { files: [], statuses: [], audit: [] };
-    if (read.statuses.length > 0) asked.instructions = read.statuses;
+    // Until the fit decides, a file read and kept is recorded as not shown: a review that fails before the fit showed none.
+    if (read.statuses.length > 0) {
+      asked.instructions = read.statuses.map((s): InstructionStatus => (s.status === 'ok' ? { ...s, status: 'skipped', code: 'no_model_call', shown: 0 } : s));
+    }
     const firstPacking = packBatches(plan.send, budget, input.limits.batchesPerReview);
     // Memory is fitted before extension context and the tools, which then count it (5.3, call 23).
     const remembered = await chooseMemory(
@@ -818,10 +821,10 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
     let rec = reconciled;
     if (run.rules.length > 0) {
       const raised = floorRuleSeverity(reconciled.findings, run.rules);
-      const away = floorRuleSeverity(reconciled.unplaced, run.rules);
+      const raisedUnplaced = floorRuleSeverity(reconciled.unplaced, run.rules);
       const beyond = floorRuleSeverity(reconciled.beyondDiff, run.rules);
-      audit.push(...raised.audit, ...away.audit, ...beyond.audit);
-      rec = { ...reconciled, findings: raised.findings, unplaced: away.findings, beyondDiff: beyond.findings };
+      audit.push(...raised.audit, ...raisedUnplaced.audit, ...beyond.audit);
+      rec = { ...reconciled, findings: raised.findings, unplaced: raisedUnplaced.findings, beyondDiff: beyond.findings };
     }
     const notReviewed: NotReviewed[] = [
       ...notSent,

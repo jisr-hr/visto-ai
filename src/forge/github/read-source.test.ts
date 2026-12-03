@@ -322,10 +322,18 @@ test('a file whose raw bytes are JSON is still a file', async () => {
   assert.equal(await source().getDefaultBranchFile(pr, 'list.json', { onlyFile: true }), '[1,2]');
   queue(new Response('{"type":"dir"}', { status: 200, headers: raw }));
   assert.equal(await source().getDefaultBranchFile(pr, 'dir.json', { onlyFile: true }), '{"type":"dir"}');
-  queue(new Response('{"type":"file","name":"x"}', { status: 200, headers: { 'content-type': 'application/json' } }));
-  assert.equal(await source().getDefaultBranchFile(pr, 'x.json', { onlyFile: true }), '{"type":"file","name":"x"}');
+});
+
+// A file's bytes always come under the raw media type, so with onlyFile every answer under exactly application/json is
+// not a file, whatever its body.
+test('with onlyFile every answer under application/json is not_a_file, whatever its body', async () => {
+  for (const body of ['{"type":"file","name":"x"}', '[not json', '"text"', '']) {
+    queue(new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }));
+    await assert.rejects(source().getDefaultBranchFile(pr, 'x.json', { onlyFile: true }), (e: Error) => e.message === 'not_a_file', body);
+  }
+  // Without onlyFile the team file reads as before.
   queue(new Response('[not json', { status: 200, headers: { 'content-type': 'application/json' } }));
-  assert.equal(await source().getDefaultBranchFile(pr, 'odd.json', { onlyFile: true }), '[not json');
+  assert.equal(await source().getDefaultBranchFile(pr, '.visto-ai.yml'), '[not json');
 });
 
 test('an oversized default branch file is returned cut to the size limit', async () => {

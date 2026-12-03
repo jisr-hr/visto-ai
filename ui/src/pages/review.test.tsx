@@ -808,6 +808,7 @@ test('the rules and each instruction file are shown with what they did', async (
     [file('AGENTS.md', 'ok', null, 41300, 8000), 'Instruction file AGENTS.md, 8,000 of 41,300 characters', 'Working'],
     [file('CLAUDE.md', 'skipped', 'no_room', 100, 0), 'Instruction file CLAUDE.md (no_room)', 'Skipped'],
     [file('CLAUDE.md', 'skipped', 'over_total', 100, 0), 'Instruction file CLAUDE.md (over_total)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'same_text', 6214, 0), 'Instruction file CLAUDE.md (same_text)', 'Skipped'],
     [file('CLAUDE.md', 'skipped', 'not_a_file', null, null), 'Instruction file CLAUDE.md (not_a_file)', 'Skipped'],
     [file('CLAUDE.md', 'skipped', 'not_text', null, null), 'Instruction file CLAUDE.md (not_text)', 'Skipped'],
     [file('CLAUDE.md', 'skipped', 'no_model_call', null, null), 'Instruction file CLAUDE.md (no_model_call)', 'Skipped'],

@@ -140,6 +140,28 @@ test('a file the cut would keep nothing of is over the total, and a later file s
   assert.deepEqual(audit, [{ stage: 'context', action: 'instruction_file_cut', subject: 'REVIEW.md', reason: 'over_total' }]);
 });
 
+test('a file whose cleaned text equals that of an earlier shown file is skipped as same_text and uses none of the total', async () => {
+  const same = 'c'.repeat(7_000);
+  const { source } = stub({
+    'AGENTS.md': same,
+    'CLAUDE.md': `\r\n  ${same}\u200b\n`,
+    '.cursorrules': 'd'.repeat(8_000),
+    'REVIEW.md': 'e'.repeat(500),
+  });
+  const { files, statuses, audit } = await readInstructions(source, pr, ['AGENTS.md', 'CLAUDE.md', '.cursorrules', 'REVIEW.md']);
+  assert.deepEqual(files.map((f) => [f.path, f.shown]), [['AGENTS.md', 7_000], ['.cursorrules', 8_000], ['REVIEW.md', 500]]);
+  assert.deepEqual(statuses, [
+    { path: 'AGENTS.md', status: 'ok', code: 'ok', chars: 7_000, shown: 7_000 },
+    { path: 'CLAUDE.md', status: 'skipped', code: 'same_text', chars: 7_000, shown: 0 },
+    { path: '.cursorrules', status: 'ok', code: 'ok', chars: 8_000, shown: 8_000 },
+    { path: 'REVIEW.md', status: 'ok', code: 'ok', chars: 500, shown: 500 },
+  ]);
+  assert.deepEqual(audit, [
+    { stage: 'context', action: 'control_characters_stripped', subject: 'CLAUDE.md', reason: '1' },
+    { stage: 'context', action: 'instruction_file_skipped', subject: 'CLAUDE.md', reason: 'same_text' },
+  ]);
+});
+
 test('a reader that answers undefined against its type is read as absent', async () => {
   const source: Source = {
     listFiles: () => Promise.reject(new Error('not used')),

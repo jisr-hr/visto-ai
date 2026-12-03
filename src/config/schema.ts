@@ -1,6 +1,7 @@
 import { isBuiltin } from 'node:module';
 import { z } from 'zod';
 import { isSecretPath } from '../engine/context/secret.ts';
+import { hasHidden } from '../engine/context/untrusted.ts';
 import { SET_BY_SERVICE } from '../mcp/headers.ts';
 
 /** A secret is never written in the file; it names the environment variable that holds it. */
@@ -205,10 +206,13 @@ const newHead = z.enum(['full', 'incremental']);
 /** The files read from a repository's default branch and shown to the model as context, when a config writes no list. */
 export const DEFAULT_INSTRUCTION_FILES: readonly string[] = ['AGENTS.md', 'CLAUDE.md', '.cursorrules', '.github/copilot-instructions.md', 'REVIEW.md'];
 
-/** 1 to 200 characters; no leading slash, backslash, C0 or C1 control or DEL; no empty, '.' or '..' segment; none of '*', '?', '['; not a secret path. */
+/** 1 to 200 characters; no leading slash, backslash, C0 or C1 control or DEL; no empty, '.' or '..' segment; none of '*', '?', '[', '<', '>', the backtick; no hidden or default-ignorable character; no space at either end; not a secret path. */
 export function isInstructionPath(path: string): boolean {
   if (path.length < 1 || path.length > 200 || path.startsWith('/')) return false;
   if (/[\\*?[\u0000-\u001F\u007F-\u009F]/.test(path)) return false;
+  // The path read, the label the model is shown and the card's row must agree: no hidden or
+  // default-ignorable character, no space at either end, and none of < > and the backtick.
+  if (path.trim() !== path || /[<>`]/.test(path) || hasHidden(path) || /\p{Default_Ignorable_Code_Point}/u.test(path)) return false;
   if (path.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) return false;
   return !isSecretPath(path);
 }

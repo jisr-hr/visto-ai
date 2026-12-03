@@ -4014,6 +4014,27 @@ test('a rule finding is raised before the other checks', async () => {
   assert.ok(again.audit.some((e) => e.stage === 'reconcile' && e.action === 'duplicate'));
 });
 
+test('a rule finding that cannot be placed is raised too, and an id the review did not show is named in the audit', async () => {
+  const answer = {
+    overview: 'src/a.ts has a problem.',
+    findings: [
+      { path: 'src/a.ts', side: 'RIGHT', line: 500, severity: 'minor', body: 'Rule R1: a query far below has no index.', quote: '', beyond_diff: false },
+      { path: 'src/a.ts', side: 'RIGHT', line: 2, severity: 'minor', body: 'Rule R9: the query has no index.', quote: 'const value0 = 0;', beyond_diff: false },
+    ],
+    files: [],
+  };
+  const d = deps({ files: [fileA], answers: [answer] });
+  withRepoFile(d, RULE_R1_MAJOR);
+  const r = await review({ ...input, limits: ruleRoom(rulesOf(RULE_R1_MAJOR)) }, d);
+  assert.equal(r.status, 'ok');
+  assert.deepEqual(r.unplaced.map((u) => [u.body, u.severity]), [['Rule R1: a query far below has no index.', 'major']]);
+  assert.deepEqual(r.findings.map((f) => [f.body, f.severity]), [['Rule R9: the query has no index.', 'minor']]);
+  assert.deepEqual(r.audit.filter((e) => e.action === 'rule_severity_raised' || e.action === 'rule_unknown'), [
+    { stage: 'context', action: 'rule_unknown', subject: 'R9', reason: 'not_shown' },
+    { stage: 'context', action: 'rule_severity_raised', subject: 'R1', reason: 'major' },
+  ]);
+});
+
 test('with no rule shown a body that names one is left alone and nothing is audited', async () => {
   const other = { ...ruleAnswer, findings: ruleAnswer.findings.map((f) => ({ ...f, body: 'The query has no index.' })) };
   const named = deps({ files: [fileA], answers: [ruleAnswer] });
@@ -4165,6 +4186,10 @@ test('a rule or a file that names settings changes none', async () => {
   assert.equal(r.verdict.threshold, 70);
   assert.deepEqual(given, copy);
   assert.deepEqual(r.dependencies.instructions?.map((s) => s.path), ['AGENTS.md']);
+  // The verdict and the scores are those of a twin review with nothing configured.
+  const twin = await review(input, deps({ files: [fileA], answers: [scored('src/a.ts', 40)] }));
+  assert.deepEqual(r.verdict, twin.verdict);
+  assert.deepEqual(r.scores, twin.scores);
 });
 
 test('no log entry and nothing of the result outside the model\'s words holds a rule\'s or a file\'s text', async () => {
@@ -4258,6 +4283,38 @@ test('files are fitted last: the longest leading run that costs nothing is shown
   assert.equal(r.audit.some((e) => e.action === 'extension_cut' || e.action === 'memory_cut'), false);
 });
 
+test('with MCP tools offered, the files are fitted against the tools\' system text and room', async () => {
+  const agents = fileOf('AGENTS.md', 'Use pnpm.');
+  const LONG = `Run the whole suite before a push. ${'Each package keeps its own tests. '.repeat(80)}`.trim();
+  const docs = fakeServer();
+  const d = deps({ files: [fileA], answers: [answerOnA], mcpServers: [docs.server] });
+  onDefault(d, { 'AGENTS.md': 'Use pnpm.', 'CLAUDE.md': LONG });
+  // Room for the file, the tools and AGENTS.md alone; CLAUDE.md would cost the file its place.
+  const limits = fixedTokens(SYSTEM_WITH_TOOLS, own.pullRequest, false, undefined, undefined, undefined, undefined, { instructions: [agents] })
+    + toolRoomTokens([docsSearch]) + Math.ceil(await unitOf(fileA, false)) + 5;
+  const plain = deps({ files: [fileA], answers: [answerOnA], mcpServers: [fakeServer().server] });
+  const without = await review(limitsOf(limits), plain);
+  const r = await review(listing(['AGENTS.md', 'CLAUDE.md'], limitsOf(limits)), d);
+  assert.equal(r.status, 'ok');
+  const q = d.model.requests[0]!;
+  assert.equal(q.messages[0]!.content, SYSTEM_WITH_TOOLS);
+  assert.deepEqual(q.tools, [submitReviewTool, docsSearch]);
+  assert.equal(filesMessage(q), instructionsPart([agents], TOKEN));
+  assert.deepEqual(r.dependencies.instructions, [
+    { path: 'AGENTS.md', status: 'ok', code: 'ok', chars: 9, shown: 9 },
+    { path: 'CLAUDE.md', status: 'skipped', code: 'no_room', chars: LONG.length, shown: 0 },
+  ]);
+  assert.deepEqual(instructionAudit(r), [
+    ['context', 'instruction_file_shown', 'AGENTS.md', 'whole'],
+    ['context', 'instruction_file_cut', 'CLAUDE.md', 'over_call_budget'],
+  ]);
+  // Nothing shown without the files is cut: the same coverage, the tools still offered, and no tools_cut.
+  assert.deepEqual(r.coverage, without.coverage);
+  assert.deepEqual(r.dependencies.mcp, without.dependencies.mcp);
+  assert.deepEqual(plain.model.requests[0]!.tools, [submitReviewTool, docsSearch]);
+  assert.equal(r.audit.some((e) => e.action === 'tools_cut'), false);
+});
+
 test('files never fail a review', async () => {
   const rules = rulesOf(RULES_FILE);
   const d = deps({ files: [fileA], answers: [answerOnA] });
@@ -4336,6 +4393,25 @@ test('a read that fails leaves that file out and the review goes on', async (t) 
     assert.deepEqual([r.status, r.failure, d.model.requests.length], ['failed', { stage: 'context', code: 'github_502' }, 0]);
     assert.equal('instructions' in r.dependencies, false);
   });
+});
+
+test('a review that fails after the files are read and before they are fitted records no file as shown', async () => {
+  const down = new Error('internal');
+  let read = false;
+  const d = deps({ files: [fileA], answers: [answerOnA] });
+  d.source.getDefaultBranchFile = (_p, path) => {
+    if (path === 'AGENTS.md') read = true;
+    return Promise.resolve(path === 'AGENTS.md' ? 'Use pnpm.' : path === 'CLAUDE.md' ? '  ' : null);
+  };
+  const limits = { ...input.limits, get batchesPerReview(): number { if (read) throw down; return 6; } };
+  const r = await review(listing(['AGENTS.md', 'CLAUDE.md'], { ...input, limits }), d);
+  assert.equal(read, true);
+  assert.deepEqual([r.status, r.failure], ['failed', { stage: 'context', code: 'internal_error' }]);
+  assert.deepEqual(r.dependencies.instructions, [
+    { path: 'AGENTS.md', status: 'skipped', code: 'no_model_call', chars: 9, shown: 0 },
+    { path: 'CLAUDE.md', status: 'empty', code: 'empty', chars: 0, shown: 0 },
+  ]);
+  assert.equal(r.dependencies.instructions?.some((s) => s.status === 'ok'), false);
 });
 
 test('a review that reads nothing reads no instruction file and still ends nothing new', async () => {

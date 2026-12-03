@@ -46,6 +46,7 @@ export async function readInstructions(
   const statuses: InstructionStatus[] = [];
   const audit: AuditEntry[] = [];
   let used = 0;
+  const shownTexts = new Set<string>();
   paths.forEach((path, i) => {
     const read = reads[i]!;
     const left = (status: InstructionStatus['status'], code: string, chars = 0): void => {
@@ -77,6 +78,12 @@ export async function readInstructions(
       audit.push(entry('instruction_file_skipped', path, 'empty'));
       return;
     }
+    // A second path to the same text, such as a CLAUDE.md that links to AGENTS.md, adds nothing.
+    if (shownTexts.has(clean)) {
+      left('skipped', 'same_text', clean.length);
+      audit.push(entry('instruction_file_skipped', path, 'same_text'));
+      return;
+    }
     // A file of which the cut would keep nothing, because no room is left or the one character left would split a pair, is over the total.
     const allowance = Math.min(INSTRUCTION_FILE_CHARS, INSTRUCTION_TOTAL_CHARS - used);
     const shown = allowance <= 0 ? 0 : keptBy(clean, allowance);
@@ -86,6 +93,7 @@ export async function readInstructions(
       return;
     }
     used += shown;
+    shownTexts.add(clean);
     files.push({ path, text: cutText(clean, allowance), chars: clean.length, shown });
     statuses.push({ path, status: 'ok', code: 'ok', chars: clean.length, shown });
   });

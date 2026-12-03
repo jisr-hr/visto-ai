@@ -144,6 +144,11 @@ test('every bad value of rules makes the file unusable as bad_rules', () => {
     rulesFile(`rule: ${sentence}\n    paths: ['a\`b']`),
     rulesFile(`rule: ${sentence}\n    paths: ["a\\u200bb"]`),
     rulesFile(`rule: ${sentence}\n    paths: ["a\\nb"]`),
+    rulesFile(`rule: ${sentence}\n    paths: ["a\\u034fb"]`),
+    rulesFile(`rule: ${sentence}\n    paths: [1]`),
+    'rules:\n  - null\n',
+    rulesFile('rule: null'),
+    'rules:\n  - "a carriage return\\r\\nand a line feed"\n',
     rulesFile(`rule: ${sentence}\n    paths: db/`),
     rulesFile(`rule: ${sentence}\n    paths: null`),
     rulesFile(`rule: ${sentence}\n    severity: nit`),
@@ -161,6 +166,49 @@ test('exactly 30 rules, sentences of 10 and 500 characters and 20 patterns are a
   const patterns = Array.from({ length: 20 }, (_, i) => `p${i}`);
   const twenty = parseRepoFile(rulesFile(`rule: Twenty patterns are fine.\n    paths: [${patterns.join(', ')}]`));
   assert.equal(twenty.rules?.[0]?.paths?.length, 20);
+});
+test('rules whose sentences and patterns sum past 20,000 characters after aliases make the file bad_rules', () => {
+  const sentence = 'x'.repeat(500);
+  const pattern = (c: string) => c.repeat(200);
+  const twenty = Array.from({ length: 20 }, () => pattern('p')).join(', ');
+  const five = Array.from({ length: 5 }, () => pattern('q')).join(', ');
+  const aliased = (extra: string) => [
+    'rules:',
+    `  - rule: &s ${sentence}`,
+    `    paths: &p [${twenty}]`,
+    '  - rule: *s',
+    `    paths: [${five}]`,
+    ...Array.from({ length: 28 }, (_, i) => (i === 0 && extra !== '' ? `  - rule: *s\n    paths: [${extra}]` : '  - *s')),
+    '',
+  ].join('\n');
+  // 30 sentences of 500 and 25 patterns of 200: exactly 20,000.
+  const atLimit = aliased('');
+  assert.ok(atLimit.length < 20_000);
+  assert.equal(parseRepoFile(atLimit).rules?.length, 30);
+  const over = aliased('r');
+  assert.ok(over.length < 20_000);
+  assert.deepEqual(parseRepoFile(over), badRules);
+  // One anchored sentence and one anchored list aliased 30 times.
+  const many = ['rules:', `  - rule: &s ${sentence}`, `    paths: &p [${twenty}]`, ...Array.from({ length: 29 }, () => '  - { rule: *s, paths: *p }'), ''].join('\n');
+  assert.ok(many.length < 20_000);
+  assert.deepEqual(parseRepoFile(many), badRules);
+});
+test('a file of plain rules just under 20,000 characters is accepted', () => {
+  const sentence = 'y'.repeat(500);
+  const patterns = (n: number) => Array.from({ length: n }, (_, i) => `${String(i).padStart(2, '0')}${'d'.repeat(198)}`).join(', ');
+  const text = [
+    'rules:',
+    `  - rule: ${sentence}`,
+    `    paths: [${patterns(20)}]`,
+    `  - rule: ${sentence}`,
+    `    paths: [${patterns(3)}]`,
+    ...Array.from({ length: 28 }, () => `  - ${sentence}`),
+    '',
+  ].join('\n');
+  assert.ok(text.length < 20_000 && text.length > 19_800, String(text.length));
+  const parsed = parseRepoFile(text);
+  assert.equal(parsed.invalid, null);
+  assert.equal(parsed.rules?.length, 30);
 });
 test('a bad human_review is named before bad rules', () => {
   assert.deepEqual(parseRepoFile('human_review: db/\nrules: text\n'), { patterns: [], invalid: 'bad_patterns' });

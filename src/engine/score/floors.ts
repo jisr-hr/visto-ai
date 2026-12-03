@@ -52,14 +52,16 @@ export function parseRepoFile(text: string | null): TeamFloors {
   return rules.length === 0 ? { patterns, invalid: null } : { patterns, invalid: null, rules };
 }
 
+const hiddenOrIgnorable = (text: string): boolean => hasHidden(text) || /\p{Default_Ignorable_Code_Point}/u.test(text);
+
 const badSentence = (text: string): boolean =>
-  text.length < RULE_MIN_CHARS || text.length > RULE_CHARS || text.includes('\n') || hasHidden(text) || /\p{Default_Ignorable_Code_Point}/u.test(text);
+  text.length < RULE_MIN_CHARS || text.length > RULE_CHARS || text.includes('\n') || hiddenOrIgnorable(text);
 
 function parseRulePaths(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length < 1 || value.length > RULE_PATTERNS) return null;
   const paths: string[] = [];
   for (const item of value) {
-    if (typeof item !== 'string' || item.includes('`') || item.includes('\n') || hasHidden(item)) return null;
+    if (typeof item !== 'string' || item.includes('`') || item.includes('\n') || hiddenOrIgnorable(item)) return null;
     const pattern = normalisePattern(item);
     if (pattern === null) return null;
     paths.push(pattern);
@@ -68,10 +70,13 @@ function parseRulePaths(value: unknown): string[] | null {
 }
 
 // 'bad' when the value of `rules` cannot be used; an absent, null or empty value holds no rule.
+// The file's limit also holds for the rules as parsed: YAML aliases expand after the raw text's
+// check, so the sentences and patterns are summed again here.
 function parseRules(value: unknown): RepoRule[] | 'bad' {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.length > RULES_MAX) return 'bad';
   const rules: RepoRule[] = [];
+  let chars = 0;
   for (const [index, entry] of value.entries()) {
     let sentence: unknown;
     let paths: string[] | null = null;
@@ -85,6 +90,7 @@ function parseRules(value: unknown): RepoRule[] | 'bad' {
       if ('paths' in mapping) {
         paths = parseRulePaths(mapping.paths);
         if (paths === null) return 'bad';
+        for (const item of mapping.paths as string[]) chars += item.length;
       }
       if ('severity' in mapping) {
         if (mapping.severity !== 'minor' && mapping.severity !== 'major' && mapping.severity !== 'blocker') return 'bad';
@@ -96,6 +102,8 @@ function parseRules(value: unknown): RepoRule[] | 'bad' {
     if (typeof sentence !== 'string') return 'bad';
     const text = sentence.trim();
     if (badSentence(text)) return 'bad';
+    chars += text.length;
+    if (chars > MAX_FILE_CHARS) return 'bad';
     rules.push({ id: `R${index + 1}`, text, paths, severity });
   }
   return rules;

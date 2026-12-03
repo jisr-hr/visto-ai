@@ -1385,6 +1385,7 @@ test('an instruction file is refused unless it is a plain path from the root', (
   const refused = [
     '/AGENTS.md', 'docs\\\\a.md', 'a//b.md', './a.md', 'a/../b.md', 'docs/', '*.md', 'a?.md', '[x].md', "''", 'a'.repeat(199) + '.md',
     '"a\\u0007b"', '"a\\u0085b"', '"a\\u007Fb"', '.env', 'config/.ssh/notes.md',
+    '"a\\u200bb.md"', '"a\\u202eb.md"', '"a\\u034fb.md"', '"a\\u3164b.md"', "' AGENTS.md'", "'AGENTS.md '", 'a<b.md', 'a>b.md', 'a`b.md',
   ];
   for (const path of refused) {
     const entry = path.startsWith("'") || path.startsWith('"') ? path : `'${path}'`;
