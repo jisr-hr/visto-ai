@@ -204,8 +204,9 @@ export interface ReviewResult {
   models: string[];           // models that answered, distinct, in first-seen order
   providers: string[];        // upstream providers that answered, distinct, in first-seen order
   // extensions: absent when no provider was asked; mcp: absent when no server was considered; memory: absent when no memory was given, and when the review ended before it was asked;
-  // rules: absent when the repository's file holds no rule or cannot be used, and when the review ended before its batches were packed
-  dependencies: { model: 'ok' | 'error'; extensions?: Record<string, ExtensionStatus>; mcp?: Record<string, McpStatus>; memory?: MemoryStatus; rules?: RulesStatus };
+  // rules: absent when the repository's file holds no rule or cannot be used, and when the review ended before its batches were packed;
+  // instructions: one status for each listed file that exists or could not be read, in list order; absent when there is none, and when none was read
+  dependencies: { model: 'ok' | 'error'; extensions?: Record<string, ExtensionStatus>; mcp?: Record<string, McpStatus>; memory?: MemoryStatus; rules?: RulesStatus; instructions?: InstructionStatus[] };
   audit: AuditEntry[];
   scores: FileScore[];        // one per changed file; empty when the review failed
   verdict: Verdict;
