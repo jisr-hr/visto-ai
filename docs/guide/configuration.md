@@ -236,7 +236,7 @@ repositories:
 | `ignoredAuthors` | `['dependabot[bot]']` | Pull requests by these logins are not reviewed. |
 | `baseBranches` | `[]` | Only pull requests that target one of these are reviewed. Empty, or a list holding `*`, means every branch. |
 | `newHead` | `incremental` (see below) | How a new head of an already reviewed pull request is reviewed. |
-| `instructionFiles` | the five | Files read from the repository's default branch and shown as context. `[]` reads none. |
+| `instructionFiles` | the five | Files read from the repository's default branch and shown as context. `[]` reads none. See [Instruction files](visto-ai-yml.md#instruction-files). |
 | `score.threshold` | `70` | A changed block scored at or above this (1 to 100) is listed for a human reviewer. Required when a scorer is named. See [The score](the-score.md). |
 | `score.inlineNotes` | `false` | A short comment in the diff for each block listed for a human reviewer. See [Inline notes](inline-notes.md). |
 | `score.autoApprove` | `false` | `true` posts the review as an approval when nothing needs a person. `shadow` decides and records the same, and posts no approval. See [Automatic approval](automatic-approval.md). |

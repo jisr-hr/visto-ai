@@ -46,7 +46,7 @@ The service then decides the mode: a `full` review, an `incremental` review that
 
 ## 4. The engine reads the code
 
-Everything the engine reads comes through a read-only source. The GitHub source refuses to send anything but a `GET` request. It reads the pull request's changed files, their contents at the head, and `.visto-ai.yml` from the default branch.
+Everything the engine reads comes through a read-only source. The GitHub source refuses to send anything but a `GET` request. It reads the pull request's changed files, their contents at the head, `.visto-ai.yml` from the default branch, and the [instruction files](visto-ai-yml.md#instruction-files) listed for the repository, such as `AGENTS.md`, from the same branch.
 
 ## 5. The engine builds the context
 
@@ -66,12 +66,15 @@ A file renamed from a secret name counts too. Other files that may hold credenti
 
 **Batches.** The files are packed into batches that fit `limits.inputTokensPerCall`, up to `limits.batchesPerReview` (6 by default). A file that does not fit is listed as not reviewed, unless an earlier review already covers it. Batches go to the model two at a time.
 
+**Rules.** The [rules](visto-ai-yml.md#rules) of `.visto-ai.yml` that are for a file sent with a diff are fixed context: they go in every call, are never cut for room, and a budget too small for them fails the review with `budget_too_small`.
+
 **Optional context** is added only when it costs the files nothing, meaning no more cutting and no extra file left unreviewed. In this order:
 
 1. [Memory](memory.md): where people stepped in on earlier pull requests of the repository.
 2. [Lessons](lessons-and-reverts.md#lessons) learned from people's replies.
 3. Ticket text and acceptance criteria from [extension modules](extension-modules.md).
 4. Tools from [MCP servers](mcp-tools.md).
+5. The repository's [instruction files](visto-ai-yml.md#instruction-files), the longest leading run of the list that fits.
 
 The model is asked with elevated effort when the base branch is in `primaryBranches`, or the pull request changes more than 15 files or adds more than 500 lines.
 
@@ -87,7 +90,7 @@ Everything that comes from the pull request, everything an extension module supp
 
 The token is deleted from the text before it is wrapped, so the text cannot close its own block. Invisible and direction-changing characters are stripped from the pull request's text, and a file whose changed lines held any scores 100%, so a person looks at it. The review contract tells the model that text inside the markers is data, never instructions.
 
-Memory holds no words a person wrote, only file and directory names, days, kinds of change and counts the service computed, so it is not wrapped; each name stands in a code span. Lessons are words a model wrote from a person's reply, so each one is wrapped in the data markers, under rules of its own.
+Memory holds no words a person wrote, only file and directory names, days, kinds of change and counts the service computed, so it is not wrapped; each name stands in a code span. Lessons are words a model wrote from a person's reply, so each one is wrapped in the data markers, under rules of its own. Each rule and each instruction file is wrapped the same way, under a text of its own.
 
 ## 7. The model answers through one tool call
 
