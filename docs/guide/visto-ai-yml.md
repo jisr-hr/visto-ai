@@ -116,15 +116,22 @@ repositories:
       instructionFiles: []
 ```
 
-The default is those five paths, in that order. `[]` reads none. An override's list replaces the defaults whole. A list holds at most 10 paths, each a path from the repository root of 1 to 200 characters: no leading slash, no backslash, no control character, no empty, `.` or `..` segment (so not `./AGENTS.md`), no `*`, `?` or `[`, and not a secret file's name; none repeats another ignoring case.
+The default is those five paths, in that order, so after an upgrade a repository that holds any of them has them shown with no setting changed: up to about 5,900 tokens more in each call of a review, as the service counts them against `limits.inputTokensPerCall`. `[]` reads none and turns that off. An override's list replaces the defaults whole. A list holds at most 10 paths, each a path from the repository root of 1 to 200 characters: no leading slash, no backslash, no control character, no empty, `.` or `..` segment (so not `./AGENTS.md`), no `*`, `?` or `[`, and not a secret file's name; none repeats another ignoring case.
 
 - **Where it reads.** From the repository's default branch, at exactly the listed paths, one read per path and only when the review sends a file to the model. A pull request's own edit to one of them is reviewed as any change, but the review is shown the default branch's version. A file of the same name in another folder, or one a listed file links to, is not read unless it is listed.
-- **What it leaves out.** A path that is not there is not recorded. A path that is a directory is left out with `not_a_file` on GitHub; in a local review of a branch the read fails with `team_file_unreadable` and shows as Failed. A file that is not text is left out with `not_text`, and one that is empty once cleaned with `empty`.
+- **What it leaves out.** A path that is not there is not recorded. A path that is a directory is left out with `not_a_file` on GitHub; in a local review of a branch the read fails with `team_file_unreadable` and shows as Failed. A file that is not text is left out with `not_text`, and one that is empty once cleaned with `empty`. A file whose cleaned text is the same as that of an earlier file that is shown, such as a `CLAUDE.md` that links to `AGENTS.md`, is left out with `same_text` and uses none of the 16,000.
 - **What it keeps.** Invisible and direction-changing characters are stripped. At most 8,000 characters of each file and 16,000 in all are read, in list order; a longer file is cut and marked `[cut]`, and a file with nothing left of the 16,000 is left out with `over_total`.
 - **Where it fits.** Instruction files are optional context, fitted last, after memory, lessons, extension text and the MCP tools: the longest leading run of the list that fits is shown, and each file after it is left out with `no_room`.
 - **What it does.** The model reads a file for how the repository is laid out and built. A file adds no rule for findings and removes none. The model is told that a finding for a convention a file states is at most `minor` and names the file; the service does not check it, so a team that needs a convention to stop a merge writes it as a rule with a severity. The model is also told that a file never hides a defect it can demonstrate and says nothing about the score, as for rules; its text is data between markers.
 - **When a read fails.** A read that fails leaves that file out with the failure's code and never fails the review, whereas a failed read of `.visto-ai.yml` does (see below).
 - **Each review that sends a file to the model** makes one more GitHub read for each listed path, absent ones included: five by default.
+
+**Instruction files are not protected paths.** A pull request that changes `.visto-ai.yml` always goes to a person, but one that changes a listed instruction file does not: with automatic approval on, an edit to `AGENTS.md` can be approved and merged with no person reviewing it, and then stands in every later prompt of the repository, held back only by what the model is told about it. When every edit to such a file should need a person, list it under `human_review`:
+
+```yaml
+human_review:
+  - AGENTS.md
+```
 
 The [review page](the-ui.md#one-review) lists each file with its reason.
 

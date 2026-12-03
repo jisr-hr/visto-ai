@@ -118,6 +118,7 @@ repositories:
 - **Not a file.** On GitHub, a listed path that is a directory is left out with `not_a_file` and never shown. The local reader already throws `team_file_unreadable` for anything that is not a blob, and keeps doing so (see Failures). `.visto-ai.yml`'s handling does not change.
 - **Not text.** GitHub's default-branch reader returns text whatever the bytes, so a text holding NUL is left out with `not_text`.
 - **Cleaned.** `stripControl`, then trimmed; removals counted as `control_characters_stripped`, subject the path. Empty afterwards: left out with `empty`.
+- **Same text.** A file whose cleaned text equals that of an earlier file that is shown, such as a `CLAUDE.md` that links to `AGENTS.md`, is left out with `same_text` and uses none of the 16,000.
 - **Cut.** In list order, each file gets at most 8,000 characters and at most what is left of 16,000. A longer file is cut with `cutText`, which marks `[cut]`. A file with nothing left is out with `over_total`.
 - **Failures.** A read that rejects for any reason but "not found" (`github_<status>`, `github_network`, the local `team_file_unreadable`) leaves that file out with its code and never fails the review; it is caught where raised, as a paired-test probe's failure is. `.visto-ai.yml` differs on purpose: it protects, so its failure fails the review.
 - **The token.** Deleted when wrapped, as from every untrusted text.
@@ -145,9 +146,9 @@ instructions?: Array<{ path: string; status: 'ok' | 'empty' | 'skipped' | 'error
 ```
 
 - `rules`, when the file is usable and holds a rule: `ok`/`ok`; `empty`/`no_match` when none is for a file of 4.2; `skipped`/`no_model_call`. `written` is how many the file holds.
-- `instructions`, one entry per listed file that exists, in list order: `ok`/`ok`; `empty`/`empty`; `skipped` with `not_a_file`, `not_text`, `over_total`, `no_room` or `no_model_call`; `error` with the read's code. `chars` is its cleaned length, `shown` the characters shown.
+- `instructions`, one entry per listed file that exists, in list order: `ok`/`ok`; `empty`/`empty`; `skipped` with `not_a_file`, `not_text`, `same_text`, `over_total`, `no_room` or `no_model_call`; `error` with the read's code. `chars` is its cleaned length, `shown` the characters shown.
 
-Audit entries (`stage: 'context'`): `rule_shown` (subject the id, reason `every_file` or `path`), `rule_severity_raised` (reason the new severity), `rule_unknown`; `instruction_file_shown` (subject the path, reason `whole` or `cut`), `instruction_file_cut` (`over_call_budget`, `over_total`), `instruction_file_skipped` (`not_a_file`, `empty`, `not_text`), `instruction_file_failed` (the read's code). `team_file_invalid` gains the reason `bad_rules`.
+Audit entries (`stage: 'context'`): `rule_shown` (subject the id, reason `every_file` or `path`), `rule_severity_raised` (reason the new severity), `rule_unknown`; `instruction_file_shown` (subject the path, reason `whole` or `cut`), `instruction_file_cut` (`over_call_budget`, `over_total`), `instruction_file_skipped` (`not_a_file`, `empty`, `not_text`, `same_text`), `instruction_file_failed` (the read's code). `team_file_invalid` gains the reason `bad_rules`.
 
 The `review` log line gains `rules: { shown, written }` and `instructions: { read, shown, failed }`, each only when its dependency key is present.
 
@@ -157,7 +158,7 @@ The "Dependencies on this review" card gains two kinds after lessons, read from 
 
 - `Repository rules, 3 of 5 shown` — `Working`; `Repository rules, 0 of 5 shown` — `Nothing to add (no_match)`; `Repository rules` — `Skipped (no_model_call)`.
 - `Instruction file AGENTS.md, 6,214 characters` — `Working`; cut: `Instruction file AGENTS.md, 8,000 of 41,300 characters` — `Working`.
-- `Instruction file CLAUDE.md` — `Skipped (no_room)`, `(over_total)`, `(not_a_file)`, `(not_text)` or `(no_model_call)`; `Nothing to add (empty)`; `Failed (github_502)`.
+- `Instruction file CLAUDE.md` — `Skipped (no_room)`, `(over_total)`, `(not_a_file)`, `(not_text)`, `(same_text)` or `(no_model_call)`; `Nothing to add (empty)`; `Failed (github_502)`.
 
 ### 4.10 Local review and the eval commands
 
@@ -210,7 +211,7 @@ The "Dependencies on this review" card gains two kinds after lessons, read from 
 
 ## 7. The writer's calls, for the owner to check
 
-Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this design; 13 to 27 while writing it; 28 to 32 answer a builder's questions; 33 answers the plan's review.
+Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this design; 13 to 27 while writing it; 28 to 32 answer a builder's questions; 33 answers the plan's review; 34 answers the whole-branch review.
 
 1. **Rules in `.visto-ai.yml`, from the default branch; none in the UI or the deployment config.** The file already holds the team's protection and a change to it always goes to a person. Cost: a rule needs a merge.
 2. **Sentence or `{rule, paths, severity}`, 30 rules, 10 to 500 characters, 20 patterns; a bad value is `bad_rules`.** One behaviour for a bad file. Cost: a typo sends every file to a person until fixed.
@@ -245,6 +246,7 @@ Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this
 31. **A listed path that is a directory is `not_a_file` on GitHub**; the local reader keeps its code. A listing is not a file's text. Cost: none known.
 32. **Rule ids stay places in the list; nothing is built for threads.** Ids that follow a rule would need a stored identity. Cost: an earlier thread's `R2` may name another rule after an edit; the guide tells teams to add rules at the end.
 33. **A rule's pattern holding a line feed or a hidden character is refused, as a backtick is, and the file is `bad_rules`.** The pattern is shown in the rule's line, outside the data markers. Cost: none known.
+34. **A file whose cleaned text equals that of an earlier shown file is left out with `same_text`.** A `CLAUDE.md` that links to `AGENTS.md` is common, GitHub answers a link with its target's content, and the same text shown twice would take the room of later files. Cost: two different paths that hold the same text are shown once, under the first path's label.
 
 ## 8. Left to the builder
 
