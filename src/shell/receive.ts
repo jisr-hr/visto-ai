@@ -8,6 +8,7 @@ import type { Db } from '../db/types.ts';
 import type { ForgeEvent, PullRequestRef, WebhookReader, WebhookReading, WriteAccess } from '../forge/types.ts';
 import { gatingOf } from '../gate/gating.ts';
 import { captureOf } from './capture.ts';
+import type { Capture } from './capture.ts';
 import { commandOf, mayCommand } from './commands.ts';
 import { triggerOf } from './triggers.ts';
 
@@ -73,6 +74,23 @@ async function withWriteAccess(deps: ReceiveDeps, reading: Read, log: (entry: Re
   return { ...event, comment: { ...event.comment, association: 'collaborator' } };
 }
 
+/** The commands a bot named in `commandBots` may give; never the skip, which passes a commit unreviewed. */
+const BOT_COMMANDS: ReadonlySet<string> = new Set(['done', 'review']);
+
+/**
+ * A `/done` or `/review` by a bot the repository's gate names in `commandBots`, read as a collaborator's so the command is honoured;
+ * null for any other event. Nothing else of a bot's is: its skip and its comments stay ignored, and this one is stored as no person's.
+ */
+function listedBotCommand(deps: ReceiveDeps, event: ForgeEvent): ForgeEvent | null {
+  if (event.kind !== 'general_comment' || !event.comment.authorIsBot || !BOT_COMMANDS.has(commandOf(event.comment.body) ?? '')) return null;
+  const login = event.comment.author.toLowerCase();
+  const listed = deps.settingsFor(`${event.ref.owner}/${event.ref.repo}`).gate.commandBots.some((bot) => bot.toLowerCase() === login);
+  return listed ? { ...event, comment: { ...event.comment, association: 'collaborator' } } : null;
+}
+
+/** A listed bot's command: handled, with no activity to store. */
+const BOT_COMMAND: Capture = { outcome: 'handled', pullRequest: null, activity: null };
+
 /** job: the review job; gate: a gate job was stored or took this delivery's time; withdraw: a withdraw job was asked for. */
 interface Queued { job: 'queued' | 'delayed' | null; skip: string | null; command: 'review' | 'done' | 'skip' | 'rerun' | null; gate: boolean; withdraw: boolean }
 
@@ -122,8 +140,9 @@ export async function receive(
     };
     // The time it arrived, read before any wait. The access is asked before the transaction opens, so no wait on the git service holds it.
     const receivedAt = deps.clock();
-    const reading: Read = { ...read, event: await withWriteAccess(deps, read, say) };
-    const capture = captureOf(reading.event, reading.delivery, receivedAt);
+    const botCommand = listedBotCommand(deps, read.event);
+    const reading: Read = { ...read, event: botCommand ?? await withWriteAccess(deps, read, say) };
+    const capture = botCommand === null ? captureOf(reading.event, reading.delivery, receivedAt) : BOT_COMMAND;
     let stored: Queued | null;
     try {
       stored = await deps.db.transaction(async (tx): Promise<Queued | null> => {
