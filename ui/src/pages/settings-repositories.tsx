@@ -123,6 +123,15 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
             onChange={(next) => form.set(scope, 'newHead', next)}
           />
         </Row>
+        <Row
+          {...row}
+          path="instructionFiles"
+          id="r-instructions"
+          label={LABELS.instructionFiles!}
+          help="Read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. Up to 8,000 characters of each and 16,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none."
+        >
+          <List form={form} scope={scope} path="instructionFiles" label="Instruction files" add="Add a file" empty="None" />
+        </Row>
       </div>
 
       <div className={BOX}>
