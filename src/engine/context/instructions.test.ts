@@ -376,7 +376,7 @@ test('a pattern with a bracket, a backslash or a leading ! is dropped, and a fil
   assert.equal((await headed(twice, ['p'])).status[2], 'ok');
 });
 
-test('what is no header is shown whole: one closing past 4,000 characters, one that is no mapping, one the parser refuses', async () => {
+test('what is no header is shown whole: one closing past 4,000 characters, prose, a list, no closing line; an alias bomb never hangs', async () => {
   const long = `---\nnote: ${'v'.repeat(4_000)}\n---\nBody.`;
   assert.deepEqual(await headed(long, []), { status: ['.cursor/rules/x.mdc', 'ok', 'ok'], shown: long, chars: long.length });
   const prose = '---\nRead this before you start\n---\nBody.';
@@ -387,7 +387,9 @@ test('what is no header is shown whole: one closing past 4,000 characters, one t
   for (const name of 'bcdefghi') levels.push(`${name}: &${name} [${Array.from({ length: 9 }, () => `*${String.fromCharCode(name.charCodeAt(0) - 1)}`).join(', ')}]`);
   const bomb = `---\n${levels.join('\n')}\nglobs: never/**\n---\nBody.`;
   const started = Date.now();
-  assert.equal((await headed(bomb, ['src/a.ts'])).shown, bomb);
+  // The parser refuses it; read line by line it is a header of key lines, whose globs are for other paths.
+  assert.deepEqual((await headed(bomb, ['src/a.ts'])).status, ['.cursor/rules/x.mdc', 'skipped', 'no_match']);
+  assert.equal((await headed(bomb, ['never/x.ts'])).shown, 'Body.');
   assert.ok(Date.now() - started < 2_000);
   const unclosed = '---\nglobs: src/**\nBody.';
   assert.equal((await headed(unclosed, [])).shown, unclosed);
@@ -412,4 +414,112 @@ test('a file for some paths is shown when a renamed file\'s old path matches, an
   ]);
   assert.equal(files[0]!.text, 'Old code is frozen.');
   assert.deepEqual(audit, [{ stage: 'context', action: 'instruction_file_skipped', subject: 'REVIEW.md', reason: 'no_match' }]);
+});
+
+test('a header that is not YAML is read line by line for globs, paths, applyTo and alwaysApply', async () => {
+  const comma = '---\ndescription: UI\nglobs: *.tsx,*.ts\nalwaysApply: false\n---\nBody.';
+  assert.deepEqual(await headed(comma, ['src/ui/Panel.tsx']), { status: ['.cursor/rules/x.mdc', 'ok', 'ok'], shown: 'Body.', chars: 5 });
+  assert.equal((await headed(comma, ['src/api/route.ts'])).status[2], 'ok');
+  assert.equal((await headed(comma, ['docs/readme.txt'])).status[2], 'no_match');
+  const deep = '---\nglobs: **/*.py\n---\nBody.';
+  assert.equal((await headed(deep, ['tools/run.py'])).status[2], 'ok');
+  assert.equal((await headed(deep, ['docs/readme.txt'])).status[2], 'no_match');
+  const items = '---\nglobs:\n  - *.rb\n  - "lib/**"\n---\nBody.';
+  assert.equal((await headed(items, ['app/models/user.rb'])).status[2], 'ok');
+  assert.equal((await headed(items, ['lib/x.txt'])).status[2], 'ok');
+  assert.equal((await headed(items, ['docs/readme.txt'])).status[2], 'no_match');
+  const braces = '---\nglobs: {app,lib}/**\n---\nBody.';
+  assert.equal((await headed(braces, ['lib/a/b.rb'])).status[2], 'ok');
+  assert.equal((await headed(braces, ['docs/readme.txt'])).status[2], 'no_match');
+  const always = '---\nglobs: *.sql\nalwaysApply: true\n---\nBody.';
+  assert.equal((await headed(always, ['docs/readme.txt'])).status[2], 'ok');
+  const folded = '---\ndescription: >-\n  Rules for the billing\n  screens: read them first.\n# a comment\n\nglobs: *.vue\n---\nBody.';
+  assert.equal((await headed(folded, ['web/Bill.vue'])).status[2], 'ok');
+  assert.equal((await headed(folded, ['docs/readme.txt'])).status[2], 'no_match');
+  // Prose at the start of a line is no header: the file is shown whole.
+  const prose = '---\nglobs: *.ts\nRead this before you start.\n---\nBody.';
+  assert.equal((await headed(prose, ['docs/readme.txt'])).shown, prose);
+});
+
+test('a brace pattern that would take too many steps to expand is bad_patterns, and fast', async () => {
+  // Seven groups of two make 128 patterns, under the cap of 200, but each is reached through 1,200 groups of one.
+  const long = `---\nglobs: "${'{a,b}'.repeat(7)}${'{c}'.repeat(1_200)}"\n---\nNotes.`;
+  assert.ok(long.length < 4_000);
+  const started = Date.now();
+  assert.equal((await headed(long, ['ab'])).status[2], 'bad_patterns');
+  assert.ok(Date.now() - started < 200);
+});
+
+test('a list item is split on commas outside braces, and a pattern with a parenthesis or a bar is dropped', async () => {
+  const listed = '---\nglobs: ["*.ts, *.{tsx,jsx}"]\n---\nNotes.';
+  assert.equal((await headed(listed, ['src/a.tsx'])).status[2], 'ok');
+  assert.equal((await headed(listed, ['src/a.ts'])).status[2], 'ok');
+  assert.equal((await headed('---\nglobs: ["src/**/*.+(ts|tsx)", "a|b", "(x)"]\n---\nNotes.', ['src/a.ts'])).status[2], 'bad_patterns');
+  assert.equal((await headed('---\nglobs: ["src/**/*.+(ts|tsx)", "lib/**"]\n---\nNotes.', ['lib/a.ts'])).status[2], 'ok');
+});
+
+test('a source whose directory answer holds no list, or names that are not strings, never makes the read reject', async () => {
+  const odd = (files: unknown): Source => ({
+    listFiles: () => Promise.reject(new Error('not used')),
+    getFileContent: () => Promise.reject(new Error('not used')),
+    getDefaultBranchFile: (_pr, path) => Promise.resolve(path === 'rules/ok.md' ? 'Fine.' : null),
+    getDefaultBranchEntry: () => Promise.resolve({ kind: 'directory', files } as unknown as { kind: 'directory'; files: string[] }),
+  });
+  assert.deepEqual(brief((await readInstructions(odd(undefined), pr, ['rules'], [])).statuses), [['rules', 'empty', 'no_files']]);
+  assert.deepEqual(brief((await readInstructions(odd([7, null, 'ok.md', {}]), pr, ['rules'], [])).statuses), [['rules/ok.md', 'ok', 'ok']]);
+});
+
+test('a header the parser warns about writes no warning', async () => {
+  const warned: unknown[] = [];
+  const emit = process.emitWarning;
+  const log = console.warn;
+  process.emitWarning = ((w: unknown) => { warned.push(w); }) as typeof process.emitWarning;
+  console.warn = (...w: unknown[]) => { warned.push(w); };
+  try {
+    assert.equal((await headed('---\nglobs: !foo bar\n---\nBody.', ['bar'])).status[2], 'ok');
+    assert.equal((await headed('---\n? [a, b]\n: c\nglobs: src/**\n---\nBody.', ['src/a.ts'])).status[2], 'ok');
+  } finally {
+    process.emitWarning = emit;
+    console.warn = log;
+  }
+  assert.deepEqual(warned, []);
+});
+
+test('exactly 30 files say no over_count and 31 do, and a failed listed read takes one of the 30', async () => {
+  const dir = (count: number): Record<string, string | string[] | Error> => {
+    const names = Array.from({ length: count }, (_, i) => `r${String(i).padStart(2, '0')}.md`);
+    const tree: Record<string, string | string[] | Error> = { rules: names };
+    for (const name of names) tree[`rules/${name}`] = `Rule ${name}.`;
+    return tree;
+  };
+  const exact = await readInstructions(entries(dir(30)).source, pr, ['rules'], []);
+  assert.equal(exact.statuses.length, 30);
+  assert.ok(exact.statuses.every((s) => s.code === 'ok'));
+  const over = await readInstructions(entries(dir(31)).source, pr, ['rules'], []);
+  assert.deepEqual(over.statuses.slice(29).map((s) => [s.path, s.code]), [['rules/r29.md', 'ok'], ['rules', 'over_count']]);
+  const failed = await readInstructions(entries({ ...dir(30), 'AGENTS.md': new Error('github_502') }).source, pr, ['AGENTS.md', 'rules'], []);
+  assert.deepEqual(failed.statuses[0], { path: 'AGENTS.md', status: 'error', code: 'github_502', chars: 0, shown: 0 });
+  assert.equal(failed.statuses.filter((s) => s.code === 'ok').length, 29);
+  assert.deepEqual(failed.statuses.at(-1), { path: 'rules', status: 'skipped', code: 'over_count', chars: 0, shown: 0 });
+});
+
+test('a closing line that starts at index 3,999 ends a header, and one at 4,000 does not', async () => {
+  // '---\n' is 4 characters, 'k: ' 3, then the value and its line feed: the closing line starts at 4 + 3 + value + 1.
+  const at = (start: number): string => `---\nk: ${'v'.repeat(start - 8)}\n---\nBody.`;
+  assert.equal(at(3_999).indexOf('\n---\n', 4) + 1, 3_999);
+  assert.equal((await headed(at(3_999), [])).shown, 'Body.');
+  assert.equal(at(4_000).indexOf('\n---\n', 4) + 1, 4_000);
+  assert.equal((await headed(at(4_000), [])).shown, at(4_000));
+});
+
+test('a file left out as import_only or bad_patterns uses none of the total', async () => {
+  const { statuses } = await readInstructions(entries({
+    'AGENTS.md': 'a'.repeat(16_000),
+    'CLAUDE.md': '@AGENTS.md',
+    'REVIEW.md': `---\nglobs: ["!x"]\n---\n${'r'.repeat(5_000)}`,
+    '.cursorrules': 'c'.repeat(9_000),
+  }).source, pr, ['AGENTS.md', 'CLAUDE.md', 'REVIEW.md', '.cursorrules'], []);
+  assert.deepEqual(statuses.map((s) => [s.path, s.code, s.shown]), [
+    ['AGENTS.md', 'ok', 16_000], ['CLAUDE.md', 'import_only', 0], ['REVIEW.md', 'bad_patterns', 0], ['.cursorrules', 'ok', 8_000],
+  ]);
 });

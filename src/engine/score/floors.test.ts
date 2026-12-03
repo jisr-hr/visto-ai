@@ -233,3 +233,18 @@ test('rules change no floor', () => {
     assert.equal(floorFor(file, withRules), floorFor(file, alone), path);
   }
 });
+
+test('a repository file the parser warns about writes no warning', () => {
+  const warned: unknown[] = [];
+  const emit = process.emitWarning;
+  const log = console.warn;
+  process.emitWarning = ((w: unknown) => { warned.push(w); }) as typeof process.emitWarning;
+  console.warn = (...w: unknown[]) => { warned.push(w); };
+  try {
+    assert.deepEqual(parseRepoFile('human_review: !foo [db/]\n').invalid, null);
+  } finally {
+    process.emitWarning = emit;
+    console.warn = log;
+  }
+  assert.deepEqual(warned, []);
+});

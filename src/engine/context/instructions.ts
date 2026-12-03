@@ -11,6 +11,8 @@ export const INSTRUCTION_FILES_PER_REVIEW = 30;
 // A header's closing line starts within this many characters, and its patterns, once expanded, are at most this many.
 const HEADER_CHARS = 4_000;
 const HEADER_PATTERNS = 200;
+// The most calls one header's brace expansion may make, far above any real pattern's need; past it the file is bad_patterns.
+const EXPAND_CALLS = 2_000;
 
 const SHORT_CODE = /^[a-z][a-z0-9_]{0,39}$/;
 
@@ -61,10 +63,12 @@ const asciiLower = (text: string): string => text.replace(/[A-Z]/g, (c) => Strin
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 // A directory's files to read: its names ending .md or .mdc in code-unit order, as full paths that pass a configured path's test.
-function filesOf(directory: string, names: readonly string[]): { paths: string[]; refused: number } {
+// The names come from the source and are not trusted to be a list of strings.
+function filesOf(directory: string, names: unknown): { paths: string[]; refused: number } {
   const paths: string[] = [];
   let refused = 0;
-  for (const name of [...names].sort(byCodeUnit)) {
+  const listed = Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string') : [];
+  for (const name of listed.sort(byCodeUnit)) {
     const lower = asciiLower(name);
     if (!lower.endsWith('.md') && !lower.endsWith('.mdc')) continue;
     const path = `${directory}/${name}`;
@@ -74,7 +78,59 @@ function filesOf(directory: string, names: readonly string[]): { paths: string[]
   return { paths, refused };
 }
 
-/** A file's header: the YAML mapping between a first line `---` and a later line `---` that starts within 4,000 characters. */
+// A value as written: trimmed, with one pair of matching quotes removed.
+function unquoted(value: string): string {
+  const v = value.trim();
+  return v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0] ? v.slice(1, -1) : v;
+}
+
+const KEY_LINE = /^([A-Za-z_][A-Za-z0-9_-]*):(?:$| (.*)$)/;
+const ITEM_LINE = /^ *- (.*)$/;
+
+/**
+ * A header that is not YAML, read line by line for the four keys a file's scope needs: tools write patterns that start with `*`
+ * unquoted, which YAML refuses. Key lines at column 0, item lines under a key with no value, indented continuations, blank lines
+ * and comments; any other line, such as prose, means no header.
+ */
+function linesHeader(text: string): Record<string, unknown> | null {
+  const meta: Record<string, unknown> = {};
+  let keys = 0;
+  let open: string[] | null = null;
+  for (const line of text.split('\n')) {
+    if (line.trim() === '' || line.startsWith('#')) continue;
+    const key = KEY_LINE.exec(line);
+    if (key !== null) {
+      keys += 1;
+      const [, name, raw] = key;
+      const value = raw === undefined ? '' : raw.trim();
+      open = null;
+      if (name === 'alwaysApply') {
+        if (value === 'true') meta.alwaysApply = true;
+      } else if (name === 'globs' || name === 'paths' || name === 'applyTo') {
+        if (value === '') {
+          open = [];
+          meta[name] = open;
+        } else {
+          meta[name] = unquoted(value);
+        }
+      }
+      continue;
+    }
+    const item = ITEM_LINE.exec(line);
+    if (item !== null) {
+      open?.push(unquoted(item[1]!));
+      continue;
+    }
+    if (line.startsWith(' ') || line.startsWith('\t')) continue;   // a continuation
+    return null;
+  }
+  return keys > 0 ? meta : null;
+}
+
+/**
+ * A file's header: between a first line `---` and a later line `---` that starts within 4,000 characters, a YAML mapping, or else
+ * text that reads line by line as one.
+ */
 function headerOf(clean: string): { meta: Record<string, unknown>; body: string } | null {
   if (!clean.startsWith('---\n')) return null;
   let at = 4;
@@ -82,15 +138,17 @@ function headerOf(clean: string): { meta: Record<string, unknown>; body: string 
     const end = clean.indexOf('\n', at);
     const line = clean.slice(at, end < 0 ? clean.length : end);
     if (line === '---') {
+      const text = clean.slice(4, at);
       let meta: unknown;
       try {
-        // The parser's own limit on aliases refuses an alias bomb; a header it refuses is no header.
-        meta = parse(clean.slice(4, at));
+        // The parser's own limit on aliases refuses an alias bomb; its warnings, which quote the text, are not written.
+        meta = parse(text, { logLevel: 'error' });
       } catch {
-        return null;
+        meta = null;
       }
-      if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return null;
-      return { meta: meta as Record<string, unknown>, body: end < 0 ? '' : clean.slice(end + 1).trim() };
+      const mapping = typeof meta === 'object' && meta !== null && !Array.isArray(meta) ? (meta as Record<string, unknown>) : linesHeader(text);
+      if (mapping === null) return null;
+      return { meta: mapping, body: end < 0 ? '' : clean.slice(end + 1).trim() };
     }
     if (end < 0) return null;
     at = end + 1;
@@ -116,9 +174,11 @@ function splitPatterns(text: string): string[] {
   return parts;
 }
 
-// Expands the first brace group with its alternatives, then the rest, into `out`; false once `out` holds more than the limit.
-// A brace with no partner stays, for normalisePattern to refuse.
-function expand(pattern: string, out: string[]): boolean {
+// Expands the first brace group with its alternatives, then the rest, into `out`; false once `out` holds more than the limit or
+// the expansion has made more calls than its budget. A brace with no partner stays, for normalisePattern to refuse.
+function expand(pattern: string, out: string[], budget: { calls: number }): boolean {
+  budget.calls += 1;
+  if (budget.calls > EXPAND_CALLS) return false;
   const open = pattern.indexOf('{');
   let close = -1;
   const commas: number[] = [];
@@ -140,7 +200,7 @@ function expand(pattern: string, out: string[]): boolean {
   const bounds = [open, ...commas, close];
   for (let k = 0; k + 1 < bounds.length; k += 1) {
     const alternative = pattern.slice(bounds[k]! + 1, bounds[k + 1]);
-    if (!expand(pattern.slice(0, open) + alternative + pattern.slice(close + 1), out)) return false;
+    if (!expand(pattern.slice(0, open) + alternative + pattern.slice(close + 1), out, budget)) return false;
   }
   return true;
 }
@@ -153,7 +213,10 @@ function scopeOf(meta: Record<string, unknown>): 'every' | 'bad' | string[] {
   const written: string[] = [];
   for (const key of PATTERN_KEYS) {
     const value = Object.hasOwn(meta, key) ? meta[key] : undefined;
-    const items = typeof value === 'string' ? splitPatterns(value) : Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+    // A list's items are split on commas as one string is.
+    const items = typeof value === 'string'
+      ? splitPatterns(value)
+      : Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string').flatMap(splitPatterns) : [];
     for (const item of items) {
       if (item.trim() !== '') written.push(item.trim());
       if (written.length > HEADER_PATTERNS) return 'bad';
@@ -161,11 +224,13 @@ function scopeOf(meta: Record<string, unknown>): 'every' | 'bad' | string[] {
   }
   if (written.length === 0) return 'every';
   const expanded: string[] = [];
-  for (const item of written) if (!expand(item, expanded)) return 'bad';
+  const budget = { calls: 0 };
+  for (const item of written) if (!expand(item, expanded, budget)) return 'bad';
   const kept = new Set<string>();
   for (const item of expanded) {
     const trimmed = item.trim();
-    if (trimmed.includes('[') || trimmed.includes('\\') || trimmed.startsWith('!')) continue;
+    // The matcher knows no classes, no extended globs and no escapes: such a pattern is dropped.
+    if (/[[\\()|]/.test(trimmed) || trimmed.startsWith('!')) continue;
     const pattern = normalisePattern(trimmed);
     if (pattern !== null) kept.add(pattern);
   }
@@ -191,7 +256,7 @@ export async function readInstructions(
   let room = INSTRUCTION_FILES_PER_REVIEW - reads.filter((r) => !('answer' in r) || r.answer?.kind === 'file').length;
   const listings = reads.map((read, i) => {
     if (!('answer' in read) || read.answer?.kind !== 'directory') return null;
-    const { paths, refused } = filesOf(entries[i]!, read.answer.files);
+    const { paths, refused } = filesOf(entries[i]!, (read.answer as { files?: unknown }).files);
     const taken = paths.slice(0, Math.max(0, room));
     room -= taken.length;
     return { paths: taken, refused, overCount: taken.length < paths.length, none: paths.length === 0 };
@@ -257,24 +322,31 @@ export async function readInstructions(
     statuses.push({ path, status: 'ok', code: 'ok', chars: body.length, shown });
   };
 
-  entries.forEach((path, i) => {
+  // One turn of the event loop after each file, so that one file's patterns, matched against every changed path, are the
+  // longest the loop is held.
+  const turn = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
+  for (const [i, path] of entries.entries()) {
     const listing = listings[i];
     if (listing == null) {
       take(path, reads[i]!);
-      return;
+      await turn();
+      continue;
     }
     if (listing.refused > 0) audit.push(entry('instruction_names_refused', path, String(listing.refused)));
     if (listing.none) {
       statuses.push({ path, status: 'empty', code: 'no_files', chars: 0, shown: 0 });
       audit.push(entry('instruction_file_skipped', path, 'no_files'));
-      return;
+      continue;
     }
-    listing.paths.forEach((file, j) => { take(file, inside[i]![j]!); });
+    for (const [j, file] of listing.paths.entries()) {
+      take(file, inside[i]![j]!);
+      await turn();
+    }
     if (listing.overCount) {
       statuses.push({ path, status: 'skipped', code: 'over_count', chars: 0, shown: 0 });
       audit.push(entry('instruction_file_skipped', path, 'over_count'));
     }
-  });
+  }
   return { files, statuses, audit };
 }
 

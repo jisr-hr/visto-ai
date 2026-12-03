@@ -28,7 +28,7 @@ export function parseRepoFile(text: string | null): TeamFloors {
   if (text.includes('\u0000')) return unusable('not_text');
   let doc: unknown;
   try {
-    doc = parse(text);
+    doc = parse(text, { logLevel: 'error' });
   } catch {
     return unusable('not_yaml');
   }
