@@ -154,10 +154,11 @@ export interface Quality {
   rows: QualityRow[]; stepped: SteppedBlock[];
   reverts: { merged: number; approved: number }; audits: { drawn: number; needed: number };
   feedback: { helpful: number; notHelpful: number; reasons: Array<{ reason: string; count: number }> };
+  approval?: ApprovalCard;   // modes shadow and on; mode off only while the window holds a shadow decision
 }
 export type QualityState = 'ready' | 'computing' | 'failed';
-/** `quality` only when `state` is ready. */
-export interface QualityAnswer { now: string; state: QualityState; quality: Quality | null }
+/** `quality` only when `state` is ready. `approval`: the mode in force, present exactly when `quality.approval` is. */
+export interface QualityAnswer { now: string; state: QualityState; quality: Quality | null; approval?: ApprovalShort }
 export interface Repositories { now: string; repositories: string[] }
 
 // -- the Overview and dependency health (the same plan; calls 14 to 18 and 22) -------------------------------------------------

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseConfig } from '../config/load.ts';
 import type { DeploymentConfig } from '../config/load.ts';
+import { markDismissed } from '../db/approvals.ts';
 import { recordFeedback } from '../db/feedback.ts';
 import { recordActivity } from '../db/human-activity.ts';
 import type { Activity } from '../db/human-activity.ts';
@@ -10,20 +11,21 @@ import { recordComments } from '../db/review-comments.ts';
 import { markPublished, recordRun } from '../db/review-runs.ts';
 import type { RunRecord } from '../db/review-runs.ts';
 import { testDb } from '../db/testing.ts';
+import type { RepoKey } from '../db/memory-records.ts';
 import type { Db } from '../db/types.ts';
 import { THRESHOLDS, countAt, share } from '../eval/backtest/metrics.ts';
 import { liveCases, storedScores } from '../eval/live/labels.ts';
 import type { LiveComment, LivePull, LiveRun } from '../eval/live/labels.ts';
 import type { PullRequestFacts, PullRequestRef, Side } from '../forge/types.ts';
-import type { Measure, Quality, QualityAnswer, QualityRow, Repositories, SteppedBlock } from './api-types.ts';
+import type { ApprovalCard, Measure, Quality, QualityAnswer, QualityRow, Repositories, SteppedBlock } from './api-types.ts';
 import { windowStart } from './insight.ts';
 import type { InsightDeps, StartedWith } from './insight.ts';
 import {
   QUALITY_CACHE_MS, QUALITY_COMMENTS, QUALITY_DEADLINE_MS, QUALITY_FAILED_MS, QUALITY_GROUP, QUALITY_GROUP_BYTES, QUALITY_KEPT, QUALITY_PULLS,
   QUALITY_RESULT_BYTES, QUALITY_RUN_ROWS, QUALITY_RUNS, QUALITY_WAIT_MS, REASONS_SHOWN, STEPPED_SHOWN, approvalShort, computeQuality,
-  createQualityCache, planOf, quality, qualityKey, qualityOf, repositories,
+  createQualityCache, measurePulls, planOf, quality, qualityKey, qualityOf, repositories,
 } from './quality.ts';
-import type { PlanRun } from './quality.ts';
+import type { PlanRun, Planned, QualityBounds } from './quality.ts';
 
 const at = (seconds: number): string => new Date(Date.parse('2026-03-01T10:00:00.000Z') + seconds * 1000).toISOString();
 const DAY = 86400;
@@ -37,6 +39,8 @@ const refOf = (number: number, repo = 'shop'): PullRequestRef => ({ service: 'gi
 const BASE = 'model:\n  apiKey: { env: K }\n  model: vendor/model-a\n';
 const configOf = (yaml = ''): DeploymentConfig => parseConfig(BASE + yaml, { K: 'model-key-for-tests-only', AUDIT: 'audit-key-for-tests-only-'.padEnd(40, 'x') });
 const AT_65 = 'repositories:\n  overrides:\n    acme/shop: { score: { threshold: 65 } }\n';
+const SHADOW = 'repositories:\n  overrides:\n    acme/shop: { score: { autoApprove: shadow } }\nauditKey: { env: AUDIT }\n';
+const ON = 'repositories:\n  overrides:\n    acme/shop: { score: { autoApprove: true } }\nauditKey: { env: AUDIT }\n';
 const STARTED: StartedWith = { dryRun: false, learning: true, scorer: false, extensions: [], mcpServers: [] };
 
 // -- the fixtures: scores in the engine's shape, with text that must never leave ----------------------------------------------
@@ -109,6 +113,8 @@ const KINDS: Array<[string, string]> = [
   ['closedPulls', "state in ('merged', 'closed')"], ['okRuns', 'select id, number, head_sha, started_at'], ['runScores', "result -> 'scores'"],
   ['inlineCommentsOf', "kind = 'inline_comment'"], ['findingThreads', 'from visto_ai.review_comments'], ['mergedReverts', 'p.reverts is not null'],
   ['auditedPulls', "approval_code = 'audit_sample'"], ['feedbackCounts', "filter (where vote = 'up')"], ['feedbackReasons', 'array_agg'],
+  ['decisionsOf', 'shadow_code'], ['changesRequested', "state = 'changes_requested'"], ['pullFacts', "state = 'merged' as merged"],
+  ['newestShadowRule', 'shadow_rule is not null'],
 ];
 const kindOf = (text: string): string => KINDS.find(([, part]) => text.includes(part))?.[0] ?? 'other';
 const kinds = (h: Harness, from = 0): string[] => h.sent.slice(from).map((s) => kindOf(s.text));
@@ -160,7 +166,7 @@ test("a repository's quality is measured on the pull requests closed in the wind
     stepped: [{ path: P, number: 119, score: 55 }],
     ...NOTHING,
   };
-  assert.deepEqual(await computeQuality(h.deps, 'acme/shop', 30, 70), want);
+  assert.deepEqual(await computeQuality(h.deps, 'acme/shop', 30, 70, 'off'), want);
   assert.deepEqual(rowAt(want, 70).safetyBlocks, { share: 1, part: 1, of: 1 });
   assert.deepEqual(rowAt(want, 70).benefit, { share: 0.5, part: 1, of: 2 });
   assert.deepEqual(await quality(h.deps, 'acme/shop', days()), { now: at(0), state: 'ready', quality: want });
@@ -183,7 +189,7 @@ test('a comment on a head whose only run found nothing new is placed on that run
   await comment(db, 122, '7002', HEAD_B, -2.5 * DAY + 100);
 
   const h = harness(db);
-  const q = await computeQuality(h.deps, 'acme/shop', 30, 70);
+  const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
   assert.deepEqual(groupsRead(h), [[r6, r5, r2]]);
   assert.ok(!groupsRead(h).flat().includes(r1) && !groupsRead(h).flat().includes(r4));
   assert.equal(q.pullRequests, 2);
@@ -227,7 +233,7 @@ test('scores are read ten runs to a statement, pull request by pull request, and
     expected.push({ number, author: 'octo-dev', threshold: 70, last, atHead: new Map([[headOf(i), last]]), comments: [c], findingThreads: new Set() });
   }
   const h = harness(db);
-  const q = await computeQuality(h.deps, 'acme/shop', 30, 70);
+  const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
   assert.deepEqual(groupsRead(h).map((ids) => ids.length), [10, 10, 5]);
   const all = liveCases(expected);
   const rows: QualityRow[] = THRESHOLDS.map((x) => {
@@ -257,7 +263,7 @@ test("a pull request's runs are read with it in one statement, its last run and 
   const last = await scored(db, 300, HEAD_A, -2 * DAY, one('dA', 'h1', 10));
 
   const h = harness(db);
-  const q = await computeQuality(h.deps, 'acme/shop', 30, 70);
+  const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
   const newest = ids.slice(2).reverse();
   assert.deepEqual(groupsRead(h), [[first], newest, [last]]);
   assert.equal(newest.length, QUALITY_GROUP);
@@ -290,7 +296,7 @@ test("a comment is read field by field: a side of no known name as none, a file 
   await comment(db, 150, '7004', HEAD_A, -3 * DAY + 130, { replyTo: '9002', line: 105 });
 
   const h = harness(db);
-  const q = await computeQuality(h.deps, 'acme/shop', 30, 70);
+  const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
   // B1 (the side read as none, so the new side), B2 (a block, not the file only) and B4 (under a note); not B3.
   assert.deepEqual(rowAt(q, 70).safetyBlocks, m(3, 3));
   assert.deepEqual(q.stepped.length, 3);
@@ -314,7 +320,7 @@ test("only the heads a counted comment names are read: the author's own comments
   await comment(db, 402, '7202', headOf(2), -4 * DAY + 100, { author: 'Octo-Dev' });
 
   const h = harness(db);
-  const q = await computeQuality(h.deps, 'acme/shop', 30, 70);
+  const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
   assert.deepEqual(groupsRead(h), [[last402, ids[11]!, ids[0]!]]);
   // As the backtest's rule measures it: the guest's block at head 1, strict and left to the bot at 70.
   assert.deepEqual(rowAt(q, 70).safetyBlocks, m(1, 1));
@@ -340,7 +346,7 @@ test("a statement of scores reads about four megabytes stored at most, and a pul
   const of = (...numbers: number[]): number[] => numbers.flatMap((n) => ids.get(n)!);
   const read = async (groupBytes: number): Promise<{ groups: number[][]; cut: boolean }> => {
     const h = harness(db);
-    const q = await computeQuality(h.deps, 'acme/shop', 30, 70, { groupBytes });
+    const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off', { groupBytes });
     assert.equal(q.pullRequests, 4);
     return { groups: groupsRead(h), cut: q.cut.runs };
   };
@@ -364,11 +370,11 @@ test('a pull request whose last run is over two megabytes stored has no other ru
   const [small, large] = [await size(earlier), await size(last)];
   assert.ok(small < large);
   const h = harness(db);
-  const whole = await computeQuality(h.deps, 'acme/shop', 30, 70);
+  const whole = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
   assert.deepEqual(groupsRead(h), [[last, earlier]]);
   assert.deepEqual([whole.pullRequests, whole.unreadable], [1, 0]);
   const k = harness(db);
-  const cut = await computeQuality(k.deps, 'acme/shop', 30, 70, { resultBytes: large - 1 });
+  const cut = await computeQuality(k.deps, 'acme/shop', 30, 70, 'off', { resultBytes: large - 1 });
   assert.deepEqual(groupsRead(k), [[last]]);
   assert.deepEqual([cut.pullRequests, cut.unreadable, cut.cut.runs], [0, 1, false]);
   await db.close();
@@ -390,7 +396,7 @@ test('a repository with no pull request stored is answered at once with none, ne
   let from = h.sent.length;
   assert.deepEqual(await quality(h.deps, 'Acme/Made-Up', days()), { now: at(0), state: 'ready', quality: none });
   assert.deepEqual(kinds(h, from), ['repositoryKnown']);
-  assert.equal(h.deps.quality.kept(qualityKey('acme/made-up', 30, 70)), null);
+  assert.equal(h.deps.quality.kept(qualityKey('acme/made-up', 30, 70, 'off')), null);
 
   // While a known repository is measured, a made-up name does not wait behind it; and made-up names push out nothing kept.
   let release = (): void => {};
@@ -401,7 +407,7 @@ test('a repository with no pull request stored is answered at once with none, ne
   for (let i = 0; i <= QUALITY_KEPT; i++) assert.equal((await ready(quality(h.deps, `acme/made-up-${i}`, days()))).pullRequests, 0);
   assert.ok(kinds(h, from).every((k) => k === 'repositoryKnown' || k === 'closedPulls'));
   assert.deepEqual(kinds(h, from).filter((k) => k === 'repositoryKnown').length, QUALITY_KEPT + 1);
-  assert.deepEqual(h.deps.quality.kept(qualityKey('acme/shop', 30, 70)), { state: 'ready', quality: shop });
+  assert.deepEqual(h.deps.quality.kept(qualityKey('acme/shop', 30, 70, 'off')), { state: 'ready', quality: shop });
   release();
   assert.equal((await web as QualityAnswer).state, 'ready');
   await db.close();
@@ -517,8 +523,8 @@ test('one computation runs at a time in the service, the same key is not queued 
   const changed = await ready(quality(h.deps, 'acme/shop', days('7')));
   assert.equal(changed.threshold, 65);
   assert.deepEqual(kinds(h, from).filter((k) => k === 'closedPulls'), ['closedPulls']);
-  assert.equal(h.deps.quality.kept(qualityKey('Acme/Shop', 7, 65))?.state, 'ready');
-  assert.equal(qualityKey('Acme/Shop', 'all', 65), 'acme/shop\nall\n65');
+  assert.equal(h.deps.quality.kept(qualityKey('Acme/Shop', 7, 65, 'off'))?.state, 'ready');
+  assert.equal(qualityKey('Acme/Shop', 'all', 65, 'off'), 'acme/shop\nall\n65\noff');
   await db.close();
 });
 
@@ -543,7 +549,7 @@ test('a request waits ten seconds at most, then is answered computing, and the c
   assert.deepEqual(await asked, { now: at(10), state: 'computing', quality: null });
   t.mock.timers.reset();
 
-  const key = qualityKey('acme/shop', 30, 70);
+  const key = qualityKey('acme/shop', 30, 70, 'off');
   assert.equal(h.deps.quality.kept(key), null);
   release();
   await settle(h, key);
@@ -586,7 +592,7 @@ test('a computation past sixty seconds stops as too slow', async () => {
   assert.deepEqual(kinds(h), ['repositoryKnown', 'closedPulls', 'inlineCommentsOf', 'okRuns']);
   const again = harness(db);
   again.hook.before = (text) => { if (kindOf(text) === 'okRuns') again.move(61); };
-  await assert.rejects(computeQuality(again.deps, 'acme/shop', 30, 70), (error: Error) => error.message === 'too_slow');
+  await assert.rejects(computeQuality(again.deps, 'acme/shop', 30, 70, 'off'), (error: Error) => error.message === 'too_slow');
   await db.close();
 });
 
@@ -619,8 +625,8 @@ test('a stop of the cache starts no computation, ends the one under way before i
   await stopping;
   // No statement after the one under way, none of the one queued, nothing kept, nothing logged.
   assert.deepEqual(kinds(h, from), []);
-  assert.equal(h.deps.quality.kept(qualityKey('acme/shop', 30, 70)), null);
-  assert.equal(h.deps.quality.kept(qualityKey('acme/web', 30, 70)), null);
+  assert.equal(h.deps.quality.kept(qualityKey('acme/shop', 30, 70, 'off')), null);
+  assert.equal(h.deps.quality.kept(qualityKey('acme/web', 30, 70, 'off')), null);
   assert.deepEqual(h.logs, []);
   // After it: what is kept is answered, and nothing else is measured.
   assert.deepEqual(await ready(quality(h.deps, 'acme/shop', days('7'))), kept);
@@ -638,7 +644,7 @@ test('a repository whose lookup fails is answered failed, neither measured nor k
   h.hook.before = (text) => { if (kindOf(text) === 'repositoryKnown') throw new Error('db_down'); };
   assert.deepEqual(await quality(h.deps, 'acme/shop', days()), { now: at(0), state: 'failed', quality: null });
   assert.deepEqual(kinds(h), ['repositoryKnown']);
-  assert.equal(h.deps.quality.kept(qualityKey('acme/shop', 30, 70)), null);
+  assert.equal(h.deps.quality.kept(qualityKey('acme/shop', 30, 70, 'off')), null);
   h.hook.before = null;
   assert.equal((await ready(quality(h.deps, 'acme/shop', days()))).closed, 1);
   await db.close();
@@ -664,10 +670,10 @@ test('reverts and audits are counted, an audit needing a person when it was labe
   await savePullRequest(db, facts(126, -40 * DAY, { reverts: 125 }));
 
   const h = harness(db);
-  const q = await computeQuality(h.deps, 'acme/shop', 30, 70);
+  const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
   assert.deepEqual(q.reverts, { merged: 1, approved: 1 });
   assert.deepEqual(q.audits, { drawn: 3, needed: 2 });
-  const week = await computeQuality(h.deps, 'acme/shop', 7, 70);
+  const week = await computeQuality(h.deps, 'acme/shop', 7, 70, 'off');
   assert.deepEqual(week.reverts, { merged: 1, approved: 1 });
   await db.close();
 });
@@ -690,14 +696,14 @@ test('a run whose scores cannot be read, or whose stored result is too large, le
   await savePullRequest(db, facts(144, -DAY));
 
   const h = harness(db);
-  const q = await computeQuality(h.deps, 'acme/shop', 30, 70);
+  const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
   assert.equal(q.unreadable, 3);
   assert.equal(q.pullRequests, 1);
   assert.equal(q.closed, 5);
   assert.deepEqual(rowAt(q, 70).safetyBlocks, m(0, 0));
   assert.deepEqual(rowAt(q, 70).safetyFiles, m(0, 0));
   assert.deepEqual(rowAt(q, 70).benefit, m(1, 1));
-  const small = await computeQuality(h.deps, 'acme/shop', 30, 70, { resultBytes: 10 });
+  const small = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off', { resultBytes: 10 });
   assert.equal(small.unreadable, 4);
   assert.equal(small.pullRequests, 0);
   assert.equal(small.closed, 5);
@@ -711,7 +717,7 @@ test('pull requests, comments and runs past their bounds are cut, and said so', 
   await scored(db, QUALITY_PULLS + 1, HEAD_A, -3 * DAY, one('dA', 'h1', 10));
   await scored(db, 1, HEAD_A, -3 * DAY, one('dA', 'h1', 10));
   const h = harness(db);
-  const q = await computeQuality(h.deps, 'acme/shop', 30, 70);
+  const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
   assert.deepEqual(q.cut, { pulls: true, comments: false, runs: false });
   assert.equal(q.pullRequests, 1);
   assert.equal(q.closed, QUALITY_PULLS);
@@ -729,12 +735,12 @@ test('pull requests, comments and runs past their bounds are cut, and said so', 
   await comment(few, 11, '7002', HEAD_A, -2 * DAY + 100);
   await comment(few, 11, '7003', HEAD_A, -2 * DAY + 200);
   const f = harness(few);
-  const whole = await computeQuality(f.deps, 'acme/shop', 30, 70);
+  const whole = await computeQuality(f.deps, 'acme/shop', 30, 70, 'off');
   assert.deepEqual([whole.cut, whole.pullRequests], [{ pulls: false, comments: false, runs: false }, 2]);
-  assert.deepEqual((await computeQuality(f.deps, 'acme/shop', 30, 70, { comments: 2 })).cut, { pulls: false, comments: true, runs: false });
-  const runs = await computeQuality(f.deps, 'acme/shop', 30, 70, { runs: 1 });
+  assert.deepEqual((await computeQuality(f.deps, 'acme/shop', 30, 70, 'off', { comments: 2 })).cut, { pulls: false, comments: true, runs: false });
+  const runs = await computeQuality(f.deps, 'acme/shop', 30, 70, 'off', { runs: 1 });
   assert.deepEqual([runs.cut, runs.pullRequests], [{ pulls: false, comments: false, runs: true }, 1]);
-  const rows = await computeQuality(f.deps, 'acme/shop', 30, 70, { runRows: 1 });
+  const rows = await computeQuality(f.deps, 'acme/shop', 30, 70, 'off', { runRows: 1 });
   assert.deepEqual([rows.cut, rows.pullRequests], [{ pulls: false, comments: false, runs: true }, 1]);
   assert.ok(QUALITY_COMMENTS === 20_000 && QUALITY_RUN_ROWS === 10_000 && QUALITY_RUNS === 1000 && QUALITY_GROUP === 10);
   await few.close();
@@ -809,7 +815,7 @@ test('the quality of a repository is measured through the cache at its threshold
   const h = harness(db, configOf(AT_65));
   const got = await qualityOf(h.deps, 'Acme/Shop', 90, QUALITY_WAIT_MS);
   assert.equal(got.state, 'ready');
-  assert.deepEqual(h.deps.quality.kept(qualityKey('acme/shop', 90, 65)), got);
+  assert.deepEqual(h.deps.quality.kept(qualityKey('acme/shop', 90, 65, 'off')), got);
   assert.equal(got.state === 'ready' ? got.quality.threshold : null, 65);
   await db.close();
 });
@@ -817,11 +823,13 @@ test('the quality of a repository is measured through the cache at its threshold
 // The keys of each answer, held to api-types.ts by the type check.
 const KEYS = (shape: object): string[] => Object.keys(shape).sort();
 const keysOf = (value: object): string[] => Object.keys(value).sort();
-const ANSWER: Record<keyof QualityAnswer, true> = { now: true, state: true, quality: true };
+const ANSWER: Record<keyof QualityAnswer, true> = { now: true, state: true, quality: true, approval: true };
 const QUALITY: Record<keyof Quality, true> = {
   repository: true, window: true, threshold: true, closed: true, pullRequests: true, unreadable: true, cut: true, rows: true, stepped: true, reverts: true,
-  audits: true, feedback: true,
+  audits: true, feedback: true, approval: true,
 };
+/** The keys of an answer and of a quality with no card: those of today. */
+const withoutCard = (shape: object): string[] => KEYS(shape).filter((k) => k !== 'approval');
 const CUT: Record<keyof Quality['cut'], true> = { pulls: true, comments: true, runs: true };
 const ROW: Record<keyof QualityRow, true> = { threshold: true, current: true, safetyBlocks: true, safetyFiles: true, benefit: true, focus: true };
 const MEASURE: Record<keyof Measure, true> = { share: true, part: true, of: true };
@@ -844,8 +852,11 @@ test('an answer holds no field the screens do not show', async () => {
   const h = harness(db);
   const answer = await quality(h.deps, 'acme/shop', days()) as QualityAnswer;
   const q = answer.quality!;
-  assert.deepEqual(keysOf(answer), KEYS(ANSWER));
-  assert.deepEqual(keysOf(q), KEYS(QUALITY));
+  assert.deepEqual(keysOf(answer), withoutCard(ANSWER));
+  assert.deepEqual(keysOf(q), withoutCard(QUALITY));
+  assert.deepEqual(keysOf(q), [
+    'audits', 'closed', 'cut', 'feedback', 'pullRequests', 'repository', 'reverts', 'rows', 'stepped', 'threshold', 'unreadable', 'window',
+  ]);
   assert.deepEqual(keysOf(q.cut), KEYS(CUT));
   assert.equal(q.rows.length, 4);
   for (const r of q.rows) {
@@ -867,6 +878,11 @@ test('an answer holds no field the screens do not show', async () => {
     HEAD_A, HEAD_B,
   ]) assert.ok(!text.includes(secret), `the answer holds ${secret}`);
   assert.ok(REASONS_SHOWN === 5 && STEPPED_SHOWN === 20 && QUALITY_KEPT === 100);
+  // With a card: those keys, and `approval` beside them.
+  h.use(configOf(SHADOW));
+  const carded = await quality(h.deps, 'acme/shop', days()) as QualityAnswer;
+  assert.deepEqual(keysOf(carded), KEYS(ANSWER));
+  assert.deepEqual(keysOf(carded.quality!), KEYS(QUALITY));
   await db.close();
 });
 
@@ -890,5 +906,255 @@ test('the cache holds no waiter once a request is answered, by the computation o
   assert.equal(h.deps.quality.waiting(), 0);
   release();
   await h.deps.quality.stop();
+  await db.close();
+});
+
+// -- the automatic approval card (spec "Approval shadow" 4.4) -----------------------------------------------------------------
+const DECIDED = { threshold: 70, threads: 'strict', read: null };
+type Decision = { approved?: boolean; approvalCode?: string | null; shadowCode?: string | null; shadowRule?: string | null };
+/** A run at `head` started at `started`, published `published` seconds after it with that decision. */
+async function decided(db: Db, number: number, head: string, started: number, d: Decision, scores: unknown = one('dA', 'h1', 10)): Promise<number> {
+  const id = await scored(db, number, head, started, scores);
+  assert.ok(await markPublished(db, id, { reviewId: `r-${id}`, publishedAt: at(started + 120), body: 'BODY-TEXT', inlineDropped: false, decided: DECIDED, ...d }));
+  return id;
+}
+const wouldApprove = (rule = 'off'): Decision => ({ shadowCode: 'approved', shadowRule: rule });
+/** A review asking for changes, by octo-guest. */
+const changes = (db: Db, number: number, sourceId: string, seconds: number): Promise<boolean> =>
+  recordActivity(db, { ...inline(number, sourceId, HEAD_A, seconds), kind: 'review', state: 'changes_requested', path: null, side: null, line: null, fileLevel: null });
+const ZERO_CARD: ApprovalCard = {
+  shown: 'shadow', decided: 0, approved: 0, steppedIn: 0, commented: 0, merged: 0, reverted: 0, neither: 0, audit: null, reasons: [], needed: [], otherMode: 0,
+  rule: null,
+};
+
+test('in shadow the card counts would-be approvals on the pull requests closed in the window, each by its first, and what people then did', async () => {
+  const db = await testDb();
+  // 1: approved at head A, reviewed again at head B as needs_human; a guest's comment at A on lines B changed.
+  await savePullRequest(db, facts(1, -5 * DAY, { title: 'Discount rounding' }));
+  const r1 = await decided(db, 1, HEAD_A, -7 * DAY, wouldApprove());
+  await decided(db, 1, HEAD_B, -6 * DAY, { shadowCode: 'needs_human', shadowRule: 'off' }, one('dB', 'h9', 10, [[38, 53]]));
+  await comment(db, 1, '7001', HEAD_A, -7 * DAY + 300);
+  // 2: approved, a guest's comment at its last head.
+  await savePullRequest(db, facts(2, -4.5 * DAY));
+  await decided(db, 2, HEAD_A, -6 * DAY, wouldApprove());
+  await comment(db, 2, '7002', HEAD_A, -6 * DAY + 300);
+  // 3: approved, reverted by merged pull request 9.
+  await savePullRequest(db, facts(3, -4 * DAY));
+  const r3 = await decided(db, 3, HEAD_A, -5 * DAY, wouldApprove());
+  await savePullRequest(db, facts(9, -0.5 * DAY, { reverts: 3 }));
+  // 4: approved, then a review asking for changes by octo-guest.
+  await savePullRequest(db, facts(4, -3 * DAY, { title: 'Cart totals' }));
+  const r4 = await decided(db, 4, HEAD_A, -4 * DAY, wouldApprove());
+  await changes(db, 4, '7004', -3.5 * DAY);
+  // 5: needs_human. 6: approved, closed before the window. 7: a real decision alone.
+  await savePullRequest(db, facts(5, -2 * DAY));
+  await decided(db, 5, HEAD_A, -2.5 * DAY, { shadowCode: 'needs_human', shadowRule: 'off' });
+  await savePullRequest(db, facts(6, -40 * DAY));
+  await decided(db, 6, HEAD_A, -41 * DAY, wouldApprove());
+  await savePullRequest(db, facts(7, -DAY));
+  await decided(db, 7, HEAD_A, -1.5 * DAY, { approved: true, approvalCode: 'approved' });
+
+  const h = harness(db, configOf(SHADOW));
+  const q = await ready(quality(h.deps, 'acme/shop', days()));
+  assert.deepEqual(q.approval, {
+    shown: 'shadow', decided: 5, approved: 4, steppedIn: 2, commented: 1, merged: 4, reverted: 1, neither: 1, audit: null,
+    reasons: [{ code: 'needs_human', count: 1 }], otherMode: 1, rule: { state: 'off', code: null, branch: 'main' },
+    needed: [
+      { number: 4, run: r4, title: 'Cart totals', what: 'stepped_in', by: null, score: 30 },
+      { number: 3, run: r3, title: null, what: 'reverted', by: 9, score: 30 },
+      { number: 1, run: r1, title: 'Discount rounding', what: 'stepped_in', by: null, score: 30 },
+    ],
+  });
+  // The card's reads, after the audits' and before the feedback's; decisions of either kind are read in shadow.
+  const read = kinds(h).filter((k) => k !== 'runScores');
+  assert.deepEqual(read.slice(read.indexOf('mergedReverts')), [
+    'mergedReverts', 'auditedPulls', 'decisionsOf', 'changesRequested', 'pullFacts', 'newestShadowRule', 'feedbackCounts', 'feedbackReasons',
+  ]);
+  const decisions = h.sent.find((s) => kindOf(s.text) === 'decisionsOf')!;
+  assert.deepEqual([decisions.params[4], decisions.params[5]], ['all', QUALITY_RUN_ROWS + 1]);
+  assert.deepEqual(JSON.parse(h.sent.find((s) => kindOf(s.text) === 'pullFacts')!.params[3] as string), [4, 3, 2, 1]);
+  await db.close();
+});
+
+test('a rule that could not be read is said with its code', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts(1, -DAY));
+  await decided(db, 1, HEAD_A, -2 * DAY, wouldApprove('github_403'));
+  const h = harness(db, configOf(SHADOW));
+  const card = (await computeQuality(h.deps, 'acme/shop', 30, 70, 'shadow')).approval!;
+  assert.deepEqual(card.rule, { state: 'unreadable', code: 'github_403', branch: 'main' });
+  assert.equal(card.approved, 1);
+  // A rule stored as on is not said; one stored as no short code is said unknown.
+  await decided(db, 1, HEAD_A, -1.9 * DAY, wouldApprove('on'));
+  assert.equal((await computeQuality(h.deps, 'acme/shop', 30, 70, 'shadow')).approval!.rule, null);
+  await decided(db, 1, HEAD_A, -1.8 * DAY, wouldApprove('Not A Code'));
+  assert.deepEqual((await computeQuality(h.deps, 'acme/shop', 30, 70, 'shadow')).approval!.rule, { state: 'unreadable', code: 'unknown', branch: 'main' });
+  await db.close();
+});
+
+test('with approval on the card counts real approvals, and a revert only of an approval never withdrawn', async () => {
+  const db = await testDb();
+  // 1: approved, never withdrawn, reverted by 9. 2: approved, withdrawn, reverted by 8. 3: shadow rows alone.
+  await savePullRequest(db, facts(1, -5 * DAY));
+  await decided(db, 1, HEAD_A, -6 * DAY, { approved: true, approvalCode: 'approved' });
+  await savePullRequest(db, facts(9, -DAY, { reverts: 1 }));
+  await savePullRequest(db, facts(2, -4 * DAY));
+  const r2 = await decided(db, 2, HEAD_A, -5 * DAY, { approved: true, approvalCode: 'approved' });
+  assert.ok(await markDismissed(db, r2, at(-4.5 * DAY), 'app'));
+  await savePullRequest(db, facts(8, -DAY - 60, { reverts: 2 }));
+  await savePullRequest(db, facts(3, -3 * DAY));
+  await decided(db, 3, HEAD_A, -3.5 * DAY, wouldApprove());
+
+  const h = harness(db, configOf(ON));
+  const q = await ready(quality(h.deps, 'acme/shop', days()));
+  const card = q.approval!;
+  assert.deepEqual([card.shown, card.decided, card.approved, card.merged, card.reverted, card.neither, card.otherMode], ['on', 2, 2, 2, 1, 1, 1]);
+  assert.deepEqual(card.audit, { drawn: 0, needed: 0, of: 2 });
+  assert.equal(card.rule, null);
+  assert.ok(!kinds(h).includes('newestShadowRule'));
+  await db.close();
+});
+
+test('with approval off the card shows only while the window holds a shadow decision', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts(1, -DAY));
+  await decided(db, 1, HEAD_A, -2 * DAY, { approved: true, approvalCode: 'approved' });
+  const h = harness(db);
+  const q = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
+  assert.equal('approval' in q, false);
+  assert.deepEqual(q, nothingCard(q));
+  const from = kinds(h).indexOf('auditedPulls');
+  assert.deepEqual(kinds(h).slice(from), ['auditedPulls', 'decisionsOf', 'feedbackCounts', 'feedbackReasons']);
+  assert.equal(h.sent.find((s) => kindOf(s.text) === 'decisionsOf')!.params[4], 'shadow');
+
+  await decided(db, 1, HEAD_A, -1.5 * DAY, wouldApprove());
+  const shadowed = await computeQuality(h.deps, 'acme/shop', 30, 70, 'off');
+  assert.equal(shadowed.approval?.shown, 'shadow');
+  assert.equal(shadowed.approval?.approved, 1);
+  await db.close();
+});
+/** What a quality with no card holds: every key of today's, compared field by field. */
+const nothingCard = (q: Quality): Quality => ({
+  repository: q.repository, window: q.window, threshold: q.threshold, closed: q.closed, pullRequests: q.pullRequests, unreadable: q.unreadable, cut: q.cut,
+  rows: q.rows, stepped: q.stepped, reverts: q.reverts, audits: q.audits, feedback: q.feedback,
+});
+
+test('the mode is part of what is kept', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts(1, -DAY));
+  await decided(db, 1, HEAD_A, -2 * DAY, { approved: true, approvalCode: 'approved' });
+  assert.equal(qualityKey('Acme/Shop', 'all', 65, 'shadow'), 'acme/shop\nall\n65\nshadow');
+  const h = harness(db, configOf(SHADOW));
+  assert.equal((await ready(quality(h.deps, 'acme/shop', days()))).approval?.shown, 'shadow');
+  assert.equal(h.deps.quality.kept(qualityKey('acme/shop', 30, 70, 'shadow'))?.state, 'ready');
+  h.use(configOf(ON));
+  const from = h.sent.length;
+  const on = await ready(quality(h.deps, 'acme/shop', days()));
+  assert.deepEqual(kinds(h, from).filter((k) => k === 'closedPulls'), ['closedPulls']);
+  assert.equal(on.approval?.shown, 'on');
+  assert.equal(on.approval?.approved, 1);
+  const got = await qualityOf(h.deps, 'acme/shop', 30, QUALITY_WAIT_MS);
+  assert.equal(got.state === 'ready' ? got.quality.approval?.shown : null, 'on');
+  await db.close();
+});
+
+test('the answer says the mode in force beside a card, and nothing beside none', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts(1, -DAY));
+  await scored(db, 1, HEAD_A, -2 * DAY, one('dA', 'h1', 10));
+  const h = harness(db, configOf(SHADOW));
+  const answer = await quality(h.deps, 'acme/shop', days()) as QualityAnswer;
+  assert.ok(answer.quality?.approval !== undefined);
+  assert.deepEqual(answer.approval, approvalShort(h.deps, 'acme/shop'));
+  assert.equal(answer.approval?.mode, 'shadow');
+  h.use(configOf());
+  const none = await quality(h.deps, 'acme/shop', days()) as QualityAnswer;
+  assert.equal('approval' in none, false);
+  assert.equal('approval' in none.quality!, false);
+  // A repository with no pull request stored has no card, whatever the mode.
+  h.use(configOf(SHADOW));
+  const made = await quality(h.deps, 'acme/made-up', days()) as QualityAnswer;
+  assert.equal('approval' in made, false);
+  assert.equal('approval' in made.quality!, false);
+  await db.close();
+});
+
+test('a window with no closed pull request sends no read of decisions', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts(1, null));
+  const off = harness(db);
+  const q = await computeQuality(off.deps, 'acme/shop', 30, 70, 'off');
+  assert.equal('approval' in q, false);
+  assert.deepEqual(kinds(off), ['closedPulls', 'mergedReverts', 'feedbackCounts', 'feedbackReasons']);
+  const shadow = harness(db, configOf(SHADOW));
+  const s = await computeQuality(shadow.deps, 'acme/shop', 30, 70, 'shadow');
+  assert.deepEqual(s.approval, ZERO_CARD);
+  assert.deepEqual(kinds(shadow), ['closedPulls', 'mergedReverts', 'newestShadowRule', 'feedbackCounts', 'feedbackReasons']);
+  await db.close();
+});
+
+test('reviews asking for changes past the bound are cut, and said so', async () => {
+  const db = await testDb();
+  for (const n of [10, 11]) {
+    await savePullRequest(db, facts(n, -DAY - n));
+    await decided(db, n, HEAD_A, -3 * DAY, wouldApprove());
+    await changes(db, n, `70${n}`, -2 * DAY);
+  }
+  const h = harness(db, configOf(SHADOW));
+  const whole = await computeQuality(h.deps, 'acme/shop', 30, 70, 'shadow');
+  assert.deepEqual([whole.cut.comments, whole.approval!.steppedIn], [false, 2]);
+  const cut = await computeQuality(h.deps, 'acme/shop', 30, 70, 'shadow', { comments: 1 });
+  assert.equal(cut.cut.comments, true);
+  // The first row read is 11's, the highest number: it alone counts.
+  assert.deepEqual([cut.approval!.steppedIn, cut.approval!.needed.map((n) => n.number)], [1, [11]]);
+  const sent = h.sent.filter((x) => kindOf(x.text) === 'changesRequested').at(-1)!;
+  assert.equal(sent.params[4], 2);
+  await db.close();
+});
+
+const BOUNDS: QualityBounds = {
+  resultBytes: QUALITY_RESULT_BYTES, comments: QUALITY_COMMENTS, runRows: QUALITY_RUN_ROWS, runs: QUALITY_RUNS, groupBytes: QUALITY_GROUP_BYTES,
+};
+const SHOP: RepoKey = { service: 'github', owner: 'acme', repo: 'shop' };
+const closedOf = async (db: Db): Promise<Array<{ number: number; author: string | null; closed_at: Date }>> =>
+  db.query('select number, author, coalesce(merged_at, closed_at) as closed_at from visto_ai.pull_requests order by coalesce(merged_at, closed_at) desc, number desc');
+
+test('a pull request at or past a cut is given as partial', async () => {
+  const db = await testDb();
+  for (const n of [8, 9]) {
+    await savePullRequest(db, facts(n, -DAY - (10 - n)));
+    await scored(db, n, HEAD_A, -2 * DAY, one('dA', 'h1', 10));
+    await comment(db, n, `70${n}`, HEAD_A, -2 * DAY + 100);
+  }
+  const pulls = await closedOf(db);
+  const given = async (comments: number): Promise<{ cut: boolean; each: Array<[number, boolean]> }> => {
+    const each: Array<[number, boolean]> = [];
+    const got = await measurePulls(db, SHOP, pulls, 70, { ...BOUNDS, comments }, (read) => read(), (p: Planned, cases, partial) => {
+      assert.equal(cases.pulls.length, 1);
+      each.push([p.number, partial]);
+    });
+    assert.equal(got.unreadable, 0);
+    return { cut: got.cut.comments, each };
+  };
+  assert.deepEqual(await given(1), { cut: true, each: [[9, false], [8, true]] });
+  assert.deepEqual(await given(2), { cut: false, each: [[9, false], [8, false]] });
+  await db.close();
+});
+
+test('what each was given stands when a step rejects', async () => {
+  const db = await testDb();
+  for (let n = 1; n <= 11; n++) {
+    await savePullRequest(db, facts(n, -DAY + n));
+    await scored(db, n, headOf(n), -2 * DAY, one(`d${n}`, `h${n}`, 10));
+  }
+  const pulls = await closedOf(db);
+  const h = harness(db);
+  let calls = 0;
+  const step = <T,>(read: () => Promise<T>): Promise<T> => (++calls === 5 ? Promise.reject(new Error('too_slow')) : read());
+  const each: number[] = [];
+  await assert.rejects(measurePulls(h.deps.db, SHOP, pulls, 70, BOUNDS, step, (p) => { each.push(p.number); }), (error: Error) => error.message === 'too_slow');
+  // The fifth statement was the second of scores: the first read ten runs.
+  assert.deepEqual(kinds(h), ['inlineCommentsOf', 'okRuns', 'findingThreads', 'runScores']);
+  assert.deepEqual(each, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
   await db.close();
 });

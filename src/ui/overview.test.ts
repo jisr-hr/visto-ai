@@ -108,7 +108,7 @@ test('the score quality of each reviewed repository, at most 20, at its threshol
   const web = second.quality.find((q) => q.repository === 'acme/web')!;
   assert.deepEqual(web.approval, { mode: 'on', threads: 'gate', auditShare: 10 });
   assert.deepEqual(second.quality.find((q) => q.repository === 'acme/r00')!.approval, { mode: 'off', threads: 'strict', auditShare: 5 });
-  assert.ok(h.deps.quality.kept(qualityKey('acme/shop', 30, 60)) !== null);
+  assert.ok(h.deps.quality.kept(qualityKey('acme/shop', 30, 60, 'off')) !== null);
 });
 
 test('a repository whose computation fails is a row failed, and the rest of the overview is answered', async () => {
