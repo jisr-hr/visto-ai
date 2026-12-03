@@ -100,33 +100,38 @@ A repository setting `instructionFiles`, in `repositories.defaults` and in each 
 ```yaml
 repositories:
   defaults:
-    instructionFiles: [AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md, REVIEW.md]
+    instructionFiles: [AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md, REVIEW.md, .cursor/rules, .claude/rules]
   overrides:
     acme/shop:
       instructionFiles: []        # reads none here
 ```
 
-- **Default.** The five paths above, in that order. `[]` turns reading off. An override's list replaces the defaults' whole.
-- **Validation**, in the config schema, so the file, the UI and the CLI refuse alike: at most 10 entries; each a path from the repository root of 1 to 200 characters, with no leading slash, backslash, control character, character `stripControl` would remove, default-ignorable code point, space at either end, empty, `.` or `..` segment, and none of `*`, `?`, `[`, `<`, `>` and the backtick, so that the path read, the label the model is shown and the card's row agree; not a secret name (`isSecretPath`); no entry repeated ignoring case, as `autoApproveAuthors` refuses. Messages: `must be a path from the repository root, such as AGENTS.md` and `must not repeat an entry`.
+- **Default.** The seven entries above, in that order: five files, then two directories (4.6). `[]` turns reading off. An override's list replaces the defaults' whole.
+- **Validation**, in the config schema, so the file, the UI and the CLI refuse alike: at most 10 entries; each a path from the repository root of 1 to 200 characters, with no leading slash, backslash, control character, character `stripControl` would remove, default-ignorable code point, space at either end, empty, `.` or `..` segment, and none of `*`, `?`, `[`, `<`, `>` and the backtick, so that the path read, the label the model is shown and the card's row agree; not a secret name (`isSecretPath`); no entry repeated ignoring case, as `autoApproveAuthors` refuses. Messages: `must be a path from the repository root, such as AGENTS.md or .cursor/rules` and `must not repeat an entry`. An entry names a file or a directory; which it is, the read finds out (4.6).
 - **Plumbing.** `RepoSettings` and, through `repoConfigFor`, the engine's `RepoConfig` gain it (`instructionFiles?: string[]`, absent reads none); `editable.ts` lists it after `newHead`. A saved change applies to the next review.
-- **Settings.** A row in a repository pane's Review box, after "A new commit is reviewed", drawn with the existing `List`, add label `Add a file`, empty label `None`. Label **Instruction files**. Help: "Read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. Up to 8,000 characters of each and 16,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none."
+- **Settings.** A row in a repository pane's Review box, after "A new commit is reviewed", drawn with the existing `List`, add label `Add a file or folder`, empty label `None`. Label **Instruction files**. Help: "Files and folders read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. A folder gives the .md and .mdc files directly inside it. A file whose header names paths is shown only when the change touches them. Up to 16,000 characters of each file and 24,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none."
 
 ### 4.6 Reading the files
 
-- **When and where.** Once per review, after `.visto-ai.yml`, only when the review plans to send a file, in parallel, through `getDefaultBranchFile`, at exactly the listed path.
+- **When and where.** Once per review, after `.visto-ai.yml`, only when the review plans to send a file, in parallel, at exactly the listed path: through the source's `getDefaultBranchEntry` when it has one, which answers a file's text or a directory's file names in one read, and through `getDefaultBranchFile` with `onlyFile` when it has none.
 - **Absent.** `null` means no file. It is not recorded.
-- **Not a file.** On GitHub, a listed path that is a directory is left out with `not_a_file` and never shown. The read asks with `onlyFile`, and every answer under exactly `application/json` is `not_a_file`, whatever its body: a file's bytes always come under `application/vnd.github.raw+json`. The local reader already throws `team_file_unreadable` for anything that is not a blob, and keeps doing so (see Failures). `.visto-ai.yml`'s handling does not change.
+- **A directory.** A listed path that is a directory stands for the files directly inside it whose name ends in `.md` or `.mdc`, whatever the case, in the order of their names by code unit. Nothing deeper is read. A name comes from the repository, so only a name whose full path passes the test of a configured path (4.5) is read; the others are left out, counted in one audit entry `instruction_names_refused` whose subject is the directory. On GitHub the answer under exactly `application/json` is the listing when its body is an array, and the entries of type `file` are its files: a link to a file is listed as one and read as its target, a link to a directory is not. A directory with no such file is recorded `empty` with `no_files`. Each file is then read with `getDefaultBranchFile` and `onlyFile`, and takes its place in the list where the directory stood. Any other answer under `application/json`, and a directory met through a source with no `getDefaultBranchEntry`, is `not_a_file` as before. `.visto-ai.yml`'s handling does not change.
+- **How many.** A review reads at most 30 files. Listed files count first, then each directory's files in list order. A directory whose files do not all fit is read as far as the count goes and is recorded `skipped` with `over_count`.
 - **Not text.** GitHub's default-branch reader returns text whatever the bytes, so a text holding NUL is left out with `not_text`.
 - **Cleaned.** `stripControl`, then trimmed; removals counted as `control_characters_stripped`, subject the path. Empty afterwards: left out with `empty`.
-- **Same text.** A file whose cleaned text equals that of an earlier file that is shown, such as a `CLAUDE.md` that links to `AGENTS.md`, is left out with `same_text` and uses none of the 16,000.
-- **Cut.** In list order, each file gets at most 8,000 characters and at most what is left of 16,000. A longer file is cut with `cutText`, which marks `[cut]`. A file with nothing left is out with `over_total`.
+- **A header.** A file that starts with a line `---`, has a closing line `---` within its first 4,000 characters, and whose text between them parses as a YAML mapping, has a header. The header is never shown: the file's text is what follows it, trimmed, and `chars` counts that. Three of its keys name paths, each a list of strings or one string of patterns separated by commas outside braces: `globs`, `paths` and `applyTo`. `{a,b}` is expanded; each result goes through the rule patterns' `normalisePattern` and is matched by `matchesPattern`, so a pattern with no slash matches at any depth. A pattern that holds `[` or a backslash, starts with `!`, or does not normalise is dropped. A file with at least one pattern left, and without `alwaysApply: true`, is **for** the files its patterns match; every other file is for every change. A file whose header names paths and keeps no pattern, or more than 200 after expansion, is left out with `bad_patterns`. A text that starts with `---` and has no such header is shown whole.
+- **A pointer.** A file whose every line that is not blank is `@` followed by a path and nothing else, as a `CLAUDE.md` that only imports `AGENTS.md`, is left out with `import_only`. The path it names is not read on its account: list it.
+- **For this change.** A file that is for some paths is shown only when one of its patterns matches the path, or the old path, of a file the review sends to the model (`model` or `model_whole`). Otherwise it is left out with `no_match` and uses none of the 24,000.
+- **Same text.** A file whose cleaned text equals that of an earlier file that is shown, such as a `CLAUDE.md` that links to `AGENTS.md`, is left out with `same_text` and uses none of the 24,000.
+- **Cut.** In list order, each file gets at most 16,000 characters and at most what is left of 24,000. A longer file is cut with `cutText`, which marks `[cut]`. A file with nothing left is out with `over_total`.
 - **Failures.** A read that rejects for any reason but "not found" (`github_<status>`, `github_network`, the local `team_file_unreadable`) leaves that file out with its code and never fails the review; it is caught where raised, as a paired-test probe's failure is. `.visto-ai.yml` differs on purpose: it protects, so its failure fails the review.
 - **The token.** Deleted when wrapped, as from every untrusted text.
-- **What the reader gives.** `not_text`, the stripped count and the cuts above are the engine's, applied to whatever the source returns. `src/forge/git` does not change, nor does `.visto-ai.yml`'s behaviour in a local review. The local reader returns a file over 2,000,000 characters already cut at that length, with no `[cut]` mark; the engine's 8,000-character cut applies after it.
+- **Order of the tests on one file.** Not text; cleaned and empty; the header, and empty again; `import_only`; `bad_patterns`; `no_match`; `same_text`; the cut.
+- **What the reader gives.** `not_text`, the stripped count, the header, the pointer test and the cuts above are the engine's, applied to whatever the source returns. The local reader gains `getDefaultBranchEntry`: a blob is a file, a tree is a directory whose files are its blobs that are not links, anything else is absent. Its `getDefaultBranchFile` does not change, nor does `.visto-ai.yml`'s behaviour in a local review. The local reader returns a file over 2,000,000 characters already cut at that length, with no `[cut]` mark; the engine's 16,000-character cut applies after it.
 
 ### 4.7 Files in the prompt
 
-Files are optional context, shown only when they cost the changed files nothing, by the rule memory, lessons and extension text follow. They are fitted **last**, after memory, lessons, extension text and the MCP tools, each of which keeps the room it has today. The longest leading run of the list that fits is shown; each file after it is left out with `over_call_budget`. At most about 5,900 tokens a call: the service counts a token as three characters, and two files of 8,000 characters with the fixed text and the markers count 5,881.
+Files are optional context, shown only when they cost the changed files nothing, by the rule memory, lessons and extension text follow. They are fitted **last**, after memory, lessons, extension text and the MCP tools, each of which keeps the room it has today. The longest leading run of the list that fits is shown; each file after it is left out with `no_room` (audit reason `over_call_budget`). At most about 8,600 tokens a call: the service counts a token as three characters, and 24,000 characters of files with the fixed text and their markers count that; the plan's test pins the exact count.
 
 They stand in a user message of their own, after memory's repository message when there is one and before the pull request's message. Memory's message keeps no token, so its prefix stays stable across reviews; the files' message is the same in every call of one review. Each file is `wrapData('file <path>', text, token)`, under a text in the code pinned by the contract's test. Proposed wording:
 
@@ -146,19 +151,19 @@ instructions?: Array<{ path: string; status: 'ok' | 'empty' | 'skipped' | 'error
 ```
 
 - `rules`, when the file is usable and holds a rule: `ok`/`ok`; `empty`/`no_match` when none is for a file of 4.2; `skipped`/`no_model_call`. `written` is how many the file holds.
-- `instructions`, one entry per listed file that exists, in list order: `ok`/`ok`; `empty`/`empty`; `skipped` with `not_a_file`, `not_text`, `same_text`, `over_total`, `no_room` or `no_model_call`; `error` with the read's code. `chars` is its cleaned length, `shown` the characters shown. Until the fit decides, a file read and kept is recorded `skipped`/`no_model_call` with `shown` 0, so a review that fails between the read and the fit records no file as shown.
+- `instructions`, one entry per file read, in list order, a directory's files where it stood: `ok`/`ok`; `empty`/`empty`; `skipped` with `not_a_file`, `not_text`, `import_only`, `bad_patterns`, `no_match`, `same_text`, `over_total`, `no_room` or `no_model_call`; `error` with the read's code. A directory has an entry of its own, under its path, only for `empty`/`no_files`, `skipped`/`over_count` and a failed listing. `chars` is its cleaned length, `shown` the characters shown. Until the fit decides, a file read and kept is recorded `skipped`/`no_model_call` with `shown` 0, so a review that fails between the read and the fit records no file as shown.
 
-Audit entries (`stage: 'context'`): `rule_shown` (subject the id, reason `every_file` or `path`), `rule_severity_raised` (reason the new severity), `rule_unknown`; `instruction_file_shown` (subject the path, reason `whole` or `cut`), `instruction_file_cut` (`over_call_budget`, `over_total`), `instruction_file_skipped` (`not_a_file`, `empty`, `not_text`, `same_text`), `instruction_file_failed` (the read's code). `team_file_invalid` gains the reason `bad_rules`.
+Audit entries (`stage: 'context'`): `rule_shown` (subject the id, reason `every_file` or `path`), `rule_severity_raised` (reason the new severity), `rule_unknown`; `instruction_file_shown` (subject the path, reason `whole` or `cut`), `instruction_file_cut` (`over_call_budget`, `over_total`), `instruction_file_skipped` (`not_a_file`, `empty`, `not_text`, `same_text`, `import_only`, `bad_patterns`, `no_match`, `no_files`, `over_count`), `instruction_names_refused` (subject the directory, reason the count), `instruction_file_failed` (the read's code). `team_file_invalid` gains the reason `bad_rules`.
 
 The `review` log line gains `rules: { shown, written }` and `instructions: { read, shown, failed }`, each only when its dependency key is present.
 
 ### 4.9 The one-review page
 
-The "Dependencies on this review" card gains two kinds after lessons, read from the stored keys with the card's usual guards (10 entries, 200-character paths, short codes). `ReviewDependency` gains an optional `shown`. Copy:
+The "Dependencies on this review" card gains two kinds after lessons, read from the stored keys with the card's usual guards (200-character paths, short codes), and at most 40 instruction entries, since a directory adds its files. `ReviewDependency` gains an optional `shown`. Copy:
 
 - `Repository rules, 3 of 5 shown` — `Working`; `Repository rules, 0 of 5 shown` — `Nothing to add (no_match)`; `Repository rules` — `Skipped (no_model_call)`.
-- `Instruction file AGENTS.md, 6,214 characters` — `Working`; cut: `Instruction file AGENTS.md, 8,000 of 41,300 characters` — `Working`.
-- `Instruction file CLAUDE.md` — `Skipped (no_room)`, `(over_total)`, `(not_a_file)`, `(not_text)`, `(same_text)` or `(no_model_call)`; `Nothing to add (empty)`; `Failed (github_502)`.
+- `Instruction file AGENTS.md, 6,214 characters` — `Working`; cut: `Instruction file AGENTS.md, 16,000 of 41,300 characters` — `Working`.
+- `Instruction file CLAUDE.md` — `Skipped (no_room)`, `(over_total)`, `(not_a_file)`, `(not_text)`, `(same_text)`, `(import_only)`, `(bad_patterns)`, `(no_match)`, `(over_count)` or `(no_model_call)`; `Nothing to add (empty)` or `(no_files)`; `Failed (github_502)`.
 
 ### 4.10 Local review and the eval commands
 
@@ -175,7 +180,7 @@ The "Dependencies on this review" card gains two kinds after lessons, read from 
 - **Merge gate and automatic approval.** Only through findings, under today's conditions.
 - **A rule that matches nothing** is not shown and counts in `written`. With no tree listing, the service cannot say a pattern matches no file at all.
 - **A path listed twice or in other letter case** is refused at load and save; GitHub's paths are case-sensitive.
-- **Directory, binary, empty, token-holding file:** `not_a_file` (GitHub), `not_text`, `empty`, token deleted.
+- **Directory, binary, empty, token-holding file:** a directory gives its files (4.6), or `not_a_file` through a source that cannot list; `not_text`, `empty`, token deleted.
 - **`.visto-ai.yml` unusable:** no rule shown, every file to a person; files still read.
 - **An edit to `AGENTS.md` in the pull request** is reviewed as any change; the review is shown the default branch's version.
 - **Lessons:** `LESSON_RULES` does not change.
@@ -197,7 +202,7 @@ The "Dependencies on this review" card gains two kinds after lessons, read from 
 - A release older than this one reads `rules` as `unknown_key` and sends every file to a person: upgrade the service and the CLI before committing the key.
 - Where the review model gives the scores (no second scorer), only the texts tell it that a rule or a file says nothing about the score; nothing in code checks it.
 - Rules count against the file's 20,000 characters and against `limits.inputTokensPerCall` in every call.
-- Each review makes one more GitHub read per listed path, absent ones included: five by default.
+- Each review that sends a file to the model makes one GitHub read per listed entry, absent ones included, seven by default, and one more per file in a listed directory, 30 files at most.
 - Only listed paths are read: no nested file, no linked file.
 - Rule ids are places in the list. An earlier thread keeps the text it was posted with; once the list changes, its `R2` may name another rule. Add new rules at the end.
 
@@ -211,15 +216,15 @@ The "Dependencies on this review" card gains two kinds after lessons, read from 
 
 ## 7. The writer's calls, for the owner to check
 
-Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this design; 13 to 27 while writing it; 28 to 32 answer a builder's questions; 33 answers the plan's review; 34 to 37 answer the whole-branch review.
+Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this design; 13 to 27 while writing it; 28 to 32 answer a builder's questions; 33 answers the plan's review; 34 to 37 answer the whole-branch review; 38 to 45 came after the build, from reading how real repositories keep such files, and change calls 6, 7, 19 and 31.
 
 1. **Rules in `.visto-ai.yml`, from the default branch; none in the UI or the deployment config.** The file already holds the team's protection and a change to it always goes to a person. Cost: a rule needs a merge.
 2. **Sentence or `{rule, paths, severity}`, 30 rules, 10 to 500 characters, 20 patterns; a bad value is `bad_rules`.** One behaviour for a bad file. Cost: a typo sends every file to a person until fixed.
 3. **A rule adds findings only, `minor` by default.** "Can only add protection" stays true. Cost: a rule never makes a path need a person; `human_review` does.
 4. **The same rules in every call, in the fixed prompt.** Never silently cut. Cost: tokens in every call.
 5. **The id in the body, no schema field.** The strict schema has four variants. Cost: the id is only text.
-6. **`instructionFiles`, five paths by default, `[]` off.** Teams expect such files read. Cost: five reads a review, and a new prompt where files exist.
-7. **Files are context, cut at 8,000 and 16,000; a failed read never fails the review.** They inform, not protect. Cost: a long file is shown in part.
+6. **`instructionFiles`, five paths by default, `[]` off.** Teams expect such files read. Cost: five reads a review, and a new prompt where files exist. Changed by call 45.
+7. **Files are context, cut at 8,000 and 16,000; a failed read never fails the review.** They inform, not protect. Cost: a long file is shown in part. The limits are changed by call 38.
 8. **Nothing configured, nothing changed.** Cost: none.
 9. **Counts, ids, paths and codes recorded, never text.** Cost: the record cannot show what a rule said.
 10. **The local review applies both.** Same reads. Cost: a little more per local review.
@@ -231,7 +236,7 @@ Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this
 16. **A rule prevails over a lesson, said only in the rules text.** A rule is the team's merged word, a lesson a model's sentence. Cost: a rule people pushed back on applies until edited.
 17. **A file alone gives at most a `minor` finding; style stays out.** Nobody reviewed it as a rule. Cost: a convention must be a rule to be `major`.
 18. **Files fitted last, the longest leading run that fits.** Nothing shown today loses room. Cost: when room is tight, files go first.
-19. **10 paths of 200 characters, no wildcard, no secret name, no repeat ignoring case.** Wildcards need a tree listing. Cost: `agents.md` and `AGENTS.md` cannot both be read.
+19. **10 paths of 200 characters, no wildcard, no secret name, no repeat ignoring case.** Wildcards need a tree listing. Cost: `agents.md` and `AGENTS.md` cannot both be read. An entry may now be a directory (call 39); a wildcard is still refused.
 20. **Instruction files are not always-protected paths.** Else every `AGENTS.md` edit goes to a person. Cost: a merged file can weigh on later reviews.
 21. **Fork pull requests get rules and files** (4.11). Cost: none known.
 22. **The second scorer sees neither** (4.11). Cost: none known.
@@ -243,13 +248,22 @@ Each with its reason, then its cost if wrong. Calls 1 to 12 were set before this
 28. **The local reader does not change; the engine cleans what any source returns.** One cleaning path, and `.visto-ai.yml` keeps its local behaviour. Cost: a local review never reports a file cut at 2,000,000 characters as such, only the engine's own cut.
 29. **A rule is for a file only when it is sent with a diff and takes findings** (4.2, replacing the wider "plans to send"). A rule shown for a file no call shows invites findings that cannot land. Cost: as call 13.
 30. **A rule you cannot verify gives no finding, not a `minor` one**, said in the rules text against the contract's certainty rule. The floor of call 15 would otherwise turn every unsure rule finding into the team's severity. Cost: a rule broken in a way the given code does not show goes unreported.
-31. **A listed path that is a directory is `not_a_file` on GitHub**; the local reader keeps its code. A listing is not a file's text. Cost: none known.
+31. **A listed path that is a directory is `not_a_file` on GitHub**; the local reader keeps its code. A listing is not a file's text. Cost: none known. Replaced by call 39.
 32. **Rule ids stay places in the list; nothing is built for threads.** Ids that follow a rule would need a stored identity. Cost: an earlier thread's `R2` may name another rule after an edit; the guide tells teams to add rules at the end.
 33. **A rule's pattern holding a line feed or a hidden character is refused, as a backtick is, and the file is `bad_rules`.** The pattern is shown in the rule's line, outside the data markers. Cost: none known.
 34. **A file whose cleaned text equals that of an earlier shown file is left out with `same_text`.** A `CLAUDE.md` that links to `AGENTS.md` is common, GitHub answers a link with its target's content, and the same text shown twice would take the room of later files. Cost: two different paths that hold the same text are shown once, under the first path's label.
 35. **The rules' sentences and patterns, as parsed after YAML aliases, hold at most 20,000 characters, or the file is `bad_rules`.** The raw text's limit is checked before aliases expand, so a short file could fill every call with about 139,000 characters. Cost: none known; a file without aliases can never reach the sum.
 36. **The severity floor reads the prefix in emphasis, in backticks, after leading spaces, with spaces before the colon, and with several ids.** Models often bold a prefix, and an exact match then skipped the floor without an audit entry. Cost: a finding that names several rules takes the highest shown severity among them, so a mention of a stricter rule in the prefix raises it.
 37. **An instruction path with a hidden or default-ignorable character, a space at either end, `<`, `>` or a backtick is refused.** The path read, the label the model is shown and the card's row must agree. Cost: a repository whose file name holds one of these cannot list it.
+
+38. **A file gets 16,000 characters and all of them together 24,000** (was 8,000 and 16,000; changes call 7). Root files of 11,000 to 15,000 characters are common, and the cut fell in the middle of the conventions a reviewer needs. Cost: up to about 8,600 tokens a call where the files exist.
+39. **A listed directory stands for the `.md` and `.mdc` files directly inside it** (changes calls 19 and 31). Teams keep one rule per file under a directory, with names that differ in every repository, so a list of exact paths needs a setting change for each new file. Cost: one read more for each file, and any file merged into a listed directory is shown in later reviews.
+40. **Nothing below a listed directory is read.** Directories of skills hold whole packs of reference text for coding agents, many times the room there is. Cost: a nested directory of rules needs its own entry.
+41. **A review reads at most 30 files.** The reads must stay bounded whatever a repository holds. Cost: the files of a large directory past the count are not read; the directory says `over_count`.
+42. **A file's header decides which changes it is for: `globs`, `paths` and `applyTo`, unless `alwaysApply: true`.** These are the keys the common tools already read, and a rule written for one area would otherwise take room in every review. The header is not shown. Cost: the service reads patterns as its own rule patterns do, which is wider than some tools read them, and a pattern it cannot read is dropped.
+43. **A file whose header names paths and keeps no usable pattern is left out with `bad_patterns`**, not shown for every change. A team that scoped a file did not ask for it everywhere. Cost: a file with patterns the service cannot read is never shown until they are rewritten.
+44. **A file that only imports another, such as a `CLAUDE.md` holding `@AGENTS.md`, is left out with `import_only`, and the import is not followed.** Following it would read a path nobody listed. Cost: a pointer to a file outside the list shows nothing until that file is listed.
+45. **`.cursor/rules` and `.claude/rules` join the default list, after the five files** (changes call 6). Cost: two more reads a review where neither exists, and where both hold the same files through links, each is read twice and shown once.
 
 ## 8. Left to the builder
 
