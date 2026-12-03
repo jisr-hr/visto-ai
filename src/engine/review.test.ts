@@ -10,6 +10,7 @@ import type { LessonsContext } from './context/lessons.ts';
 import { memoryParts, REVERTED_LINE_RULES } from './context/memory.ts';
 import type { MemoryContext } from './context/memory.ts';
 import { buildMessages, fixedTokens } from './context/prompt.ts';
+import { REPOSITORY_RULES_TEXT, rulesPart } from './context/rules.ts';
 import { FINAL_LINE } from './model/call.ts';
 import { ProviderError } from './model/errors.ts';
 import { NOT_RUN_CAP, NOT_RUN_CLOSED, TOOL_RULES, toolRoomTokens } from './model/tools.ts';
@@ -17,6 +18,8 @@ import { SUBMIT_REVIEW, submitReviewTool, submitReviewWithThreadsTool, submitToo
 import { NOTHING_READ } from './plan.ts';
 import { chooseEffort, review } from './review.ts';
 import { blocksOf, fileDiffHash } from './score/blocks.ts';
+import { parseRepoFile } from './score/floors.ts';
+import type { RepoRule } from './score/floors.ts';
 import { shownOf } from './score/shown.ts';
 import type { BlockScore, ScoreEntry, ScoreHistory } from './score/types.ts';
 import type {
@@ -3857,4 +3860,122 @@ test('with a second scorer a memory that would show a reverted line is not asked
   assert.deepEqual(r.dependencies.memory, { status: 'skipped', code: 'second_scorer', lines: 0 });
   assert.equal(d.model.requests.some((q) => JSON.stringify(q).includes(' | reverted')), false);
   assert.equal(scorer.requests.some((q) => JSON.stringify(q).includes(' | reverted')), false);
+});
+
+// Rules of the repository.
+const RULES_FILE = 'rules:\n  - Every public function says what it returns.\n  - rule: A changed query keeps its index.\n    paths: [src/]\n    severity: major\n';
+const rulesOf = (text: string): RepoRule[] => parseRepoFile(text).rules!;
+// Room for one file of `bulk` in a call, once the fixed part counts the rules given.
+const ruleRoom = (rules: readonly RepoRule[], more = 420, withThreads = false): ReviewInput['limits'] => ({
+  ...input.limits, inputTokensPerCall: fixedTokens(CONTRACT, input.pullRequest, withThreads, undefined, undefined, undefined, undefined, { rules }) + more,
+});
+const ruleShown = (r: ReviewResult): string[][] => r.audit.filter((e) => e.action === 'rule_shown').map((e) => [e.stage, e.subject, e.reason]);
+
+test('the rules are shown in every call, in the header message, and recorded', async () => {
+  const rules = rulesOf(RULES_FILE);
+  const answerFor = { 'src/a.ts': answerOnA, 'src/b.ts': answerOnB };
+  const plain = deps({ files: [fileA, fileB], answerFor });
+  await review(smallLimits, plain);
+  const d = deps({ files: [fileA, fileB], answerFor });
+  withRepoFile(d, RULES_FILE);
+  const r = await review({ ...input, limits: ruleRoom(rules) }, d);
+  assert.equal(r.status, 'ok');
+  assert.equal(d.model.requests.length, 2);
+  const [one, two] = d.model.requests.map((q) => q.messages[1]!.content);
+  assert.equal(one, two);
+  assert.equal(one, `${plain.model.requests[0]!.messages[1]!.content}\n${rulesPart(rules, TOKEN)}`);
+  assert.deepEqual(r.dependencies.rules, { status: 'ok', code: 'ok', shown: 2, written: 2 });
+  assert.deepEqual(ruleShown(r), [['context', 'R1', 'every_file'], ['context', 'R2', 'path']]);
+});
+
+test('a rule is shown only for a file the review sends with a diff and that takes findings', async () => {
+  const docs = fileAt('docs/a.md');
+  const answers = [{ overview: 'docs/a.md reviewed.', findings: [], files: [] }];
+  const plain = deps({ files: [docs], answers });
+  await review(input, plain);
+  const d = deps({ files: [docs], answers });
+  withRepoFile(d, 'rules:\n  - rule: Every page links back to the index.\n    paths: [docs/]\n');
+  const r = await review(input, d);
+  assert.equal(d.model.requests.length, 1);
+  assert.deepEqual(d.model.requests, plain.model.requests);
+  assert.deepEqual(r.dependencies.rules, { status: 'empty', code: 'no_match', shown: 0, written: 1 });
+  assert.deepEqual(ruleShown(r), []);
+});
+
+test('in an incremental review a covered file gets no rule', async () => {
+  const first = await firstOf([valueFile('src/a.ts', 2), valueFile('src/b.ts', 2)], blockAnswer({ 'src/a.ts': 40, 'src/b.ts': 20 }));
+  const d = deps({ files: [valueFile('src/a.ts', 5), valueFile('src/b.ts', 2)], answers: [blockAnswer({ 'src/a.ts': 30 })] });
+  withRepoFile(d, 'rules:\n  - rule: Retries wait longer each time.\n    paths: [src/b.ts]\n');
+  const r = await review({ ...input, mode: 'incremental', history: historyFrom(first, { covered: true, lastReview: LAST }) }, d);
+  assert.equal(d.model.requests.length, 1);
+  assert.deepEqual([named(d, 'src/a.ts'), named(d, 'src/b.ts')], [1, 0]);
+  assert.equal(JSON.stringify(d.model.requests[0]).includes('## Rules of this repository'), false);
+  assert.deepEqual(r.dependencies.rules, { status: 'empty', code: 'no_match', shown: 0, written: 1 });
+  assert.deepEqual(ruleShown(r), []);
+});
+
+test('rules cost room in every call, and rules that leave no room fail the review budget_too_small', async (t) => {
+  const long = `Every handler checks the caller first. ${'A missing check is reported. '.repeat(15)}`.trim();
+  const text = `rules:\n  - "${long}"\n`;
+  const rules = rulesOf(text);
+  await t.test('without threads', async () => {
+    const d = deps({ files: [fileA], answers: [answerOnA] });
+    withRepoFile(d, text);
+    const r = await review({ ...input, limits: ruleRoom(rules, 0) }, d);
+    assert.deepEqual([r.status, r.failure, d.model.requests.length], ['failed', { stage: 'context', code: 'budget_too_small' }, 0]);
+    assert.equal(r.dependencies.rules, undefined);
+  });
+  await t.test('with earlier threads shown', async () => {
+    const d = deps({ files: [fileA], answers: [answerOnA] });
+    withRepoFile(d, text);
+    const earlier = { head: HEAD0, threads: [earlierThread({ resolved: false })] };
+    const r = await review({ ...input, limits: ruleRoom(rules, 0, true), earlier }, d);
+    assert.deepEqual([r.status, r.failure, d.model.requests.length], ['failed', { stage: 'context', code: 'budget_too_small' }, 0]);
+    assert.equal(r.dependencies.rules, undefined);
+  });
+  await t.test('larger limits show it', async () => {
+    const d = deps({ files: [fileA], answers: [answerOnA] });
+    withRepoFile(d, text);
+    const r = await review({ ...input, limits: ruleRoom(rules) }, d);
+    assert.equal(r.status, 'ok');
+    assert.ok(d.model.requests[0]!.messages[1]!.content.endsWith(`\n${rulesPart(rules, TOKEN)}`));
+    assert.deepEqual(r.dependencies.rules, { status: 'ok', code: 'ok', shown: 1, written: 1 });
+  });
+});
+
+test('a review that makes no call says no_model_call', async () => {
+  const text = 'rules:\n  - Every public function says what it returns.\n';
+  const d = deps({ files: [fileA] });
+  withRepoFile(d, text);
+  const r = await review({ ...input, limits: ruleRoom(rulesOf(text), 10) }, d);
+  assert.deepEqual([r.status, d.model.requests.length], ['ok', 0]);
+  assert.deepEqual(r.coverage.notReviewed.map((n) => n.path), ['src/a.ts']);
+  assert.deepEqual(r.dependencies.rules, { status: 'skipped', code: 'no_model_call', shown: 0, written: 1 });
+  assert.deepEqual(ruleShown(r), []);
+});
+
+test('an unusable file shows no rule and sends every file to a person', async () => {
+  const plain = deps({ files: [fileA], answers: [scored('src/a.ts', 10)] });
+  await review(input, plain);
+  const d = deps({ files: [fileA], answers: [scored('src/a.ts', 10)] });
+  withRepoFile(d, `rules:\n  - "${'a'.repeat(501)}"\n`);
+  const r = await review(input, d);
+  assert.equal(r.teamFileInvalid, 'bad_rules');
+  assert.ok(r.audit.some((e) => e.stage === 'context' && e.action === 'team_file_invalid' && e.subject === '.visto-ai.yml' && e.reason === 'bad_rules'));
+  assert.deepEqual(r.scores.map((one) => [one.finalScore, one.fileLevel?.source]), [[100, 'team_file_invalid']]);
+  assert.deepEqual(d.model.requests, plain.model.requests);
+  assert.equal('rules' in r.dependencies, false);
+  assert.deepEqual(ruleShown(r), []);
+});
+
+test('a file the team floors still has its rules shown and scores 100', async () => {
+  const text = 'human_review:\n  - src/\nrules:\n  - Every public function says what it returns.\n';
+  const d = deps({ files: [fileA], answers: [scored('src/a.ts', 10)] });
+  withRepoFile(d, text);
+  const r = await review(input, d);
+  assert.ok(d.model.requests[0]!.messages[1]!.content.endsWith(`\n${rulesPart(rulesOf(text), TOKEN)}`));
+  assert.ok(d.model.requests[0]!.messages[1]!.content.includes(REPOSITORY_RULES_TEXT));
+  assert.deepEqual(r.scores[0]!.fileLevel, { score: 100, source: 'team_floor' });
+  assert.deepEqual(r.dependencies.rules, { status: 'ok', code: 'ok', shown: 1, written: 1 });
+  assert.deepEqual(ruleShown(r), [['context', 'R1', 'every_file']]);
 });

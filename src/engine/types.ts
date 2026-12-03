@@ -152,6 +152,8 @@ export type MemoryState = 'ok' | 'empty' | 'skipped' | 'error';
 export interface LessonsStatus { status: MemoryState; code: string; shown: number }   // code: a short code; shown: the lessons shown
 // lessons: absent when the memory has no `lessons`, and when the review ended before they were asked.
 export interface MemoryStatus { status: MemoryState; code: string; lines: number; lessons?: LessonsStatus }   // code: a short code; lines: the lines shown
+// code: ok, no_match (no rule is for a file the review sends) or no_model_call; shown: the rules shown; written: the rules the file holds
+export interface RulesStatus { status: 'ok' | 'empty' | 'skipped'; code: string; shown: number; written: number }
 
 /** How far a review's model calls have got. */
 export interface ReviewProgress {
@@ -197,8 +199,9 @@ export interface ReviewResult {
   usage: Usage;
   models: string[];           // models that answered, distinct, in first-seen order
   providers: string[];        // upstream providers that answered, distinct, in first-seen order
-  // extensions: absent when no provider was asked; mcp: absent when no server was considered; memory: absent when no memory was given, and when the review ended before it was asked
-  dependencies: { model: 'ok' | 'error'; extensions?: Record<string, ExtensionStatus>; mcp?: Record<string, McpStatus>; memory?: MemoryStatus };
+  // extensions: absent when no provider was asked; mcp: absent when no server was considered; memory: absent when no memory was given, and when the review ended before it was asked;
+  // rules: absent when the repository's file holds no rule or cannot be used, and when the review ended before its batches were packed
+  dependencies: { model: 'ok' | 'error'; extensions?: Record<string, ExtensionStatus>; mcp?: Record<string, McpStatus>; memory?: MemoryStatus; rules?: RulesStatus };
   audit: AuditEntry[];
   scores: FileScore[];        // one per changed file; empty when the review failed
   verdict: Verdict;

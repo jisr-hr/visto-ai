@@ -16,6 +16,7 @@ import { attachThreads, isDue } from './context/threads.ts';
 import { inlineText, stripControl } from './context/untrusted.ts';
 import type { ShownThread } from './context/threads.ts';
 import { buildMessages, fixedTokens, headerStripCounts } from './context/prompt.ts';
+import { rulesFor } from './context/rules.ts';
 import { MEASURE_TOKEN } from './context/section.ts';
 import { callBatch } from './model/call.ts';
 import type { BatchAnswer, ToolLoop } from './model/call.ts';
@@ -32,13 +33,14 @@ import { normalizePath } from './reconcile/placement.ts';
 import { reconcileScores, verdictOf } from './reconcile/scores.ts';
 import { dropDuplicates, reconcileVerdicts } from './reconcile/threads.ts';
 import { REPO_FILE, parseRepoFile } from './score/floors.ts';
+import type { RepoRule } from './score/floors.ts';
 import { blocksToLookUp, keptScores } from './score/history.ts';
 import { shownOf } from './score/shown.ts';
 import type { ScoredBy, ScoreEntry, ScoreHistory } from './score/types.ts';
 import { askScorer, summariesOf } from './scorer/ask.ts';
 import type {
   AcceptanceRow, AuditEntry, ChangedFile, Discussed, EarlierThread, Effort, ExtensionStatus, Finding, LessonsStatus, Memory, MemoryStatus, NotReviewed, PullRequestInfo, RepoConfig, ReviewDeps, ReviewInput,
-  ReviewProgress, ReviewResult, Severity, Side, Source, ToolDefinition, Usage,
+  ReviewProgress, ReviewResult, RulesStatus, Severity, Side, Source, ToolDefinition, Usage,
 } from './types.ts';
 
 const CONCURRENCY = 2;
@@ -133,6 +135,7 @@ interface Run {
   tools: Offered | undefined; // the servers' tools, when the review offers them; undefined when it offers none
   memory: MemoryContext | undefined; // where people stepped in before, as it is shown in every call; undefined when nothing is
   lessons: LessonsContext | undefined; // lessons from earlier reviews, as they are shown in every call; undefined when none are
+  rules: RepoRule[]; // the repository's rules for the files the review sends, shown in every call; empty when none is
 }
 
 // The tools a review offers, shared by its batches: one count of calls for the whole review (5.4, 12).
@@ -179,6 +182,7 @@ async function oneCall(run: Run, files: FileContext[], firstFileNumber: number, 
     ...(run.extension === undefined ? {} : { extension: run.extension }),
     ...(run.memory === undefined ? {} : { memory: run.memory }),
     ...(run.lessons === undefined ? {} : { lessons: run.lessons }),
+    ...(run.rules.length === 0 ? {} : { rules: run.rules }),
   });
   const answer = await callBatch(
     { messages, effort: run.effort, timeoutMs: run.limits.modelTimeoutSeconds * 1000, prPaths: files.map((f) => f.file.path), ...(run.withThreads ? { withThreads: true } : {}),
@@ -386,8 +390,8 @@ function chooseRoom(
 }
 
 // What a review asked of its dependencies: the providers' statuses once they are asked, the servers' tools once they are
-// opened, and how memory did once it was asked or passed over.
-interface Asked { statuses?: Record<string, ExtensionStatus>; tools?: ReviewTools; memory?: MemoryStatus }
+// opened, how memory did once it was asked or passed over, and the repository's rules once the batches are packed.
+interface Asked { statuses?: Record<string, ExtensionStatus>; tools?: ReviewTools; memory?: MemoryStatus; rules?: RulesStatus }
 
 const memorySkipped = (code: string): MemoryStatus => ({ status: 'skipped', code, lines: 0 });
 
@@ -519,6 +523,7 @@ export async function review(input: ReviewInput, deps: ReviewDeps): Promise<Revi
   // Read once the sessions are closed: a call ended by the close changes no status.
   if (asked.tools !== undefined) result = { ...result, dependencies: { ...result.dependencies, mcp: asked.tools.statuses() } };
   if (asked.memory !== undefined) result = { ...result, dependencies: { ...result.dependencies, memory: asked.memory } };
+  if (asked.rules !== undefined) result = { ...result, dependencies: { ...result.dependencies, rules: asked.rules } };
   return result;
 }
 
@@ -585,7 +590,8 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
     };
 
     // Read only when there is something to floor; a rejection fails the review here, like any source error.
-    const floors = parseRepoFile(await source.getDefaultBranchFile(pr, REPO_FILE));
+    // The rules are kept apart: the floors and the audit are given the patterns and the reason alone.
+    const { rules: written = [], ...floors } = parseRepoFile(await source.getDefaultBranchFile(pr, REPO_FILE));
     const teamFileInvalid = floors.invalid;
     if (teamFileInvalid !== null) audit.push({ stage: 'context', action: 'team_file_invalid', subject: REPO_FILE, reason: teamFileInvalid });
 
@@ -621,18 +627,26 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
       budget = input.limits.inputTokensPerCall - fixedTokens(deps.contract, pr, true, lastOverview);
       if (budget <= 0) return failedResult('context', 'budget_too_small', usage, audit, 'ok', threshold, due, said);
     }
+    // The rules for the files sent with a diff that take findings, shown in every call and counted in each; none when the file
+    // holds no rule or cannot be used. With none, the budget is the one counted above.
+    const shownRules = rulesFor(written, plan.send);
+    const ruled = shownRules.length === 0 ? {} : { rules: shownRules };
+    if (shownRules.length > 0) {
+      budget = input.limits.inputTokensPerCall - fixedTokens(deps.contract, pr, withThreads, lastOverview, undefined, undefined, undefined, ruled);
+      if (budget <= 0) return failedResult('context', 'budget_too_small', usage, audit, 'ok', threshold, due, said);
+    }
     const firstPacking = packBatches(plan.send, budget, input.limits.batchesPerReview);
     // Memory is fitted before extension context and the tools, which then count it (5.3, call 23).
     const remembered = await chooseMemory(
       deps, firstPacking, input.asOf,
-      (shown) => input.limits.inputTokensPerCall - fixedTokens(deps.contract, pr, withThreads, lastOverview, undefined, shown),
+      (shown) => input.limits.inputTokensPerCall - fixedTokens(deps.contract, pr, withThreads, lastOverview, undefined, shown, undefined, ruled),
       (b) => packBatches(plan.send, b, input.limits.batchesPerReview),
     );
     if (remembered.status !== undefined) asked.memory = remembered.status;
     // Lessons are fitted after memory, whatever it decided, and before extension context and the tools, which then count them (call 19).
     const taught = await chooseLessons(
       deps, firstPacking, remembered.packed, input.asOf,
-      (shown) => input.limits.inputTokensPerCall - fixedTokens(deps.contract, pr, withThreads, lastOverview, undefined, remembered.shown, shown),
+      (shown) => input.limits.inputTokensPerCall - fixedTokens(deps.contract, pr, withThreads, lastOverview, undefined, remembered.shown, shown, ruled),
       (b) => packBatches(plan.send, b, input.limits.batchesPerReview),
     );
     if (taught.status !== undefined && asked.memory !== undefined) asked.memory = { ...asked.memory, lessons: taught.status };
@@ -640,7 +654,7 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
       ? { packed: taught.packed, shown: undefined, audit: [] }
       : chooseRoom(
         extension, taught.packed,
-        (shown) => input.limits.inputTokensPerCall - fixedTokens(deps.contract, pr, withThreads, lastOverview, shown, remembered.shown, taught.shown),
+        (shown) => input.limits.inputTokensPerCall - fixedTokens(deps.contract, pr, withThreads, lastOverview, shown, remembered.shown, taught.shown, ruled),
         (b) => packBatches(plan.send, b, input.limits.batchesPerReview),
       );
     let packed = room.packed;
@@ -655,7 +669,7 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
       toolsAudit.push(...opened.audit);
       if (opened.definitions.length > 0) {
         const system = `${deps.contract}\n\n${TOOL_RULES}`;
-        const withTools = input.limits.inputTokensPerCall - fixedTokens(system, pr, withThreads, lastOverview, room.shown, remembered.shown, taught.shown) - toolRoomTokens(opened.definitions);
+        const withTools = input.limits.inputTokensPerCall - fixedTokens(system, pr, withThreads, lastOverview, room.shown, remembered.shown, taught.shown, ruled) - toolRoomTokens(opened.definitions);
         const again = withTools > 0 ? packBatches(plan.send, withTools, input.limits.batchesPerReview) : null;
         if (again !== null && JSON.stringify([again.notReviewed, again.audit]) === JSON.stringify([packed.notReviewed, packed.audit])) {
           packed = again;
@@ -669,12 +683,24 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
       // `review`'s finally then has nothing left to end.
       if (offered === undefined) await opened.close();
     }
-    audit.push(...built.audit, ...reuseAudit, ...attached.audit, ...leftOutAudit, ...packed.audit, ...remembered.audit, ...taught.audit, ...room.audit, ...toolsAudit);
+    // Each rule a call shows, by its id: for every file, or for the files its patterns match.
+    const rulesAudit = packed.batches.length === 0 ? [] : shownRules.map((r): AuditEntry => ({
+      stage: 'context', action: 'rule_shown', subject: r.id, reason: r.paths === null ? 'every_file' : 'path',
+    }));
+    audit.push(...built.audit, ...reuseAudit, ...attached.audit, ...leftOutAudit, ...packed.audit, ...remembered.audit, ...taught.audit, ...room.audit, ...toolsAudit, ...rulesAudit);
     // A covered file that found no room was read, as it is, by an earlier review: it is left out too.
     const roomless = plan.send.filter((c) => c.kept?.covered === true && packed.notReviewed.some((n) => n.path === c.file.path && n.reason === 'over_batch_limit'));
     audit.push(...roomless.flatMap(leaveOut));
     const notSent: NotReviewed[] = packed.notReviewed.filter((n) => !leftOutPaths.has(n.path));
     shown = shown.filter((s) => !leftOutPaths.has(s.file));
+    // Recorded only when the file is usable and holds a rule: a review of a repository with none says nothing of rules.
+    if (written.length > 0 && teamFileInvalid === null) {
+      asked.rules = packed.batches.length === 0
+        ? { status: 'skipped', code: 'no_model_call', shown: 0, written: written.length }
+        : shownRules.length === 0
+          ? { status: 'empty', code: 'no_match', shown: 0, written: written.length }
+          : { status: 'ok', code: 'ok', shown: shownRules.length, written: written.length };
+    }
     if (packed.batches.length === 0) {
       for (const s of shown) {
         if (notSent.some((n) => n.path === s.file)) audit.push({ stage: 'context', action: 'thread_not_shown', subject: s.key, reason: 'file_not_reviewed' });
@@ -698,7 +724,7 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
       effort: chooseEffort(pr, files, input.repoConfig), token: deps.token(), pr, deps,
       fileCount: packed.batches.reduce((n, b) => n + b.files.length, 0), batchCount: packed.batches.length, withThreads, lastOverview,
       extension: room.shown, withAcceptance: (room.shown?.criteria.length ?? 0) > 0, tools: offered, memory: remembered.shown,
-      lessons: taught.shown,
+      lessons: taught.shown, rules: shownRules,
     };
     const firsts: number[] = [];
     let seen = 0;
