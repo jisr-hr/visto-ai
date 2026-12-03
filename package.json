@@ -4,6 +4,7 @@
   "description": "The self-hosted AI code reviewer that tells you which changes still need a human. This command runs its review on your machine, on pull requests or a branch.",
   "type": "module",
   "license": "Apache-2.0",
+  "homepage": "https://visto-ai.com",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/visto-ai/visto-ai.git"
