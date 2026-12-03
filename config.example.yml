@@ -113,6 +113,8 @@ learning: false
 # With team, install the app on each organisation it names with Members read. Everyone signed in sees the activity of every repository.
 # openSignIn: true lets anyone with a GitHub account sign in, always as a viewer, for a public demo; events of a repository that is not
 # public are then ignored. It needs a second, public GitHub App for sign-in only (docs/guide/the-ui.md, "Open sign-in to anyone").
+# guests: true, with openSignIn, adds "Continue without signing in" to the sign-in page: anyone may read what a viewer reads, with
+# no account (docs/guide/the-ui.md, "Look without signing in").
 # ui:
 #   publicUrl: https://visto.example.test
 #   accounts: [octo-lead]
@@ -193,12 +195,15 @@ repositories:
     # auditShare: of the pull requests autoApprove would approve, the percentage (0 to 100) sent to a person anyway as an audit sample,
     # drawn by a keyed hash of the pull request, so that pushing again does not draw it again; its review says it was drawn. It is 5 when
     # not written, and 0 switches the sample off. Its key is the top-level auditKey, or else the one the service generates.
+    # autoApproveAuthors: only pull requests opened by these accounts, or by members of these teams written <org>/<team-slug>, are
+    # approved, for example [octo-lead, acme/core]. A team needs the app's Members read. Empty or not written: any author.
     # score:
     #   threshold: 70
     #   inlineNotes: false
     #   autoApprove: false
     #   approvalThreads: strict
     #   auditShare: 5
+    #   autoApproveAuthors: []
 
     # The merge gate. A pull request is gated when its repository has the gate enabled and its base branch is listed in branches
     # (compared exactly, case and all). A gated pull request is not reviewed when someone pushes; it is reviewed when someone

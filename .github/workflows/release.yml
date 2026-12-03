@@ -73,6 +73,26 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # Publishes the package with npm's trusted publishing: GitHub's OIDC token, no npm token stored. npm adds provenance.
+  # Nothing waits on it: a failure here does not hold the image or the GitHub release.
+  npm:
+    needs: tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm --version
+      - run: npm ci
+      - run: npm publish --access public
+
   github-release:
     needs: [tag, image]
     runs-on: ubuntu-latest

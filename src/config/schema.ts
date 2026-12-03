@@ -80,6 +80,8 @@ const ui = z
       .optional(),
     // Anyone with a GitHub account may sign in, as a viewer; events of a repository that is not public are then ignored.
     openSignIn: z.boolean().default(false),
+    // With openSignIn, the sign-in page also lets a person look without signing in, as a guest who only reads.
+    guests: z.boolean().default(false),
   })
   .strict();
 
@@ -234,11 +236,22 @@ const gateOverride = z
   })
   .strict();
 
+// An entry of autoApproveAuthors: a team as <org>/<team-slug>, the form gate.skipTeam takes, or a login, with an underscore for an
+// Enterprise Managed User and the suffix of a bot.
+const APPROVED_TEAM = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const APPROVED_LOGIN = /^[A-Za-z0-9_-]{1,39}(\[bot\])?$/;
+const approvedAuthors = z
+  .array(z.string().refine((s) => APPROVED_TEAM.test(s) || APPROVED_LOGIN.test(s), { message: 'must be a login or <org>/<team-slug>' }))
+  .max(50)
+  .refine((list) => new Set(list.map((s) => s.toLowerCase())).size === list.length, { message: 'must not repeat an entry' })
+  .refine((list) => list.filter((s) => s.includes('/')).length <= 10, { message: 'must name at most 10 teams' });
+
 /** Automatic approval (section 6.4): no default, so the loaded settings carry approval only when one of these is written. */
 const approvalFields = {
   autoApprove: z.boolean().optional(),
   approvalThreads: z.enum(['strict', 'gate']).optional(),
   auditShare: z.number().min(0).max(100).optional(),
+  autoApproveAuthors: approvedAuthors.optional(),
 };
 
 const repoConfig = z

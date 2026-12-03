@@ -52,6 +52,8 @@ export interface UiConfig {
   clientSecret: string | null;
   /** Present, and true, exactly when `ui.openSignIn` is: anyone with a GitHub account may sign in, as a viewer. */
   openSignIn?: true;
+  /** Present, and true, exactly when `ui.guests` is: the sign-in page lets a person look without signing in, as a guest who only reads. */
+  guests?: true;
 }
 
 /** Whether ui names an account or a team, or opens sign-in, which turns GitHub sign-in on (its client id and secret are then written). */
@@ -111,6 +113,11 @@ export interface ApprovalSettings {
   threads: ApprovalThreads;
   /** 6.5: of the pull requests approval would approve, the percentage (0 to 100) sent to a person anyway; 0 switches the sample off. */
   auditShare: number;
+  /**
+   * Who may be approved: logins, and teams as <org>/<team-slug>, as written. Absent or empty: any author. An override that writes
+   * the list replaces the default's whole.
+   */
+  authors?: string[];
 }
 
 export const APPROVAL_OFF: ApprovalSettings = { enabled: false, threads: 'strict', auditShare: 5 };
@@ -200,11 +207,15 @@ function gateBranchIssues(repositories: { defaults: { gate: GateSettings }; over
 }
 
 /** The approval keys of a `score` block, as the schema gives them. */
-interface ApprovalKeys { autoApprove?: boolean | undefined; approvalThreads?: ApprovalThreads | undefined; auditShare?: number | undefined }
+interface ApprovalKeys {
+  autoApprove?: boolean | undefined; approvalThreads?: ApprovalThreads | undefined; auditShare?: number | undefined; autoApproveAuthors?: string[] | undefined;
+}
 
 /** `{ approval }` with the keys a `score` block writes, under the settings' names; nothing when it writes none. */
 function approvalWritten(score: ApprovalKeys | undefined): { approval?: Partial<ApprovalSettings> } {
-  const approval = definedOnly({ enabled: score?.autoApprove, threads: score?.approvalThreads, auditShare: score?.auditShare });
+  const approval = definedOnly({
+    enabled: score?.autoApprove, threads: score?.approvalThreads, auditShare: score?.auditShare, authors: score?.autoApproveAuthors,
+  });
   return Object.keys(approval).length === 0 ? {} : { approval };
 }
 
@@ -292,7 +303,9 @@ export function parseDocument(doc: unknown, env: Record<string, string | undefin
       raw.app?.clientSecret === undefined ? at(['app', 'clientSecret'], UI_NEEDS) : null,
     ].filter((i) => i !== null)
     : [];
-  const writtenIssues = [...gateBranchIssues(raw.repositories), ...uiIssues];
+  // A guest reads what the database holds: only open sign-in keeps the events of a repository that is not public out of it.
+  const guestIssues = raw.ui?.guests === true && !raw.ui.openSignIn ? [at(['ui', 'guests'], 'needs ui.openSignIn')] : [];
+  const writtenIssues = [...gateBranchIssues(raw.repositories), ...uiIssues, ...guestIssues];
   if (writtenIssues.length > 0) throw failWith(writtenIssues);
   const varName = raw.model.apiKey.env;
   const apiKey = env[varName];
@@ -427,6 +440,7 @@ export function parseDocument(doc: unknown, env: Record<string, string | undefin
       accounts: raw.ui.accounts, teams: raw.ui.team === undefined ? [] : [raw.ui.team].flat(), publicUrl: new URL(publicUrl).origin,
       clientId: github ? clientId ?? null : null, clientSecret: github ? clientSecret ?? null : null,
       ...(raw.ui.openSignIn ? { openSignIn: true as const } : {}),
+      ...(raw.ui.guests ? { guests: true as const } : {}),
     };
   }
   return {
@@ -526,6 +540,16 @@ export function approvalUseOf(config: DeploymentConfig): boolean {
   const { defaults, overrides } = config.repositories;
   const merged = [defaults, ...Object.keys(overrides).map((name) => repoSettingsFor(config, name))];
   return merged.some((s) => approvalOf(s).enabled);
+}
+
+/** Whether the defaults or some override, once merged, has automatic approval on and lists a team among its authors. */
+export function approvalTeamsOf(config: DeploymentConfig): boolean {
+  const { defaults, overrides } = config.repositories;
+  const merged = [defaults, ...Object.keys(overrides).map((name) => repoSettingsFor(config, name))];
+  return merged.some((s) => {
+    const approval = approvalOf(s);
+    return approval.enabled && (approval.authors ?? []).some((entry) => entry.includes('/'));
+  });
 }
 
 /** The two keys the engine reads. */

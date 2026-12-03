@@ -67,7 +67,7 @@ ui:
   openSignIn: true
 ```
 
-With `ui.openSignIn: true`, anyone with a GitHub user account may sign in, as a viewer: they see every screen a viewer sees, for every repository the service has stored.
+With `ui.openSignIn: true`, anyone with a GitHub user account may sign in, as a viewer: they see every screen a viewer sees, for every repository the service has stored, and can ask a failed review again, which spends model calls (the daily spend limit still holds, and a pull request has at most one review waiting). A guest cannot (see [Look without signing in](#look-without-signing-in)).
 
 **It needs a second, public GitHub App for sign-in.** GitHub lets only members of the owning organisation authorise a private app, and the reviewing app must stay private, or anyone could install it on their own repositories and have them reviewed on your model and shown here. So create a second app on GitHub (Settings, Developer settings, GitHub Apps, New GitHub App) that does nothing but sign people in:
 
@@ -83,6 +83,22 @@ Three rules come with open sign-in:
 - **Public repositories only.** While the key is on, the service ignores every event of a repository GitHub does not mark public (the delivery is recorded as ignored with the reason `private_repository`), so no private code or comment is ever stored. What the database held before the key was turned on stays visible: turn it on only on a deployment that has never reviewed a private repository. A review already queued when a repository turns private still runs, and what is stored stays visible. `npm run eval:seed-memory` refuses a config with the key on, since a history file can come from a private repository.
 - **The account cap.** With 1,000 accounts, a new person's sign-in removes the viewer account a sign-in made whose last sign-in is the oldest, if that is at least 30 days ago (recorded as `removed` by `sign_in`). It never removes the account of a login in `ui.accounts`. With none that old, it is refused as `full`. Only a GitHub sign-in frees an account: one made in Settings or by the command is refused as `full` as before, so when the cap is near, remove viewers in Settings to make room. Accounts made through open sign-in stay after the key is turned off; remove them in Settings.
 - **One session an account.** A sign-in through open sign-in ends that account's other sessions.
+
+### Look without signing in
+
+```yaml
+ui:
+  publicUrl: https://demo.example.test
+  openSignIn: true
+  guests: true
+```
+
+With `ui.guests: true` beside `ui.openSignIn: true`, the sign-in page also offers **Continue without signing in**, under **Sign in with GitHub**, so a demo can be shown with nobody signing in. The service refuses `guests: true` without `openSignIn: true`: a guest reads what the database holds, and only open sign-in keeps the events of a repository that is not public out of it.
+
+- **What a guest sees.** Every screen a viewer sees, for every repository the service has stored. The account area reads **Guest** and **Not signed in**, and its **Sign in** button leads back to the sign-in page.
+- **What a guest cannot do.** Change anything, or ask a failed review again: **Review again** is not shown, and every route that changes something or is an admin's answers a guest 401 `signed_out`. So a guest never spends a model call.
+- **Nothing is stored.** A guest has no account and no session: the button sets the cookie `__Host-visto_guest=1` for 12 hours, which holds no secret and only lets a browser with no session read. A session always comes first. Leaving through **Sign in**, signing in either way, and signing out clear it. With `ui.guests` turned off and the service restarted, the cookie lets nobody in.
+- **Counting visitors** is not part of the service. Each press of the button is logged as `ui_signin` with way `guest` (see [The log](#the-log)); for visits, use the analytics of whatever serves the UI.
 
 ### Serve it at its own address over HTTPS
 
@@ -100,7 +116,7 @@ The service reads `ui/dist` once, at start, and serves it from memory, so restar
 
 ## Sign in with a password
 
-The sign-in page has a name, a password, **Keep me signed in for 30 days** and **Sign in**, and **Sign in with GitHub** while that is on. With `ui.openSignIn`, **Sign in with GitHub** comes first, under a line saying that anyone with a GitHub account can sign in as a viewer, with the box above it, and the name and password follow. The box starts unticked and applies to whichever way you sign in (see [Sessions](#sessions)). The name is trimmed and lower-cased before lookup.
+The sign-in page has a name, a password, **Keep me signed in for 30 days** and **Sign in**, and **Sign in with GitHub** while that is on. With `ui.openSignIn`, **Sign in with GitHub** comes first, under a line saying that anyone with a GitHub account can sign in as a viewer, with the box above it, and the name and password follow. With `ui.guests` too, **Continue without signing in** follows **Sign in with GitHub** (see [Look without signing in](#look-without-signing-in)). The box starts unticked and applies to whichever way you sign in (see [Sessions](#sessions)). The name is trimmed and lower-cased before lookup.
 
 ### One-time passwords
 
@@ -162,6 +178,8 @@ Every API request reads its session and account from the database again:
 | A login or team removed from the file, then a restart | Every session that came in that way |
 | `ui.openSignIn` turned off, then a restart | Every `anyone` session |
 
+A guest (see [Look without signing in](#look-without-signing-in)) has no session: its cookie `__Host-visto_guest` lets a browser with no session read, while `ui.guests` is on.
+
 A sign-in that was checking the old password when one of these was committed is refused. A session deleted in the database reads as signed out at its next request (see [Who is signed in](#who-is-signed-in) to sign everyone out).
 
 Requests that change something carry a CSRF token in the header `x-visto-csrf`: the SHA-256 of `csrf:` and the session id, stored nowhere and given by `GET /api/me`. Without it they are refused with 403 `csrf`.
@@ -173,7 +191,7 @@ Each person who signs in is an account, at most 1,000 of both kinds:
 - A **password account** has a name of 1 to 39 lower-case letters, digits, dots, underscores and hyphens, starting with a letter or digit, unique among password accounts.
 - A **GitHub account**'s name is its login, unique among GitHub accounts, letter case aside. It may share a name with a password account; Accounts marks it `GitHub`.
 
-An account is an `admin` or a `viewer`. A **viewer** sees every screen but Settings and cannot switch memory records: the sidebar has no Settings entry, `/ui/settings` shows the not-found page, and every admin route answers 403 `forbidden`. An **admin** also edits settings, keeps accounts and switches memory records.
+An account is an `admin` or a `viewer`. A **viewer** sees every screen but Settings, cannot switch memory records, and can ask a failed review again (see [Why it approved or not](#why-it-approved-or-not)): the sidebar has no Settings entry, `/ui/settings` shows the not-found page, and every admin route answers 403 `forbidden`. An **admin** also edits settings, keeps accounts and switches memory records.
 
 When a page gets 403 `forbidden` it reads who is signed in again. An admin made a viewer loses the Settings entry at their next admin request; a viewer made an admin sees it after a reload.
 
@@ -293,6 +311,8 @@ The header shows the pull request's title, author, branches, the review's short 
 ### Why it approved or not
 
 The banner shows the first decision that holds: `Review failed`; `Not decided in dry run`; `Nothing new` (not posted, nothing new found); `Not posted`; `Approved automatically`; `Not approved automatically` (the review carries an approval code); `No approval decided` (posted with neither, because approval was off or the review was adopted from GitHub).
+
+A `Review failed` banner has **Review again**, for viewers and admins. It queues a full review of the pull request's live head, as a `/review` comment would, and replaces a review already waiting for that pull request. Nothing is written on GitHub until that review ends. The page then says **Queued. Follow it on Activity.**; a refusal is shown with its code and the button stays. The new review names who asked with their GitHub login, or nobody when a password account asked, since the posted review writes the name with an `@`. Activity shows it as **Asked again in the UI**.
 
 For the two automatic decisions, the banner quotes the closing paragraph of the posted review, or says `Posted as an approval.` or `Decided as <code>.` when the review has none.
 
@@ -509,7 +529,7 @@ No log line holds a login, name, password, one-time password, hash, code, state,
 | Event | When, and its fields |
 |---|---|
 | `ui` | At start, with `files` |
-| `ui_signin` | Each GitHub callback and each password request the route answers, with `way`, `outcome` and `reason` |
+| `ui_signin` | Each GitHub callback, each password request and each guest's way in the route answers, with `way`, `outcome` and `reason` |
 | `ui_account` | Each account change through the service, with `change` and the new `role`. The command logs nothing. |
 | `ui_failed` | A failed request, with the route's name (such as `settings_save` or `quality`) and a short code |
 | `settings` | Each start, with `from_file` (settings the file changed) and `from_ui` (settings whose value came from the UI) |
@@ -519,7 +539,7 @@ No log line holds a login, name, password, one-time password, hash, code, state,
 | `status_store_failed`, `status_store_full` | A failed or dropped write of an alert or dependency state, with `what` (`alert`, `health`, `clear` or `prune`) |
 | `quality_failed` | A failed score-quality measure, with a short code such as `too_slow` |
 
-`ui_signin` outcomes with `way` `github`: `ok`, `denied` (refused on GitHub's page), `state`, `github` (GitHub unreachable, refused the code, or gave an unexpected answer), `not_allowed`, `unverified`, `full` and `failed` (a database step). The `reason` is a short code such as `oauth_refused`, `github_502` or `not_installed`, or null. With `way` `password`: `ok`, `choose` (a right one-time password), `refused`, `expired`, `already_chosen`, `bad_request` with its code as the reason (`origin`, `not_json`, `bad_request`, `password_length` or `same_password`), and `failed` with a short code. Other password outcomes have no reason, so a password typed into the name field is never logged. Requests refused as busy or too large write no line.
+`ui_signin` outcomes with `way` `github`: `ok`, `denied` (refused on GitHub's page), `state`, `github` (GitHub unreachable, refused the code, or gave an unexpected answer), `not_allowed`, `unverified`, `full` and `failed` (a database step). The `reason` is a short code such as `oauth_refused`, `github_502` or `not_installed`, or null. With `way` `password`: `ok`, `choose` (a right one-time password), `refused`, `expired`, `already_chosen`, `bad_request` with its code as the reason (`origin`, `not_json`, `bad_request`, `password_length` or `same_password`), and `failed` with a short code. Other password outcomes have no reason, so a password typed into the name field is never logged. With `way` `guest`: `ok`, or `bad_request` with the reason `origin`. Requests refused as busy or too large write no line.
 
 ### Database queries
 
@@ -562,22 +582,24 @@ select id, owner, repo, kind, status, switched_by, switched_at from visto_ai.mem
 
 ## API reference
 
-The UI is a React app over a JSON API under `/api/`. Every route but `/api/auth/ways` and the four sign-in routes needs a session (else 401 `signed_out`). **Admin** routes answer viewers 403 `forbidden`; **token** routes need the CSRF token.
+The UI is a React app over a JSON API under `/api/`. Every route but `/api/auth/ways`, the four sign-in routes and a guest's way in needs a session (else 401 `signed_out`); with `ui.guests`, a guest's cookie stands in for one on the routes that only read. **Admin** routes answer viewers 403 `forbidden`; **token** routes need the CSRF token.
 
 | Route | What it does |
 |---|---|
 | `GET /`, `GET /ui` | Redirects to `/ui/` (302) |
 | `GET /ui/...` | A built file; any other address gets `index.html`, but a missing file under `/ui/assets/` is 404 |
-| `GET /api/auth/ways` | `{ "github": true }` or `{ "github": false }` |
+| `GET /api/auth/ways` | `{ "github": true }` or `{ "github": false }`, with `"open": true` and `"guests": true` while they are on |
+| `POST /api/auth/guest` | With `ui.guests`, from the UI's own origin: 204 with the guest's cookie; 403 `origin` from another; 404 while it is off |
 | `GET /api/auth/start`, `GET /api/auth/callback` | Sign-in through GitHub (`?remember=1` on the start for a session of 30 days); 404 while it is off |
 | `POST /api/auth/password` | `{ "name", "password" }`, and `"remember": true` for a session of 30 days: `{ "next": "signed_in" }` with the cookie, or `{ "next": "choose_password" }` |
 | `POST /api/auth/first-password` | `{ "name", "oneTimePassword", "password" }`, and `"remember"` as above: `{ "next": "signed_in" }` with the cookie |
-| `POST /api/auth/signout` | Token. 204 |
+| `POST /api/auth/signout` | Token. 204. A guest: from the UI's own origin, 204 with its cookie cleared |
 | `GET /api/me` | Your name, kind and role, the CSRF token, `live` or `dry_run`, and the repositories with a stored pull request (at most 200) |
 | `POST /api/me/password` | Token. `{ "current", "password" }`: 204 |
 | `GET /api/activity` | **In review now** |
 | `GET /api/reviews?repo=&outcome=&q=&before=` | A page of Recent reviews; `outcome` is `approved`, `needs_person` or `failed`, `before` the run to page from |
 | `GET /api/reviews/<run>` | One review |
+| `POST /api/reviews/<run>/retry` | Token. Asks a failed review again: 200 `{ "queued": true }`; 409 `not_failed` when the run did not fail |
 | `GET /api/pulls/<owner>/<name>/<number>/reviews` | A pull request's reviews, at most 200, with their place and the total |
 | `GET /api/accounts` | Admin. Every account |
 | `POST /api/accounts/new` | Admin, token. `{ "name", "role" }`: 201 with the account and its one-time password |
@@ -607,7 +629,7 @@ Checks run in this order, and nothing is read after a refusal: the session (401 
 | 401 | `signed_out` (no session, or it ended), `refused` (wrong name or password, a waiting account, or a first password beaten by a reset), `expired` (an expired one-time password) |
 | 403 | `csrf` (no CSRF token), `forbidden` (a viewer at an admin route), `origin` (a password sign-in from another origin) |
 | 404 | `not_found` (no such account, run, record or route) |
-| 409 | `already_chosen`, `name_taken`, `full` (1,000 accounts), `last_admin`, `github_account` (a password action on a GitHub account), `own_account` (resetting your own account), `changed` (someone saved the settings first) |
+| 409 | `already_chosen`, `name_taken`, `full` (1,000 accounts), `last_admin`, `github_account` (a password action on a GitHub account), `own_account` (resetting your own account), `changed` (someone saved the settings first), `not_failed` (asking again for a review that did not fail) |
 | 413 | `payload_too_large` (a body over 64 KiB) |
 | 415 | `not_json` |
 | 422 | `invalid` (a settings save with issues) |

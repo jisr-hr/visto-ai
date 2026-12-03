@@ -70,6 +70,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['ways']);
       return over.ways ? over.ways() : Promise.resolve({ github: true });
     },
+    guest: () => {
+      calls.push(['guest']);
+      return over.guest ? over.guest() : Promise.resolve();
+    },
     accounts: () => {
       calls.push(['accounts']);
       return over.accounts ? over.accounts() : Promise.resolve({ now: NOW, accounts: [] });
@@ -145,6 +149,10 @@ function fakeApi(over: Partial<Api> = {}) {
     memory: (query) => {
       calls.push(['memory', query]);
       return over.memory ? over.memory(query) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    },
+    reviewAgain: (csrf, run) => {
+      calls.push(['reviewAgain', csrf, run]);
+      return over.reviewAgain ? over.reviewAgain(csrf, run) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
     switchMemory: (csrf, id, on) => {
       calls.push(['switchMemory', csrf, id, on]);

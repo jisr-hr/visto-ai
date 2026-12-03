@@ -8,8 +8,8 @@ export type JobKind = 'review' | 'gate' | 'withdraw';
 export interface Job {
   id: number; ref: PullRequestRef;      // owner and repo in lower case
   kind: JobKind;
-  // review lane: opened, reopened, ready_for_review, synchronize, retargeted, command, done, rerun, or command_retry,
-  // done_retry, rerun_retry; gate lane: sync, done, skip, rerun; withdraw lane: withdraw
+  // review lane: opened, reopened, ready_for_review, synchronize, retargeted, command, done, rerun, ui, or command_retry,
+  // done_retry, rerun_retry, ui_retry; gate lane: sync, done, skip, rerun; withdraw lane: withdraw
   reason: string;
   headSha: string;                      // the head the event named; '' for a manual job, which reviews the live head
   trigger: 'automatic' | 'manual';

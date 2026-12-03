@@ -1,7 +1,7 @@
 // The UI's route: the built files, the sign-in routes, the JSON reads of the frame and Activity, and the accounts, under one
 // group (UI design 3.1, 3.2 and 5; calls 12, 13, 17, 23, 27 and 30; the password design 4.1, 4.3 and 4.5, calls 19 to 21); the
 // two routes of the page of one review, GET /api/reviews/<run> and GET /api/pulls/<owner>/<repo>/<number>/reviews (the plan "The
-// UI, One Review", calls 18 and 19); the four of Settings (the plan "The UI's Settings"); and the six of the plan "The UI's
+// UI, One Review", calls 18 and 19), and POST /api/reviews/<run>/retry, which asks a failed review again; the four of Settings (the plan "The UI's Settings"); and the six of the plan "The UI's
 // Overview, Repositories and Memory" (call 34): GET /api/overview, /api/health, /api/repositories,
 // /api/repositories/<owner>/<repo>/quality and /api/memory, and PUT /api/memory/<id>, an admin's change. Every answer is built by
 // headers.ts or files.ts. No log line holds a name, a login, a password or a hash. A name or a login is in the accounts' answers,
@@ -13,15 +13,15 @@ import { codeOf } from '../shell/codes.ts';
 import type { UiAnswer, UiRequest, UiRoute } from '../shell/http.ts';
 import { accountOf } from './accounts.ts';
 import type { AccountChanges, Actor, Made, Refusal } from './accounts.ts';
-import { activity, me, reviews } from './api.ts';
+import { activity, guestMe, me, reviews } from './api.ts';
 import { memory, switchMemory, switchOf } from './memory.ts';
 import { health, overview } from './overview.ts';
 import { quality, repositories } from './quality.ts';
 import type { InsightDeps } from './insight.ts';
-import { pullReviews, review } from './review.ts';
+import { pullReviews, review, reviewAgain } from './review.ts';
 import type { ApiDeps } from './api.ts';
 import type { AccountAnswer, Accounts, OneTime, Role, Ways } from './api-types.ts';
-import { CSRF_HEADER, cookiesOf, csrfOk } from './auth.ts';
+import { CSRF_HEADER, GUEST_CLEARED, GUEST_SET, cookiesOf, csrfOk, isGuest } from './auth.ts';
 import type { Auth, Session } from './auth.ts';
 import { fileAnswer } from './files.ts';
 import type { UiFiles } from './files.ts';
@@ -32,11 +32,11 @@ import type { SettingsApiDeps } from './settings.ts';
 
 /** The fixed name a failed handler is logged with (call 30). */
 type Handler = 'me' | 'activity' | 'reviews' | 'signout' | 'ways' | 'own_password' | 'accounts' | 'account_new' | 'account_role' | 'account_reset' | 'account_remove' | 'review' | 'pull_reviews'
-  | 'settings' | 'settings_save' | 'settings_changes' | 'settings_export' | 'overview' | 'health' | 'repositories' | 'quality' | 'memory' | 'memory_switch';
+  | 'review_again' | 'settings' | 'settings_save' | 'settings_changes' | 'settings_export' | 'overview' | 'health' | 'repositories' | 'quality' | 'memory' | 'memory_switch';
 
 /** The API's paths, each with the methods it answers (one, or several as `GET, PUT`). A path here with no case of its own below is not found. */
 export const METHODS: ReadonlyMap<string, string> = new Map([
-  ['/api/auth/ways', 'GET'], ['/api/auth/start', 'GET'], ['/api/auth/callback', 'GET'],
+  ['/api/auth/ways', 'GET'], ['/api/auth/start', 'GET'], ['/api/auth/callback', 'GET'], ['/api/auth/guest', 'POST'],
   ['/api/auth/password', 'POST'], ['/api/auth/first-password', 'POST'], ['/api/auth/signout', 'POST'],
   ['/api/me', 'GET'], ['/api/me/password', 'POST'], ['/api/activity', 'GET'], ['/api/reviews', 'GET'],
   ['/api/accounts', 'GET'], ['/api/accounts/new', 'POST'], ['/api/accounts/role', 'POST'], ['/api/accounts/reset', 'POST'], ['/api/accounts/remove', 'POST'],
@@ -51,6 +51,8 @@ const INSIGHT_PATHS: ReadonlySet<string> = new Set(['/api/overview', '/api/healt
 
 /** The paths of one review and of a pull request's reviews: a run, and an owner, a repo and a number, written as a person types them. */
 export const ONE_REVIEW = /^\/api\/reviews\/([1-9][0-9]{0,9})$/;
+/** A failed review asked again: POST, behind a session and the token, by any role. */
+export const REVIEW_AGAIN = /^\/api\/reviews\/([1-9][0-9]{0,9})\/retry$/;
 export const REPOSITORY_QUALITY = /^\/api\/repositories\/([^/]+)\/([^/]+)\/quality$/;
 export const MEMORY_RECORD = /^\/api\/memory\/([1-9][0-9]{0,9})$/;
 export const PULL_REVIEWS = /^\/api\/pulls\/([^/]+)\/([^/]+)\/([1-9][0-9]{0,9})\/reviews$/;
@@ -121,14 +123,13 @@ function idOf(body: Body): number | null {
 
 /** What a handler behind a session needs past the session: the token for a change, the admin role. */
 interface Needs { change: boolean; admin: boolean }
-const READ: Needs = { change: false, admin: false };
 const CHANGE: Needs = { change: true, admin: false };
 const ADMIN_READ: Needs = { change: false, admin: true };
 const ADMIN_CHANGE: Needs = { change: true, admin: true };
 
 export function createUiRoute(deps: {
   auth: Auth; passwords: PasswordAuth; accounts: AccountChanges; api: ApiDeps; files: UiFiles;
-  ui: { publicUrl: string; github: boolean; open?: true }; settings?: SettingsApiDeps; insight?: InsightDeps; log: (entry: Record<string, unknown>) => void;
+  ui: { publicUrl: string; github: boolean; open?: true; guests?: true }; settings?: SettingsApiDeps; insight?: InsightDeps; log: (entry: Record<string, unknown>) => void;
 }): UiRoute {
   const { auth, passwords, accounts, api, files } = deps;
 
@@ -155,6 +156,24 @@ export function createUiRoute(deps: {
       return work(session);
     });
   }
+
+  /**
+   * A handler that only reads (call 20, and the design "Look without signing in", 4.2): a session, else, with `ui.guests` on, a
+   * guest's cookie, which runs the work with no session; else signed_out. No session object is ever made for a guest, so no
+   * handler behind `behindSession` (a change, an admin's) can run for one.
+   */
+  function forReaders(request: UiRequest, handler: Handler, work: (session: Session | null) => Promise<UiAnswer>): Promise<UiAnswer> {
+    return guarded(handler, async () => {
+      const cookies = cookiesOf(request.headers.cookie);
+      const session = await auth.sessionOf(cookies);
+      if (session !== null) return work(session);
+      if (deps.ui.guests === true && isGuest(cookies)) return work(null);
+      return refused(401, 'signed_out');
+    });
+  }
+
+  /** The answer of a guest's way in and way out: the cookie set or cleared, no body. */
+  const guestCookie = (cookie: string): UiAnswer => ({ status: 204, headers: { 'set-cookie': cookie, 'cache-control': 'no-store', ...SECURITY_HEADERS }, body: '' });
 
   /** The body's checks, in order: a type of JSON (not_json), then a plain object (bad_request); then the work. */
   async function withBody(request: UiRequest, work: (body: Body) => Promise<UiAnswer>, refuse = refused): Promise<UiAnswer> {
@@ -201,6 +220,19 @@ export function createUiRoute(deps: {
     if (path === '/') return method === 'GET' ? redirect('/ui/') : fileAnswer(files, method, path);
     if (path === '/ui' || path.startsWith('/ui/')) return fileAnswer(files, method, path);
     if (path.startsWith('/api/reviews/') || path.startsWith('/api/pulls/')) {
+      const again = REVIEW_AGAIN.exec(path);
+      if (again !== null) {
+        const id = Number(again[1]);
+        if (id > MAX_ID) return refused(404, 'not_found');
+        if (method !== 'POST') return refused(405, 'method_not_allowed', { allow: 'POST' });
+        return behindSession(request, 'review_again', CHANGE, async (session) => {
+          // The posted review names who asked as @login: a password account's name is no GitHub login and could name a stranger, so it names nobody.
+          const asked = await reviewAgain(api, id, session.kind === 'github' ? session.login : null);
+          if (asked === 'not_found') return refused(404, 'not_found');
+          if (asked === 'not_failed') return refused(409, 'not_failed');
+          return json(200, { queued: true });
+        });
+      }
       const run = ONE_REVIEW.exec(path);
       const pull = run === null ? PULL_REVIEWS.exec(path) : null;
       const number = pull === null ? 0 : Number(pull[3]);
@@ -210,12 +242,12 @@ export function createUiRoute(deps: {
       if (!valid) return refused(404, 'not_found');
       if (method !== 'GET') return refused(405, 'method_not_allowed', { allow: 'GET' });
       if (run !== null) {
-        return behindSession(request, 'review', READ, async () => {
+        return forReaders(request, 'review', async () => {
           const found = await review(api, Number(run[1]));
           return found === null ? refused(404, 'not_found') : json(200, found);
         });
       }
-      return behindSession(request, 'pull_reviews', READ, async () => json(200, await pullReviews(api, { service: 'github', owner, repo, number })));
+      return forReaders(request, 'pull_reviews', async () => json(200, await pullReviews(api, { service: 'github', owner, repo, number })));
     }
     if (path.startsWith('/api/repositories/') || path.startsWith('/api/memory/')) {
       const found = REPOSITORY_QUALITY.exec(path);
@@ -227,7 +259,7 @@ export function createUiRoute(deps: {
       const insight = deps.insight;
       if (found !== null) {
         if (method !== 'GET') return refused(405, 'method_not_allowed', { allow: 'GET' });
-        return behindSession(request, 'quality', READ, async () => {
+        return forReaders(request, 'quality', async () => {
           const answer = await quality(insight, `${owner}/${repo}`, new URLSearchParams(request.query));
           return answer === 'bad_request' ? refused(400, 'bad_request') : json(200, answer);
         });
@@ -247,10 +279,23 @@ export function createUiRoute(deps: {
     // The settings routes are there only when the settings are given.
     if (SETTINGS_PATHS.has(path) && deps.settings === undefined) return refused(404, 'not_found');
     if (INSIGHT_PATHS.has(path) && deps.insight === undefined) return refused(404, 'not_found');
+    // A guest's way in is there only with guests on: without them every method of it is not found, as before the key existed.
+    if (path === '/api/auth/guest' && deps.ui.guests !== true) return refused(404, 'not_found');
     if (!allowed.split(', ').includes(method)) return refused(405, 'method_not_allowed', { allow: allowed });
     switch (path) {
       case '/api/auth/ways':
-        return guarded('ways', async () => json(200, { github: deps.ui.github, ...(deps.ui.github && deps.ui.open === true ? { open: true as const } : {}) } satisfies Ways));
+        return guarded('ways', async () => {
+          const open = deps.ui.github && deps.ui.open === true;
+          return json(200, { github: deps.ui.github, ...(open ? { open: true as const } : {}), ...(open && deps.ui.guests === true ? { guests: true as const } : {}) } satisfies Ways);
+        });
+      // Look without signing in: from the page's own origin, nothing read or stored, the guest's cookie set.
+      case '/api/auth/guest':
+        if (request.headers.origin !== deps.ui.publicUrl) {
+          deps.log({ event: 'ui_signin', way: 'guest', outcome: 'bad_request', reason: 'origin' });
+          return refused(403, 'origin');
+        }
+        deps.log({ event: 'ui_signin', way: 'guest', outcome: 'ok', reason: null });
+        return guestCookie(GUEST_SET);
       // GitHub sign-in off: not found, and nothing is read.
       case '/api/auth/start':
         return deps.ui.github ? auth.start(new URLSearchParams(request.query).get('remember') === '1') : refused(404, 'not_found');
@@ -262,15 +307,23 @@ export function createUiRoute(deps: {
       case '/api/auth/first-password':
         return fromThePage(request, (body) => passwords.firstPassword(body));
       case '/api/auth/signout':
-        return behindSession(request, 'signout', CHANGE, (session) => auth.signOut(session));
+        if (deps.ui.guests !== true) return behindSession(request, 'signout', CHANGE, (session) => auth.signOut(session));
+        // With guests on, a guest leaves here too: no token to check, so the origin is, and the guest's cookie is cleared.
+        return guarded('signout', async () => {
+          const cookies = cookiesOf(request.headers.cookie);
+          const session = await auth.sessionOf(cookies);
+          if (session !== null) return csrfOk(session, request.headers[CSRF_HEADER]) ? auth.signOut(session) : refused(403, 'csrf');
+          if (!isGuest(cookies)) return refused(401, 'signed_out');
+          return request.headers.origin === deps.ui.publicUrl ? guestCookie(GUEST_CLEARED) : refused(403, 'origin');
+        });
       case '/api/me':
-        return behindSession(request, 'me', READ, async (session) => json(200, await me(api, session)));
+        return forReaders(request, 'me', async (session) => json(200, session === null ? await guestMe(api) : await me(api, session)));
       case '/api/me/password':
         return behindSession(request, 'own_password', CHANGE, (session) => withBody(request, (body) => passwords.change(session, body)));
       case '/api/activity':
-        return behindSession(request, 'activity', READ, async () => json(200, await activity(api)));
+        return forReaders(request, 'activity', async () => json(200, await activity(api)));
       case '/api/reviews':
-        return behindSession(request, 'reviews', READ, async () => {
+        return forReaders(request, 'reviews', async () => {
           const found = await reviews(api, new URLSearchParams(request.query));
           return found === 'bad_request' ? refused(400, 'bad_request') : json(200, found);
         });
@@ -311,16 +364,16 @@ export function createUiRoute(deps: {
       case '/api/settings/export':
         return behindSession(request, 'settings_export', ADMIN_READ, async () => json(200, settingsExport(deps.settings!)));
       case '/api/overview':
-        return behindSession(request, 'overview', READ, async () => {
+        return forReaders(request, 'overview', async () => {
           const found = await overview(deps.insight!, new URLSearchParams(request.query));
           return found === 'bad_request' ? refused(400, 'bad_request') : json(200, found);
         });
       case '/api/health':
-        return behindSession(request, 'health', READ, async () => json(200, await health(deps.insight!)));
+        return forReaders(request, 'health', async () => json(200, await health(deps.insight!)));
       case '/api/repositories':
-        return behindSession(request, 'repositories', READ, async () => json(200, await repositories(deps.insight!)));
+        return forReaders(request, 'repositories', async () => json(200, await repositories(deps.insight!)));
       case '/api/memory':
-        return behindSession(request, 'memory', READ, async () => {
+        return forReaders(request, 'memory', async () => {
           const found = await memory(deps.insight!, new URLSearchParams(request.query));
           return found === 'bad_request' ? refused(400, 'bad_request') : json(200, found);
         });

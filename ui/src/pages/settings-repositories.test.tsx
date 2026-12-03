@@ -24,6 +24,7 @@ const DEFAULTS: Record<string, Setting> = {
   'score.autoApprove': byDefault(false),
   'score.approvalThreads': byDefault('strict'),
   'score.auditShare': byDefault(5),
+  'score.autoApproveAuthors': byDefault([]),
   'gate.enabled': byDefault(false),
   'gate.branches': byDefault([]),
   'gate.checkName': byDefault('AI Review'),
@@ -64,6 +65,7 @@ function fakeApi(view: SettingsView, over: Partial<Api> = {}) {
     reviews: () => Promise.resolve(REVIEWS),
     signOut: () => Promise.resolve(),
     ways: () => Promise.resolve({ github: true }),
+    guest: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     passwordSignIn: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     firstPassword: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     changePassword: () => Promise.reject(new RequestFailed(500, 'not_expected')),
@@ -86,6 +88,7 @@ function fakeApi(view: SettingsView, over: Partial<Api> = {}) {
     repositories: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     quality: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     memory: () => Promise.reject(new RequestFailed(500, 'not_expected')),
+    reviewAgain: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     switchMemory: () => Promise.reject(new RequestFailed(500, 'not_expected')),
   };
   return { api, sent: () => calls.filter(([called]) => called === 'saveSettings') };
@@ -243,7 +246,7 @@ test("automatic approval shows its rules while on, the thread rule's help, and w
   expect(share.getByText('Audit key from config.yml')).toHaveClass('bg-ok-bg', 'text-ok');
   expect(screen.getByLabelText('Audit share')).toHaveClass('max-w-[120px]');
   expect(
-    screen.getByText("It approves only where the base branch's rules dismiss stale approvals or require the enforced gate's check, and never a draft or a pull request from a fork."),
+    screen.getByText("It approves only where the base branch's rules dismiss stale approvals or require the enforced gate's check, never a draft or a pull request from a fork, and, when a list of approved authors is written, only their pull requests."),
   ).toHaveClass('mt-1', 'mb-2', 'text-[13px]', 'text-muted');
   fireEvent.change(screen.getByLabelText('Audit share'), { target: { value: '7' } });
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -251,6 +254,29 @@ test("automatic approval shows its rules while on, the thread rule's help, and w
   expect(changes.find((one) => one.path === 'score.auditShare')?.value).toBe(7);
   expect(changes.find((one) => one.path === 'score.autoApprove')?.value).toBe(true);
   expect(changes.find((one) => one.path === 'score.approvalThreads')?.value).toBe('gate');
+});
+
+test('the authors automatic approval may approve show while it is on, say an empty list is any author, and are saved as a list', async () => {
+  const user = userEvent.setup();
+  const { sent } = await open(viewOf(), { saveSettings: () => Promise.resolve({ kind: 'saved', view: viewOf() }) });
+  expect(screen.queryByText('Approved authors', { selector: 'label, strong' })).toBeNull();
+  await user.click(screen.getByRole('switch', { name: 'Automatic approval' }));
+  const authors = within(rowOf('Approved authors'));
+  expect(authors.getByText('Any author')).toBeInTheDocument();
+  expect(authors.getByText(/^Only pull requests opened by these accounts, or by members of these teams \(org\/team\), are approved\. Leave it empty to approve any author\.$/)).toBeInTheDocument();
+  await user.click(authors.getByRole('button', { name: 'Add an author' }));
+  await user.type(screen.getByLabelText('Add to Approved authors'), 'acme/core{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  const changes = (sent()[0]![2] as { changes: Array<{ path: string; value: unknown }> }).changes;
+  expect(changes.find((one) => one.path === 'score.autoApproveAuthors')?.value).toEqual(['acme/core']);
+});
+
+test("in a repository the authors' help says an empty list there is any author, whatever the defaults list", async () => {
+  const user = userEvent.setup();
+  await open(viewOf({ defaults: { 'score.autoApprove': written(true), 'score.autoApproveAuthors': written(['acme/core']) } }));
+  expect(within(rowOf('Approved authors')).queryByText(/whatever the defaults list/)).toBeNull();
+  await user.click(option(/acme\/shop/));
+  expect(within(rowOf('Approved authors')).getByText(/ Empty here means any author, whatever the defaults list\.$/)).toBeInTheDocument();
 });
 
 test('an audit key the file does not write is said to be generated, and nothing says a save needs one', async () => {

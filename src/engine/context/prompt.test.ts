@@ -79,6 +79,9 @@ test('the header lists its lines in order', () => {
     'Files in this review: 3',
   ]);
 });
+test('the header of a local branch says there is no pull request yet', () => {
+  assert.equal(pullRequestHeader({ ...pr, localBranch: true }, 3, 'tok').split('\n')[1], 'Pull request: none yet (a local branch)');
+});
 test('each file shows its header, diff and full file in that order', () => {
   const c = msgs[2]!.content;
   assert.ok(c.indexOf('## File 1/3: src/a.ts') < c.indexOf('<<<data tok diff src/a.ts>>>'));

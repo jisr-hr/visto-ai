@@ -34,7 +34,7 @@ const OUTCOMES: ReadonlyMap<string, string[]> = new Map([
   ['approved', ['approved']], ['needs_person', ['needs_person', 'audit']], ['failed', ['failed']],
 ]);
 /** The reasons whose requester the page shows, a /review's or a /done's (call 13); a re-run's, which GitHub decided, is not. */
-export const REQUESTER_SHOWN: ReadonlySet<string> = new Set(['command', 'command_retry', 'done', 'done_retry']);
+export const REQUESTER_SHOWN: ReadonlySet<string> = new Set(['command', 'command_retry', 'done', 'done_retry', 'ui', 'ui_retry']);
 /** The stages a running review job writes on its row (call 14). */
 const RUNNING_STAGES: ReadonlySet<string> = new Set(['preparing', 'reviewing', 'judging_threads', 'publishing']);
 
@@ -43,6 +43,11 @@ export async function me(deps: ApiDeps, session: Session): Promise<Me> {
     name: session.login, kind: session.kind, role: session.role, csrf: session.csrf, mode: deps.dryRun ? 'dry_run' : 'live',
     repositories: await knownRepositories(deps.db, REPOSITORIES_SHOWN),
   };
+}
+
+/** Who a guest is: no account and no session, so no name of anyone's and an empty token (the design "Look without signing in", 4.2). */
+export async function guestMe(deps: ApiDeps): Promise<Me> {
+  return { name: 'Guest', kind: 'guest', role: 'viewer', csrf: '', mode: deps.dryRun ? 'dry_run' : 'live', repositories: await knownRepositories(deps.db, REPOSITORIES_SHOWN) };
 }
 
 type Place = Pick<ActivityJob, 'stage' | 'batch' | 'batches' | 'threadsDue'>;

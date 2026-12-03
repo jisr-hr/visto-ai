@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGithubAccess } from './access.ts';
+import { createGithubAccess, createGithubPullRequestReader } from './access.ts';
 import type { AppAuth } from './app-auth.ts';
 
 const REF = { service: 'github', owner: 'acme', repo: 'shop', number: 7 } as const;
@@ -30,6 +30,22 @@ test('an open pull request is read with the merge base as its base, using the in
     state: 'open',
   });
   assert.deepEqual(seen, [{ path: PULL_PATH, authorization: 'Bearer tok-99' }, { path: COMPARE_PATH, authorization: 'Bearer tok-99' }]);
+});
+test('a pull request is read with a plain token', async () => {
+  const seen: Array<string | null> = [];
+  const routes: Record<string, () => Response> = {
+    [PULL_PATH]: () => json(PULL), [COMPARE_PATH]: () => json({ merge_base_commit: { sha: 'merge000' }, files: [] }),
+  };
+  const stub = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    seen.push(new Headers(init?.headers).get('authorization'));
+    return (routes[String(url).replace('https://api.github.com', '')] ?? (() => json({ message: 'Not Found' }, 404)))();
+  };
+  const read = createGithubPullRequestReader({ token: 'tok-plain', fetch: stub as typeof fetch });
+  assert.deepEqual(await read(REF), {
+    info: { ref: REF, title: 'Add things', description: '', author: 'octo-dev', baseBranch: 'main', headBranch: 'feat', baseSha: 'merge000', headSha: 'head222', draft: false, fromFork: false },
+    state: 'open',
+  });
+  assert.deepEqual(seen, ['Bearer tok-plain', 'Bearer tok-plain']);
 });
 test('a merged or closed pull request is read without the merge base', async () => {
   const { access, seen } = github({ [PULL_PATH]: () => json({ ...PULL, state: 'closed', merged: true }) });

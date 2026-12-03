@@ -6,3 +6,4 @@ config.local.yml
 .superpowers/
 .DS_Store
 ui/dist/
+dist/

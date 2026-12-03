@@ -172,6 +172,7 @@ async function harness(options: Options = {}) {
   const approvalCalls: unknown[] = [];
   /** The fourth argument of each call of `lacks`. */
   const uiTeamCalls: unknown[] = [];
+  const approvalTeamsCalls: unknown[] = [];
   /** Every call of the checks, as [name, ...args]. */
   const checked: unknown[][] = [];
   /** The checks GitHub holds, by commit. */
@@ -184,7 +185,7 @@ async function harness(options: Options = {}) {
   const appInfo: AppIdentity = {
     read: () => Promise.reject(new Error('not_used')),
     canResolve: () => Promise.resolve(false),
-    lacks: (dryRun, gate, approval, uiTeam) => (order.push('lacks'), lacksCalls.push(dryRun), gateCalls.push(gate), approvalCalls.push(approval), uiTeamCalls.push(uiTeam), options.lacks instanceof Error ? Promise.reject(options.lacks) : Promise.resolve(options.lacks ?? [])),
+    lacks: (dryRun, gate, approval, uiTeam, approvalTeams) => (order.push('lacks'), lacksCalls.push(dryRun), gateCalls.push(gate), approvalCalls.push(approval), uiTeamCalls.push(uiTeam), approvalTeamsCalls.push(approvalTeams), options.lacks instanceof Error ? Promise.reject(options.lacks) : Promise.resolve(options.lacks ?? [])),
   };
 
   const db: Db = {
@@ -211,7 +212,7 @@ async function harness(options: Options = {}) {
   const lock: InstanceLock = { release: async () => { events.push('release'); } };
 
   const h = {
-    db, queries, allQueries, reviewDeps, engineSettings, modelRequests, events, order, lacksCalls, gateCalls, approvalCalls, uiTeamCalls, checked, held, timers, inputs, fetched, listedSince, logged, writes,
+    db, queries, allQueries, reviewDeps, engineSettings, modelRequests, events, order, lacksCalls, gateCalls, approvalCalls, uiTeamCalls, approvalTeamsCalls, checked, held, timers, inputs, fetched, listedSince, logged, writes,
     port: 0,
     /** What the clock reads; a test may move it. */
     now: options.now ?? at(0),
@@ -2219,6 +2220,34 @@ test('the app is asked what it lacks for approval when a repository has it on', 
   }
 });
 
+test('the app is asked for members read for approval only when a repository with approval on lists a team', async () => {
+  const teams = 'repositories:\n  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [acme/core] } }\n';
+  for (const [yaml, expected] of [
+    [teams, true],
+    ['repositories:\n  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [octo-lead] } }\n', false],
+    ['repositories:\n  defaults: { score: { autoApprove: false, autoApproveAuthors: [acme/core] } }\n', false],
+  ] as const) {
+    const h = await harness({ dryRun: false, repositoriesYaml: yaml });
+    await (await h.start()).settled;
+    assert.deepEqual(h.approvalTeamsCalls, [expected], yaml);
+  }
+});
+
+test("a team among the authors is read with the gate's team lookup, and only a member is approved", async () => {
+  const yaml = 'repositories:\n  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [acme/core] } }\n';
+  for (const [member, approved, code] of [[true, true, 'approved'], [false, false, 'author_not_listed']] as const) {
+    const seen = approvalsFake();
+    const h = await harness({ dryRun: false, repositoriesYaml: yaml, threads: [], result: approvable(), approvals: seen.approvals, member });
+    h.live = liveAt('h1');
+    await (await h.start()).settled;
+    await h.webhook(pr('opened'), 'd1');
+    const decided = () => h.db.query<{ approved: boolean; approval_code: string | null }>('select approved, approval_code from visto_ai.review_runs where published');
+    await h.until(async () => (await decided()).length > 0);
+    assert.deepEqual((await decided()).map((r) => [r.approved, r.approval_code]), [[approved, code]], String(member));
+    assert.ok(h.checked.some((c) => c[0] === 'isTeamMember'), String(member));
+  }
+});
+
 test('stop drains the withdraw runner too', async (t) => {
   assert.equal(WITHDRAW_CONCURRENCY, 2);
   let release!: () => void;
@@ -3094,4 +3123,34 @@ test('a started extension and MCP server show with the state the service stored 
   const health = await inTime(h.request('GET', '/api/health', Buffer.from(''), { cookie }));
   const shown = (JSON.parse(health.body) as { dependencies: Array<{ kind: string; name: string | null; status: string; parts: unknown[] }> }).dependencies;
   assert.deepEqual(shown.filter((d) => d.kind === 'extension' || d.kind === 'mcp').map((d) => [d.kind, d.name, d.status]), [['extension', 'chat', 'working'], ['mcp', 'docs', 'working']]);
+});
+
+test('with guests on a person looks without signing in through the service, and a sign-in clears the guest cookie', async () => {
+  const signIn: ForgeSignIn = {
+    authorizeUrl: (state) => `https://github.example.test/login/oauth/authorize?state=${state}`,
+    signedIn: async (code) => {
+      if (code !== 'code-1') throw new Error('not_expected');
+      return { login: 'octo-guest', isBot: false };
+    },
+    orgInstallation: () => Promise.reject(new Error('not_expected')),
+  };
+  const files: UiFiles = new Map([['/ui/index.html', { body: Buffer.from(INDEX_PAGE), type: 'text/html; charset=utf-8' }]]);
+  const yaml = 'ui:\n  accounts: [octo-lead]\n  openSignIn: true\n  guests: true\n  publicUrl: https://visto.example.test\n';
+  const h = await harness({ uiYaml: yaml, ui: { signIn, files, passwordCost: PASSWORDS_FOR_TESTS } });
+  await (await h.start()).settled;
+  const cleared = '__Host-visto_guest=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict';
+  const page = { origin: 'https://visto.example.test', 'content-type': 'application/json' };
+  assert.equal((await h.request('GET', '/api/auth/ways')).body, '{"github":true,"open":true,"guests":true}');
+  const entered = await h.request('POST', '/api/auth/guest', Buffer.from(''), { origin: 'https://visto.example.test' });
+  assert.deepEqual([entered.status, entered.headers['set-cookie']], [204, '__Host-visto_guest=1; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict']);
+  const guest = JSON.parse((await h.request('GET', '/api/me', Buffer.from(''), { cookie: '__Host-visto_guest=1' })).body) as Me;
+  assert.deepEqual([guest.name, guest.kind, guest.role, guest.csrf], ['Guest', 'guest', 'viewer', '']);
+
+  const start = await h.request('GET', '/api/auth/start');
+  const state = new URL(String(start.headers.location)).searchParams.get('state') ?? '';
+  const back = await h.request('GET', `/api/auth/callback?code=code-1&state=${state}`, Buffer.from(''), { cookie: cookieOf(start.headers['set-cookie']) });
+  assert.ok([back.headers['set-cookie']].flat().includes(cleared));
+  await passwordAccountOf(h.db, 'octo-admin', 'admin');
+  const signed = await h.request('POST', '/api/auth/password', Buffer.from(JSON.stringify({ name: 'octo-admin', password: PASSWORD })), page);
+  assert.deepEqual([signed.status, [signed.headers['set-cookie']].flat()[1]], [200, cleared]);
 });

@@ -70,6 +70,7 @@ function fakeApi(over: Partial<Api> = {}) {
     reviews: () => Promise.resolve(REVIEWS),
     signOut: () => Promise.resolve(),
     ways: () => Promise.resolve({ github: true }),
+    guest: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     passwordSignIn: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     firstPassword: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     changePassword: () => Promise.reject(new RequestFailed(500, 'not_expected')),
@@ -115,6 +116,10 @@ function fakeApi(over: Partial<Api> = {}) {
     memory: (query) => {
       calls.push(['memory', query]);
       return over.memory ? over.memory(query) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    },
+    reviewAgain: (csrf, run) => {
+      calls.push(['reviewAgain', csrf, run]);
+      return over.reviewAgain ? over.reviewAgain(csrf, run) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
     switchMemory: (csrf, id, on) => {
       calls.push(['switchMemory', csrf, id, on]);

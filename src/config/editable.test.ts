@@ -67,7 +67,8 @@ test('an override key is lower-cased, and one that names no repository is droppe
 
 test('the lists, the start-time paths and the keys of a scope are as the design has them', () => {
   assert.equal(GLOBAL_PATHS.length, 17);
-  assert.equal(REPOSITORY_PATHS.length, 16);
+  assert.equal(REPOSITORY_PATHS.length, 17);
+  assert.ok(isSetting(DEFAULTS, 'score.autoApproveAuthors') && isSetting('acme/web', 'score.autoApproveAuthors'));
   assert.ok([...AT_START].every((p) => GLOBAL_PATHS.includes(p)));
   assert.equal(AT_START.size, 5);
   assert.equal(settingKey('acme/shop.js', 'gate.mode'), 'acme/shop.js:gate.mode');
@@ -171,6 +172,22 @@ test("an issue's path names its setting, and an issue of config.yml alone names 
   }
 });
 
+test('the list of authors approval may approve is edited, shown and put back as written, an override\'s replacing the default\'s', () => {
+  const doc = { ...(readYaml(example()) as object), repositories: {
+    defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: ['octo-lead', 'acme/core'] } },
+    overrides: { 'acme/shop': { score: { autoApproveAuthors: [] } } },
+  } };
+  const e = editableOf(doc);
+  assert.deepEqual(e.get('defaults:score.autoApproveAuthors'), ['octo-lead', 'acme/core']);
+  assert.deepEqual(e.get('acme/shop:score.autoApproveAuthors'), []);
+  assert.deepEqual(parseDocument(withEditable(doc, e), ENV), parseDocument(doc, ENV));
+  const shown = shownValues(parseDocument(doc, ENV), ['acme/shop', 'acme/web']);
+  assert.deepEqual(shown.get('defaults:score.autoApproveAuthors'), ['octo-lead', 'acme/core']);
+  assert.deepEqual(shown.get('acme/shop:score.autoApproveAuthors'), []);
+  assert.deepEqual(shown.get('acme/web:score.autoApproveAuthors'), ['octo-lead', 'acme/core']);
+  assert.deepEqual(settingOfIssue(['repositories', 'overrides', 'acme/shop', 'score', 'autoApproveAuthors', 0]), { scope: 'acme/shop', path: 'score.autoApproveAuthors' });
+});
+
 test('the values shown are the settings loaded, in the shape the file writes them', () => {
   const config: DeploymentConfig = parseDocument(readYaml(example()), ENV);
   const shown = shownValues(config, ['acme/shop', 'Acme/Web']);
@@ -183,6 +200,7 @@ test('the values shown are the settings loaded, in the shape the file writes the
   assert.equal(shown.get('defaults:score.autoApprove'), false);
   assert.equal(shown.get('defaults:score.approvalThreads'), 'strict');
   assert.equal(shown.get('defaults:score.auditShare'), 5);
+  assert.deepEqual(shown.get('defaults:score.autoApproveAuthors'), []);
   assert.equal(shown.get('defaults:newHead'), null);
   assert.equal(shown.get('defaults:gate.enabled'), false);
   assert.equal(shown.get('defaults:gate.checkName'), 'AI Review');

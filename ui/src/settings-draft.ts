@@ -134,10 +134,13 @@ export function effortValue(choice: Exclude<EffortChoice, 'custom'>): SettingVal
   return choice === 'none' ? {} : { reasoning: { effort: choice } };
 }
 
-/** A value as a row says it: lists joined with ', ' (an empty baseBranches '*', another empty list 'none'), true 'On', false 'Off', null 'none', a map as JSON. */
+/**
+ * A value as a row says it: lists joined with ', ' (an empty baseBranches '*', an empty list of approved authors 'any author', another
+ * empty list 'none'), true 'On', false 'Off', null 'none', a map as JSON.
+ */
 export function valueText(path: string, value: SettingValue): string {
   if (Array.isArray(value)) {
-    if (value.length === 0) return path === 'baseBranches' ? '*' : 'none';
+    if (value.length === 0) return path === 'baseBranches' ? '*' : path === 'score.autoApproveAuthors' ? 'any author' : 'none';
     return value.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))).join(', ');
   }
   if (value === true) return 'On';

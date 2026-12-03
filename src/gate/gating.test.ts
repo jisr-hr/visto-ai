@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GATE_OFF } from '../config/load.ts';
 import type { GateSettings, RepoSettings } from '../config/load.ts';
-import { gatingOf, reviewedOnRequest } from './gating.ts';
+import { gatingOf, reviewedOnRequest, reviewWillRun } from './gating.ts';
 
 const settings = (gate: Partial<GateSettings>): RepoSettings => ({
   primaryBranches: ['main'], scoreThreshold: 70, ignoredAuthors: [], baseBranches: [], newHead: null, inlineNotes: false,
@@ -22,4 +22,13 @@ test('enforce and bypass are reviewed only when asked; shadow and off are not', 
   assert.equal(reviewedOnRequest('bypass'), true);
   assert.equal(reviewedOnRequest('shadow'), false);
   assert.equal(reviewedOnRequest('off'), false);
+});
+
+test('a manual review job runs when a re-run or the UI asked, or when its commenter may command; an automatic one only when not gated', () => {
+  const manual = (reason: string, association: string | null) => ({ trigger: 'manual' as const, reason, association });
+  for (const reason of ['rerun', 'rerun_retry', 'ui', 'ui_retry']) assert.equal(reviewWillRun(manual(reason, null), 'enforce'), true, reason);
+  assert.equal(reviewWillRun(manual('command', 'member'), 'enforce'), true);
+  assert.equal(reviewWillRun(manual('command', null), 'off'), false);
+  assert.equal(reviewWillRun({ trigger: 'automatic', reason: 'opened', association: null }, 'shadow'), true);
+  assert.equal(reviewWillRun({ trigger: 'automatic', reason: 'opened', association: null }, 'enforce'), false);
 });

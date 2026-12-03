@@ -108,6 +108,17 @@ Then:
 
 The [Quick start guide](https://visto-ai.com/docs/quick-start/) walks through every step, including the web UI and putting the service behind HTTPS. If you already run Postgres, you can [use plain `docker run`](https://visto-ai.com/docs/quick-start/#run-it-with-docker-run-instead) without Compose. To build from source, clone the repository and run `docker compose up -d --build --wait`.
 
+### Review on your machine
+
+To try it without setting up the service, the `visto-ai` command runs the same review locally and prints it, on open pull requests or on a branch before you open its pull request. It needs Node 26 and a config file that names your model:
+
+```bash
+npx visto-ai review --base origin/dev
+GITHUB_TOKEN=$(gh auth token) npx visto-ai review acme/shop#123
+```
+
+Nothing is posted. See [Review on your machine](https://visto-ai.com/docs/local-review/).
+
 ## How it works
 
 ```mermaid
@@ -155,9 +166,9 @@ The full guide is at **[visto-ai.com/docs](https://visto-ai.com/docs)**, and its
 |---|---|---|
 | [Introduction](https://visto-ai.com/docs/) | [The score](https://visto-ai.com/docs/the-score/) | [Automatic approval](https://visto-ai.com/docs/automatic-approval/) |
 | [Quick start](https://visto-ai.com/docs/quick-start/) | [How a review runs](https://visto-ai.com/docs/how-a-review-runs/) | [The merge gate](https://visto-ai.com/docs/merge-gate/) |
-| [Create the GitHub App](https://visto-ai.com/docs/create-the-github-app/) | [Scores across reviews](https://visto-ai.com/docs/scores-across-reviews/) | [Inline notes](https://visto-ai.com/docs/inline-notes/) |
-| [Leave dry run](https://visto-ai.com/docs/leave-dry-run/) | | [Memory](https://visto-ai.com/docs/memory/) |
-| | | [Lessons and reverts](https://visto-ai.com/docs/lessons-and-reverts/) |
+| [Review on your machine](https://visto-ai.com/docs/local-review/) | [Scores across reviews](https://visto-ai.com/docs/scores-across-reviews/) | [Inline notes](https://visto-ai.com/docs/inline-notes/) |
+| [Create the GitHub App](https://visto-ai.com/docs/create-the-github-app/) | | [Memory](https://visto-ai.com/docs/memory/) |
+| [Leave dry run](https://visto-ai.com/docs/leave-dry-run/) | | [Lessons and reverts](https://visto-ai.com/docs/lessons-and-reverts/) |
 | | | [A second scorer](https://visto-ai.com/docs/second-scorer/) |
 | | | [The UI](https://visto-ai.com/docs/the-ui/) |
 
@@ -173,7 +184,7 @@ The rules the review model follows are in [contract/review-contract.md](contract
 
 ## Releases
 
-Visto AI follows [semantic versioning](https://semver.org) and is released as `0.x`. Each release is published on the [releases page](https://github.com/visto-ai/visto-ai/releases) with notes built from the commit messages, and as a Docker image tagged with its version and `latest`. Pin a version in production. Until `1.0`, a breaking change bumps the minor version, so read the release notes before you upgrade.
+Visto AI follows [semantic versioning](https://semver.org). Each release is published on the [releases page](https://github.com/visto-ai/visto-ai/releases) with notes built from the commit messages, and as a Docker image tagged with its version and `latest`. Pin a version in production. A breaking change bumps the major version, so read the release notes before you upgrade.
 
 ## Development
 

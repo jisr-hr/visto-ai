@@ -38,6 +38,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['ways']);
       return over.ways ? over.ways() : Promise.resolve({ github: true });
     },
+    guest: () => {
+      calls.push(['guest']);
+      return over.guest ? over.guest() : Promise.resolve();
+    },
     accounts: () => {
       calls.push(['accounts']);
       return over.accounts ? over.accounts() : Promise.resolve({ now: NOW, accounts: [] });
@@ -113,6 +117,10 @@ function fakeApi(over: Partial<Api> = {}) {
     memory: (query) => {
       calls.push(['memory', query]);
       return over.memory ? over.memory(query) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    },
+    reviewAgain: (csrf, run) => {
+      calls.push(['reviewAgain', csrf, run]);
+      return over.reviewAgain ? over.reviewAgain(csrf, run) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
     switchMemory: (csrf, id, on) => {
       calls.push(['switchMemory', csrf, id, on]);
@@ -307,6 +315,8 @@ test('In review now shows each stage with its words, who asked, when it started 
     ['done_retry', 'octo-dev', '/done by octo-dev'],
     ['rerun_retry', null, 'A re-run of the check'],
     ['edited', null, 'edited'],
+    ['ui', 'octo-dev', 'Asked again in the UI by octo-dev'],
+    ['ui_retry', null, 'Asked again in the UI'],
   ] as const;
   const asking = reasons.map(([reason, login], i) =>
     job({ job: 20 + i, stage: 'queued', number: 20 + i, title: `Pull request ${20 + i}`, askedBy: { reason, login } }));
