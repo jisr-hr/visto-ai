@@ -84,6 +84,10 @@ function fakeApi(over: Over = {}) {
       calls.push(['quality', repository, window]);
       return nope();
     },
+    decisions: (repository, range) => {
+      calls.push(['decisions', repository, range]);
+      return nope();
+    },
     memory: (query) => {
       calls.push(['memory', query]);
       return nope();

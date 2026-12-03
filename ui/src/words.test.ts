@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { AlertShown, DependencyShown } from './api-types.ts';
-import { alertWords, approvalWords, dependencyWords, partsWords } from './words.ts';
+import { alertWords, approvalCodeWords, approvalWords, dependencyWords, partsWords } from './words.ts';
 
 const NOW = '2026-03-01T10:00:00.000Z';
 /** The time `minutes` before 10:00 on the first of March 2026. */
@@ -124,4 +124,12 @@ test('automatic approval reads in short', () => {
   expect(approvalWords({ mode: 'on', threads: 'strict', auditShare: 5 })).toEqual({ tone: 'ok', text: 'On, strict, 5% audit' });
   expect(approvalWords({ mode: 'on', threads: 'gate', auditShare: 10 })).toEqual({ tone: 'ok', text: 'On, gate rule, 10% audit' });
   expect(approvalWords({ mode: 'on', threads: 'strict', auditShare: 0 })).toEqual({ tone: 'ok', text: 'On, strict, no audit' });
+});
+
+test('each reason a pull request was not approved reads in words, and a code not known reads as itself', () => {
+  expect(approvalCodeWords('needs_human')).toBe('Something needs a person');
+  expect(approvalCodeWords('open_thread')).toBe('A blocking thread is open');
+  expect(approvalCodeWords('refused')).toBe('GitHub refused the approval');
+  expect(approvalCodeWords('some_new_code')).toBe('some_new_code');
+  expect(approvalCodeWords('constructor')).toBe('constructor');
 });

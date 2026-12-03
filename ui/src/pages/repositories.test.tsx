@@ -3,9 +3,12 @@ import { userEvent } from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { RequestFailed } from '../api.ts';
 import type { Api } from '../api.ts';
-import type { Activity, Me, Quality, QualityAnswer, Reviews } from '../api-types.ts';
+import type { Activity, ApprovalCard, ApprovalShort, Me, Quality, QualityAnswer, Reviews } from '../api-types.ts';
 import { App } from '../app.tsx';
+import { saveFile } from '../download.ts';
 import { QUALITY_RETRY_MS } from './repositories.tsx';
+
+vi.mock('../download.ts', () => ({ saveFile: vi.fn() }));
 
 const NOW = '2026-03-01T10:00:00.000Z';
 const ME: Me = { name: 'octo-lead', kind: 'github', role: 'admin', csrf: 'csrf-token-for-tests', mode: 'live', repositories: ['acme/shop', 'acme/web'] };
@@ -283,4 +286,225 @@ test('with no repository reviewed, it says so and reads no quality', async () =>
   expect(await screen.findByText('No repository has been reviewed yet.')).toBeInTheDocument();
   expect(screen.getByRole('heading', { level: 1, name: 'Repositories' })).toBeInTheDocument();
   expect(calls.filter(([name]) => name === 'quality')).toHaveLength(0);
+});
+
+const SHADOW = { mode: 'shadow', threads: 'strict', auditShare: 5 } as const;
+function card(over: Partial<ApprovalCard> = {}): ApprovalCard {
+  return {
+    shown: 'shadow', decided: 96, approved: 41, steppedIn: 3, commented: 3, merged: 39, reverted: 1, neither: 37, audit: null,
+    reasons: [{ code: 'needs_human', count: 34 }, { code: 'blocking_finding', count: 11 }, { code: 'open_thread', count: 5 }, { code: 'draft', count: 3 }, { code: 'from_fork', count: 2 }],
+    needed: [
+      { number: 482, run: 9001, title: 'Cache the price list for an hour', what: 'stepped_in', by: null, score: 38 },
+      { number: 431, run: 9002, title: 'Retry failed webhook deliveries', what: 'reverted', by: 436, score: 44 },
+    ],
+    otherMode: 0, rule: { state: 'off', code: null, branch: 'main' },
+    ...over,
+  };
+}
+const withCard = (over: Partial<ApprovalCard> = {}, short: ApprovalShort = SHADOW): QualityAnswer => ({ ...ready({ approval: card(over) }), approval: short });
+const approvalCard = (): HTMLElement => cardOf('Automatic approval');
+
+test('in shadow the card says what approval would have done', async () => {
+  const { api } = fakeApi({ repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard()) });
+  open(api);
+
+  const shown = await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  const box = approvalCard();
+  expect(within(box).getByText('Shadow')).toHaveAttribute('data-slot', 'badge');
+  expect(within(box).getByText('Decided on every review, posted on none.')).toBeInTheDocument();
+  expect(within(box).getByText('Would have approved')).toBeInTheDocument();
+  expect(within(box).getByText('41')).toBeInTheDocument();
+  expect(within(box).getByText('of 96 pull requests reviewed and closed, 43%')).toBeInTheDocument();
+  expect(within(box).getByText('A person stepped in')).toBeInTheDocument();
+  expect(
+    within(box).getByText('of the 41, 7%. They commented and the lines changed afterwards, or asked for changes. On 3 more a person commented and nothing changed.'),
+  ).toBeInTheDocument();
+  expect(within(box).getByText('of the 39 merged, 3%')).toBeInTheDocument();
+  expect(within(box).getByText('37 of the 41').tagName).toBe('STRONG');
+  expect(within(box).getByText('went through with neither.', { exact: false })).toBeInTheDocument();
+  const notice = within(box).getByText('Setup still to do before real approval.').parentElement!;
+  expect(notice.textContent).toContain('The branch main does not dismiss stale approvals when new commits are pushed, nor require the merge gate\'s check.');
+  expect(notice.textContent).toContain('so the numbers above already show what you would get once it is set.');
+  expect(classes(notice)).toContain('bg-warn-bg');
+  expect(within(box).getByText('Why the other 55 would not be approved')).toBeInTheDocument();
+  expect(within(box).getByText('Something needs a person')).toBeInTheDocument();
+  expect(within(box).getByText('needs_human')).toBeInTheDocument();
+  expect(within(box).getByText('34')).toBeInTheDocument();
+  expect(within(box).getByText('Would-be approvals that needed a person')).toBeInTheDocument();
+  const link = within(box).getByRole('link', { name: '#482' });
+  expect(link).toHaveAttribute('href', '/ui/reviews/9001');
+  expect(within(box).getByText('Cache the price list for an hour')).toBeInTheDocument();
+  expect(within(box).getByText('Stepped in')).toHaveAttribute('data-slot', 'badge');
+  expect(within(box).getByText('Reverted by #436')).toHaveAttribute('data-slot', 'badge');
+  expect(within(box).getByText('38%')).toBeInTheDocument();
+  expect(within(box).queryByText(/more pull requests of this window/)).toBeNull();
+  expect(within(box).getByText(/each by its first would-be approval/)).toBeInTheDocument();
+  expect(within(box).queryByText(/Fewer than 20/)).toBeNull();
+
+  // In the page: after the headline numbers, before the thresholds.
+  const headline = screen.getByRole('region', { name: 'Headline numbers at the threshold' });
+  const thresholds = cardOf('At each threshold');
+  expect(headline.compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(shown.compareDocumentPosition(thresholds) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test('with approval on the card says Approved, Audit sample and Reverted', async () => {
+  const on: ApprovalShort = { mode: 'on', threads: 'strict', auditShare: 5 };
+  const { api } = fakeApi({
+    repositories: () => Promise.resolve(LIST),
+    quality: () => Promise.resolve(withCard({
+      shown: 'on', audit: { drawn: 4, needed: 0, of: 60 }, otherMode: 7, rule: null, approved: 60, decided: 100, merged: 58, reverted: 2,
+      needed: [{ number: 12, run: 55, title: null, what: 'stepped_in', by: null, score: 20 }],
+    }, on)),
+  });
+  open(api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  const box = approvalCard();
+  expect(within(box).getByText('On, strict, 5% audit')).toHaveAttribute('data-slot', 'badge');
+  expect(within(box).queryByText('Decided on every review, posted on none.')).toBeNull();
+  expect(within(box).getByText('Approved')).toBeInTheDocument();
+  expect(within(box).getByText('of 100 pull requests reviewed and closed, 60%')).toBeInTheDocument();
+  expect(within(box).getByText('Audit sample')).toBeInTheDocument();
+  expect(within(box).getByText('drawn for a person out of 60 it would approve. None needed one.')).toBeInTheDocument();
+  expect(within(box).getByText('of the 58 merged under an approval, 3%. Counted only while the approval was never withdrawn.')).toBeInTheDocument();
+  expect(within(box).queryByText('Setup still to do before real approval.')).toBeNull();
+  expect(within(box).getByText('Why the other 40 were not approved')).toBeInTheDocument();
+  expect(within(box).getByText('Approved pull requests that needed a person')).toBeInTheDocument();
+  expect(within(box).getByText('7 more pull requests of this window were decided in shadow, and are not counted here.')).toBeInTheDocument();
+  expect(within(box).getByText(/each by its first approval/)).toBeInTheDocument();
+});
+
+test('an audit that needed a person says how many, and an empty list says None in this window', async () => {
+  const on: ApprovalShort = { mode: 'on', threads: 'strict', auditShare: 5 };
+  const { api } = fakeApi({
+    repositories: () => Promise.resolve(LIST),
+    quality: () => Promise.resolve(withCard({ shown: 'on', audit: { drawn: 4, needed: 2, of: 60 }, approved: 60, reasons: [], needed: [], rule: null }, on)),
+  });
+  open(api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  const box = approvalCard();
+  expect(within(box).getByText('drawn for a person out of 60 it would approve. 2 needed one.')).toBeInTheDocument();
+  expect(within(box).getAllByText('None in this window.')).toHaveLength(2);
+});
+
+test('with no card nothing of it shows', async () => {
+  const { api } = fakeApi({ repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(ready()) });
+  open(api);
+  await screen.findByRole('region', { name: 'Headline numbers at the threshold' });
+  expect(screen.queryByRole('heading', { level: 2, name: 'Automatic approval' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Export decisions (CSV)' })).toBeNull();
+});
+
+test('mode off with shadow decisions in the window says it is off now', async () => {
+  const { api } = fakeApi({
+    repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard({}, { mode: 'off', threads: 'strict', auditShare: 0 })),
+  });
+  open(api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  const box = approvalCard();
+  expect(within(box).getByText('Off')).toHaveAttribute('data-slot', 'badge');
+  expect(within(box).getByText('Off now. These are the shadow decisions of this window.')).toBeInTheDocument();
+});
+
+test('below twenty the card says the numbers are too few, and still shows them', async () => {
+  const shadow = fakeApi({ repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard({ approved: 19, decided: 40 })) });
+  const { unmount } = open(shadow.api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  expect(within(approvalCard()).getByText('Fewer than 20 would-be approvals in this window: too few for these numbers to mean much.')).toBeInTheDocument();
+  expect(within(approvalCard()).getByText('19')).toBeInTheDocument();
+  unmount();
+
+  const on = fakeApi({
+    repositories: () => Promise.resolve(LIST),
+    quality: () => Promise.resolve(withCard({ shown: 'on', approved: 3, decided: 10, audit: { drawn: 0, needed: 0, of: 3 }, rule: null }, { mode: 'on', threads: 'strict', auditShare: 5 })),
+  });
+  open(on.api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  expect(within(approvalCard()).getByText('Fewer than 20 approvals in this window: too few for these numbers to mean much.')).toBeInTheDocument();
+});
+
+test('a rule that could not be read is said with its code', async () => {
+  const { api } = fakeApi({
+    repositories: () => Promise.resolve(LIST),
+    quality: () => Promise.resolve(withCard({ rule: { state: 'unreadable', code: 'github_403', branch: 'main' } })),
+  });
+  open(api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  const notice = within(approvalCard()).getByText('Setup still to do before real approval.').parentElement!;
+  expect(notice.textContent).toContain('The rule of the branch main could not be read (github_403). Shadow decisions leave this condition out');
+  expect(notice.textContent).toContain('once it can be read.');
+});
+
+test('a notice with no branch names the base branch', async () => {
+  const { api } = fakeApi({
+    repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard({ rule: { state: 'off', code: null, branch: null } })),
+  });
+  open(api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  expect(within(approvalCard()).getByText('Setup still to do before real approval.').parentElement!.textContent).toContain('The base branch does not dismiss');
+});
+
+test('only an admin sees Export decisions, and it saves the window shown', async () => {
+  const user = userEvent.setup();
+  vi.mocked(saveFile).mockClear();
+  const file = new Blob(['x']);
+  const { api, calls } = fakeApi({
+    repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard()), decisions: () => Promise.resolve({ name: 'decisions-acme-shop.csv', file }),
+  });
+  const { unmount } = open(api);
+  await user.click(await screen.findByRole('button', { name: 'Export decisions (CSV)' }));
+  await screen.findByRole('button', { name: 'Export decisions (CSV)' });
+  expect(calls.filter(([name]) => name === 'decisions')).toEqual([['decisions', 'acme/shop', { from: '2026-01-31', to: '2026-03-01' }]]);
+  expect(saveFile).toHaveBeenCalledWith('decisions-acme-shop.csv', file);
+
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Window' }), 'Since install');
+  await user.click(await screen.findByRole('button', { name: 'Export decisions (CSV)' }));
+  expect(calls.filter(([name]) => name === 'decisions').at(-1)).toEqual(['decisions', 'acme/shop', null]);
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Window' }), 'Last 90 days');
+  await user.click(await screen.findByRole('button', { name: 'Export decisions (CSV)' }));
+  expect(calls.filter(([name]) => name === 'decisions').at(-1)).toEqual(['decisions', 'acme/shop', { from: '2025-12-02', to: '2026-03-01' }]);
+  unmount();
+
+  for (const me of [{ ...ME, role: 'viewer' as const }, { ...ME, role: 'viewer' as const, kind: 'guest' as const, csrf: '' }]) {
+    const other = fakeApi({ me: () => Promise.resolve(me), repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard()) });
+    const view = open(other.api);
+    await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+    expect(screen.queryByRole('button', { name: 'Export decisions (CSV)' })).toBeNull();
+    view.unmount();
+  }
+});
+
+test('the button is disabled until the export is answered', async () => {
+  const user = userEvent.setup();
+  let answer: (value: { name: string; file: Blob }) => void = () => undefined;
+  const { api } = fakeApi({
+    repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard()), decisions: () => new Promise((resolve) => { answer = resolve; }),
+  });
+  open(api);
+  const button = await screen.findByRole('button', { name: 'Export decisions (CSV)' });
+  await user.click(button);
+  expect(button).toBeDisabled();
+  await act(async () => answer({ name: 'x.csv', file: new Blob([]) }));
+  expect(button).toBeEnabled();
+});
+
+test('a refused export says why', async () => {
+  const user = userEvent.setup();
+  const sentences: Array<[RequestFailed, string]> = [
+    [new RequestFailed(422, 'range_too_large'), 'This window holds too many decisions to export at once. Choose a shorter window, or use the command with dates.'],
+    [new RequestFailed(503, 'busy'), 'Another export is running. Try again when it has ended.'],
+    [new RequestFailed(500, 'boom'), 'The export failed.'],
+  ];
+  let next = 0;
+  const { api } = fakeApi({
+    repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard()), decisions: () => Promise.reject(sentences[next++]![0]),
+  });
+  open(api);
+  const button = await screen.findByRole('button', { name: 'Export decisions (CSV)' });
+  for (const [, text] of sentences) {
+    await user.click(button);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(button).toBeEnabled();
+  }
+  expect(screen.queryByText('Another export is running. Try again when it has ended.')).toBeNull();
 });

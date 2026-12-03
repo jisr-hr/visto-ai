@@ -167,3 +167,27 @@ export function approvalWords(approval: ApprovalShort): { tone: Tone | 'info'; t
   const audit = approval.auditShare > 0 ? `${approval.auditShare}% audit` : 'no audit';
   return { tone: 'ok', text: `On, ${rule}, ${audit}` };
 }
+
+const APPROVAL_CODES: Readonly<Record<string, string>> = {
+  not_covered: 'Not every file reviewed',
+  needs_human: 'Something needs a person',
+  blocking_finding: 'A major or blocker finding',
+  finding_without_thread: 'A finding no review can clear',
+  draft: 'A draft',
+  from_fork: 'From a fork',
+  origin_unknown: 'Origin not known',
+  author_not_listed: 'Author not listed',
+  author_unreadable: 'Author could not be checked',
+  threads_unreadable: 'Threads could not be read',
+  open_thread: 'A blocking thread is open',
+  record_unreadable: 'Stored reviews could not be read',
+  rule_off: 'Branch rule is off',
+  rule_unreadable: 'Branch rule could not be read',
+  audit_sample: 'Drawn for the audit',
+  refused: 'GitHub refused the approval',
+};
+
+/** A reason a pull request was not approved, in words; a code not known reads as itself. */
+export function approvalCodeWords(code: string): string {
+  return Object.hasOwn(APPROVAL_CODES, code) ? APPROVAL_CODES[code]! : code;
+}

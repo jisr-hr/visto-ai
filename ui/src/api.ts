@@ -55,6 +55,8 @@ export interface Api {
   health(): Promise<Health>;
   repositories(): Promise<Repositories>;
   quality(repository: string, window: QualityWindow): Promise<QualityAnswer>;
+  /** An admin's download; `range` null: every decision. Rejects RequestFailed (422 'range_too_large', 503 'busy'). */
+  decisions(repository: string, range: { from: string; to: string } | null): Promise<{ name: string; file: Blob }>;
   memory(query: MemoryQuery): Promise<MemoryView>;
   switchMemory(csrf: string, id: number, on: boolean): Promise<MemorySwitched>;
 }
@@ -196,6 +198,24 @@ export function createApi(fetchFn?: typeof fetch): Api {
       const owner = slash < 0 ? repository : repository.slice(0, slash);
       const repo = slash < 0 ? '' : repository.slice(slash + 1);
       return read<QualityAnswer>(`/api/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/quality?days=${window}`);
+    },
+    async decisions(repository, range) {
+      // 'owner/repo' split at its first slash.
+      const slash = repository.indexOf('/');
+      const owner = slash < 0 ? repository : repository.slice(0, slash);
+      const repo = slash < 0 ? '' : repository.slice(slash + 1);
+      const path = `/api/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/decisions.csv`;
+      const query = range === null ? '' : `?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`;
+      // A GET: no token. The file is not JSON, so the answer is read as a Blob and not through `answerOf`.
+      const response = await send('GET', `${path}${query}`, { accept: 'text/csv' });
+      let file: Blob;
+      try {
+        file = await response.blob();
+      } catch {
+        throw new RequestFailed(response.status, 'unreadable');
+      }
+      const named = /filename="([A-Za-z0-9._-]+)"/.exec(response.headers.get('content-disposition') ?? '');
+      return { name: named?.[1] ?? 'decisions.csv', file };
     },
     memory(query) {
       const params = new URLSearchParams();

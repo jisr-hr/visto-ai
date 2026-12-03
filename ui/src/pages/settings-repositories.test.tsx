@@ -88,6 +88,7 @@ function fakeApi(view: SettingsView, over: Partial<Api> = {}) {
     health: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     repositories: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     quality: () => Promise.reject(new RequestFailed(500, 'not_expected')),
+    decisions: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     memory: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     reviewAgain: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     switchMemory: () => Promise.reject(new RequestFailed(500, 'not_expected')),
