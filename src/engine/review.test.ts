@@ -3979,3 +3979,46 @@ test('a file the team floors still has its rules shown and scores 100', async ()
   assert.deepEqual(r.dependencies.rules, { status: 'ok', code: 'ok', shown: 1, written: 1 });
   assert.deepEqual(ruleShown(r), [['context', 'R1', 'every_file']]);
 });
+
+const RULE_R1_MAJOR = 'rules:\n  - rule: Every query keeps its index.\n    paths: [src/]\n    severity: major\n';
+const ruleAnswer = {
+  overview: 'src/a.ts has a problem.',
+  findings: [
+    { path: 'src/a.ts', side: 'RIGHT', line: 2, severity: 'minor', body: 'Rule R1: the query has no index.', quote: 'const value0 = 0;', beyond_diff: false },
+    { path: 'src/a.ts', side: 'RIGHT', line: 500, severity: 'minor', body: 'Rule R1: another query has none.', quote: '', beyond_diff: true },
+  ],
+  files: [],
+};
+
+test('a rule finding is raised before the other checks', async () => {
+  const d = deps({ files: [fileA], answers: [ruleAnswer] });
+  withRepoFile(d, RULE_R1_MAJOR);
+  const r = await review({ ...input, limits: ruleRoom(rulesOf(RULE_R1_MAJOR)) }, d);
+  assert.equal(r.status, 'ok');
+  assert.equal(r.findings[0]!.severity, 'major');
+  assert.equal(r.beyondDiff[0]!.severity, 'major');
+  assert.deepEqual(r.audit.filter((e) => e.action === 'rule_severity_raised'), [
+    { stage: 'context', action: 'rule_severity_raised', subject: 'R1', reason: 'major' },
+    { stage: 'context', action: 'rule_severity_raised', subject: 'R1', reason: 'major' },
+  ]);
+  // An earlier open major thread on the same line and quote: the raised finding is its duplicate.
+  const second = deps({ files: [fileA], answers: [ruleAnswer] });
+  withRepoFile(second, RULE_R1_MAJOR);
+  const earlier = { head: 'abcdef0', threads: [earlierThread({ resolved: false, quote: 'const value0 = 0;', severity: 'major' })] };
+  const again = await review({ ...input, limits: ruleRoom(rulesOf(RULE_R1_MAJOR), 420, true), earlier }, second);
+  assert.deepEqual(again.findings, []);
+  assert.equal(again.alreadyDiscussed?.length, 1);
+  assert.equal(again.alreadyDiscussed![0]!.severity, 'major');
+  assert.ok(again.audit.some((e) => e.stage === 'reconcile' && e.action === 'duplicate'));
+});
+
+test('with no rule shown a body that names one is left alone and nothing is audited', async () => {
+  const other = { ...ruleAnswer, findings: ruleAnswer.findings.map((f) => ({ ...f, body: 'The query has no index.' })) };
+  const named = deps({ files: [fileA], answers: [ruleAnswer] });
+  const rn = await review(input, named);
+  const plain = deps({ files: [fileA], answers: [other] });
+  const rp = await review(input, plain);
+  assert.equal(rn.findings[0]!.severity, 'minor');
+  assert.equal(rn.beyondDiff[0]!.severity, 'minor');
+  assert.deepEqual(rn.audit, rp.audit);
+});

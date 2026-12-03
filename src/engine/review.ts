@@ -28,6 +28,7 @@ import { inPool } from './pool.ts';
 import type { Control } from './pool.ts';
 import { readAcceptance, reconcileAcceptance } from './reconcile/acceptance.ts';
 import { reconcile } from './reconcile/index.ts';
+import { floorRuleSeverity } from './reconcile/rules.ts';
 import { onChangedLine, reconcileMode } from './reconcile/mode.ts';
 import { normalizePath } from './reconcile/placement.ts';
 import { reconcileScores, verdictOf } from './reconcile/scores.ts';
@@ -764,8 +765,17 @@ async function reviewOnce(input: ReviewInput, deps: ReviewDeps, asked: Asked): P
       return failedResult('model', fatal ?? codes[0] ?? 'internal_error', usage, audit, modelState, threshold, due, said, answered);
     }
 
-    const rec = reconcile(outcomes.flatMap((o) => o.answers), built.contexts);
-    audit.push(...rec.audit);
+    const reconciled = reconcile(outcomes.flatMap((o) => o.answers), built.contexts);
+    audit.push(...reconciled.audit);
+    // A finding that applies a rule shown in this review is raised to the rule's severity before every later check; with no rule shown, none is touched.
+    let rec = reconciled;
+    if (run.rules.length > 0) {
+      const raised = floorRuleSeverity(reconciled.findings, run.rules);
+      const away = floorRuleSeverity(reconciled.unplaced, run.rules);
+      const beyond = floorRuleSeverity(reconciled.beyondDiff, run.rules);
+      audit.push(...raised.audit, ...away.audit, ...beyond.audit);
+      rec = { ...reconciled, findings: raised.findings, unplaced: away.findings, beyondDiff: beyond.findings };
+    }
     const notReviewed: NotReviewed[] = [
       ...notSent,
       ...outcomes.flatMap((o) => o.failedFiles.map((path): NotReviewed => ({ path, reason: 'batch_failed' }))),
