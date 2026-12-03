@@ -1859,7 +1859,7 @@ test('with approval on the earlier state is judged under the thread rule in forc
     await runReviewJob(h.job, h.deps);
     return h.inputs[0]!.earlier?.threads.map((t) => [t.id, t.settled, 'closedForApproval' in t ? t.closedForApproval : 'absent']);
   };
-  const approving = (threads: 'strict' | 'gate', enabled = true): RepoSettings => ({ ...SETTINGS, approval: { enabled, threads, auditShare: 0 } });
+  const approving = (threads: 'strict' | 'gate', enabled = true): RepoSettings => ({ ...SETTINGS, approval: { mode: enabled ? 'on' : 'off', threads, auditShare: 0 } });
   // The reply is the live author's own: it closes nothing under the strict rule.
   assert.deepEqual(await under(approving('strict'), 7), [['PRRT_1', false, false]]);
   assert.deepEqual(await under(approving('gate'), 8), [['PRRT_1', true, true]]);
@@ -2669,7 +2669,7 @@ test('with a second scorer, the review job notes how it did from the audit, and 
 });
 
 // Automatic approval.
-const APPROVING: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0 } };
+const APPROVING: RepoSettings = { ...SETTINGS, approval: { mode: 'on', threads: 'strict', auditShare: 0 } };
 /** The pull request, from the repository itself: with an approvable result, every live condition of approval holds. */
 const LIVE_OK: LivePullRequest = { ...LIVE, info: { ...LIVE.info, fromFork: false } };
 const liveAt = (head: string): LivePullRequest => ({ ...LIVE_OK, info: { ...LIVE_OK.info, headSha: head } });
@@ -2751,7 +2751,7 @@ test('with approval off the job records, posts and logs what it did', async () =
   assert.equal(rendered.body.includes('automatically'), false);
   // With the approvals at hand, and with approval written but off: the same drafts, rows and lines.
   assert.deepEqual(await runOf(9, SETTINGS, true), bare);
-  assert.deepEqual(await runOf(10, { ...SETTINGS, approval: { enabled: false, threads: 'strict', auditShare: 0 } }, true), bare);
+  assert.deepEqual(await runOf(10, { ...SETTINGS, approval: { mode: 'off', threads: 'strict', auditShare: 0 } }, true), bare);
 });
 
 test("the rule is read with the gate's check where the gate enforces on the base branch, and without it where it does not", async () => {
@@ -2767,7 +2767,7 @@ test("the rule is read with the gate's check where the gate enforces on the base
 
 test('the list of authors reaches the decision, and a team is read with the job\'s installation', async () => {
   const asked: unknown[][] = [];
-  const settings: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
+  const settings: RepoSettings = { ...SETTINGS, approval: { mode: 'on', threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
   const h = await live({ settings, live: LIVE_OK, result: approvable() });
   approving(h);
   h.deps.isTeamMember = async (installation, team, login) => { asked.push([installation, team, login]); return true; };
@@ -2777,7 +2777,7 @@ test('the list of authors reaches the decision, and a team is read with the job\
 });
 
 test('a team that cannot be read, with no team lookup at hand, is never an approval', async () => {
-  const settings: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
+  const settings: RepoSettings = { ...SETTINGS, approval: { mode: 'on', threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
   const h = await live({ settings, live: LIVE_OK, result: approvable() });
   const seen = approving(h);
   delete h.deps.isTeamMember;
@@ -3023,7 +3023,7 @@ test('the decision at the post is made under the thread rule in force and the re
   // The major 8001 of h0, whose thread octo-dev, the author, replied to and resolved: open under the strict rule; closed under the gate's
   // rule with clearing by reply on; open again with it off.
   const RESOLVED: ReviewThread = { ...THREAD, resolved: true };
-  const GATE_RULE: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'gate', auditShare: 0 } };
+  const GATE_RULE: RepoSettings = { ...SETTINGS, approval: { mode: 'on', threads: 'gate', auditShare: 0 } };
   const cases: Array<[number, RepoSettings, 'strict' | 'gate', ApprovalCode]> = [
     [7, APPROVING, 'strict', 'open_thread'],
     [8, GATE_RULE, 'gate', 'approved'],
@@ -3065,7 +3065,7 @@ test('in dry run nothing of approval runs: no read for it, no withdraw job, noth
 const AUDIT_TEST_KEY = 'audit-key-for-tests-only-0123456789';
 const AUDIT_TEST_KEY_CHANGED = 'audit-key-for-tests-only-0123456788';
 /** Approval on under the strict rule, with the audit share `share`. */
-const auditing = (share: number): RepoSettings => ({ ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: share } });
+const auditing = (share: number): RepoSettings => ({ ...SETTINGS, approval: { mode: 'on', threads: 'strict', auditShare: share } });
 /** The decision of each run of a pull request, lowest id first, as [head, approved, code]. */
 const decisions = async (number: number): Promise<unknown[][]> => (await approvalRows(number)).map((r) => [r.head_sha, r.approved, r.approval_code]);
 /** One review of an approvable result of pull request `number` at `head`, approval on with the share `share`, the deployment's key `key`. */

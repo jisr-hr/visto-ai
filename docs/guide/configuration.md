@@ -238,7 +238,7 @@ repositories:
 | `newHead` | `incremental` (see below) | How a new head of an already reviewed pull request is reviewed. |
 | `score.threshold` | `70` | A changed block scored at or above this (1 to 100) is listed for a human reviewer. Required when a scorer is named. See [The score](the-score.md). |
 | `score.inlineNotes` | `false` | A short comment in the diff for each block listed for a human reviewer. See [Inline notes](inline-notes.md). |
-| `score.autoApprove` | `false` | Posts the review as an approval when nothing needs a person. See [Automatic approval](automatic-approval.md). |
+| `score.autoApprove` | `false` | `true` posts the review as an approval when nothing needs a person. `shadow` decides and records the same, and posts no approval. See [Automatic approval](automatic-approval.md). |
 | `score.approvalThreads` | `strict` | When a thread counts as closed for approval: `strict` or `gate`. |
 | `score.auditShare` | `5` | The percentage (0 to 100) of would-be approvals sent to a person anyway. `0` switches the sample off. |
 | `score.autoApproveAuthors` | none | The accounts, and teams as `<org>/<team-slug>`, whose pull requests may be approved. Empty or absent: any author. A team needs the app's `members` read. |

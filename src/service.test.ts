@@ -2213,6 +2213,7 @@ test('the app is asked what it lacks for approval when a repository has it on', 
   for (const [yaml, approval] of [
     [APPROVAL_YAML, true], ['repositories:\n  overrides:\n    acme/shop: { score: { autoApprove: true, auditShare: 0 } }\n', true],
     ['repositories:\n  defaults: { score: { approvalThreads: gate, auditShare: 0 } }\n', false], [undefined, false],
+    ['repositories:\n  defaults: { score: { autoApprove: shadow, autoApproveAuthors: [acme/core] } }\n', false],
   ] as const) {
     const h = await harness({ dryRun: false, ...(yaml === undefined ? {} : { repositoriesYaml: yaml }) });
     await (await h.start()).settled;
@@ -2226,6 +2227,7 @@ test('the app is asked for members read for approval only when a repository with
     [teams, true],
     ['repositories:\n  defaults: { score: { autoApprove: true, auditShare: 0, autoApproveAuthors: [octo-lead] } }\n', false],
     ['repositories:\n  defaults: { score: { autoApprove: false, autoApproveAuthors: [acme/core] } }\n', false],
+    ['repositories:\n  defaults: { score: { autoApprove: shadow, autoApproveAuthors: [acme/core] } }\n', false],
   ] as const) {
     const h = await harness({ dryRun: false, repositoriesYaml: yaml });
     await (await h.start()).settled;

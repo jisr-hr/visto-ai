@@ -643,7 +643,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
               const replySettles = !(reviewedOnRequest(gatingOf(settings, live.info.baseBranch)) && !settings.gate.clearByReply);
               // With approval on, a thread is settled only when the thread rule in force closes it too (call 7).
               const approval = approvalOf(settings);
-              earlier = approval.enabled
+              earlier = approval.mode === 'on'
                 ? earlierOf({ last, runs, stored, threads, replySettles, approval: { rule: approval.threads, author: live.info.author, clearByReply: settings.gate.clearByReply } })
                 : earlierOf({ last, runs, stored, threads, replySettles });
             }
@@ -825,7 +825,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
      * dismissed since or not, and the new head needs its own (call 12). A read that fails posts it too, never as an approval.
      */
     const afterApproval = async (): Promise<boolean> => {
-      if (!approvalOf(deps.settingsFor(repo)).enabled) return false;
+      if (approvalOf(deps.settingsFor(repo)).mode !== 'on') return false;
       try {
         return await newestWasApproval(db, job.ref);
       } catch {
@@ -917,7 +917,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
       const approvalContext = async (): Promise<ApprovalContext | undefined> => {
         const settings = deps.settingsFor(repo);
         const approval = approvalOf(settings);
-        if (!approval.enabled) return undefined;
+        if (approval.mode !== 'on') return undefined;
         return {
           rule: approval.threads, clearByReply: settings.gate.clearByReply, threshold: settings.scoreThreshold,
           // The newest review that could not be read stands for a record that cannot be: never approved.

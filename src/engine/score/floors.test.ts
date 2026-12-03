@@ -87,3 +87,7 @@ test('many stars against a long segment finish quickly', () => {
   assert.equal(matchesPattern('a'.repeat(250), '*'.repeat(100) + 'b'), false);
   assert.equal(Date.now() - started < 1000, true);
 });
+
+test('a repository file cannot set approval', () => {
+  assert.deepEqual(parseRepoFile('score:\n  autoApprove: shadow\n'), { patterns: [], invalid: 'unknown_key' });
+});
