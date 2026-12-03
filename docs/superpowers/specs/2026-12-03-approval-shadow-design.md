@@ -1,6 +1,6 @@
 # Approval in shadow mode, its numbers and the decisions export: design
 
-Status: direction approved by the owner in conversation on 2026-12-03, mockups included (`2026-12-03-approval-shadow-mockups.html`, beside this file). It builds on `dev` as of `138d38f`. The calls marked "the writer's" were not put to him one by one; section 5 lists them. A builder's read of this design (2026-12-03) checked its claims against the code and left six questions; five are settled in the text as the writer's calls (section 5, calls 11 to 15) and one, which review of a pull request counts (call 6), was put to the owner.
+Status: direction approved by the owner in conversation on 2026-12-03, mockups included (`2026-12-03-approval-shadow-mockups.html`, beside this file). It builds on `dev` as of `138d38f`. The calls marked "the writer's" were not put to him one by one; section 5 lists them. A builder's read of this design (2026-12-03) checked its claims against the code and left six questions; five are settled in the text as the writer's calls (section 5, calls 11 to 15) and one, which review of a pull request counts, was put to the owner, who chose the first (O-S-7).
 
 ## 1. What it is for
 
@@ -18,6 +18,7 @@ From the conversation of 2026-12-03:
 - **O-S-4.** The export: one row per approval decision, real or shadow, as CSV, for one repository and a date range, downloaded by an admin in the UI and also available from a command. It is shaped for no particular standard.
 - **O-S-5.** A formatted pack for auditors is a paid feature for a separate repository, built later. Nothing of it is designed here.
 - **O-S-6.** The mockups as shown: the card on the Repositories page in shadow and with approval on, and the review page's banner and Approval record line.
+- **O-S-7.** A pull request is counted by its **first** would-be approval ("Yes, the first"), and what a person did counts from that review on.
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -165,7 +166,7 @@ No column holds a login, a title, a branch, a path or a message, so nothing pers
 3. No audit draw in shadow.
 4. A shadow review behaves as with approval off everywhere else, the thread rules included, so shadow can undercount slightly (4.2).
 5. A shadow decision is stored in new columns and leaves `approved` and `approval_code` empty (4.3).
-6. A pull request counts as would-have-approved by its **first** would-be approval, and "a person stepped in" counts only what happened at or after it. This is stricter about timing than the audit numbers of today, which look at the whole pull request. The mockup's closing line first said "each by its last review"; it now says "by its first would-be approval". Put to the owner, since it moves the headline number.
+6. Settled by the owner as O-S-7: a pull request counts by its first would-be approval. What remains the writer's is the consequence that this is stricter about timing than the audit numbers of today, which look at the whole pull request. The mockup's closing line was changed from "each by its last review" to match.
 7. "Stepped in" also counts a review that asks for changes, since he named it; a plain comment that changed nothing is shown beside it and does not count as stepping in.
 8. 20 would-have-approved pull requests before the numbers are called meaningful.
 9. The export carries no login or title, is refused past 2,000 pull requests, and records the service's version on each run from now on.
