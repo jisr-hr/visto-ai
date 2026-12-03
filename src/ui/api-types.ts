@@ -134,6 +134,19 @@ export type ApprovalMode = 'off' | 'shadow' | 'on';
 export interface ApprovalShort { mode: ApprovalMode; threads: 'strict' | 'gate'; auditShare: number }
 export interface QualityRow { threshold: number; current: boolean; safetyBlocks: Measure; safetyFiles: Measure; benefit: Measure; focus: Measure }
 export interface SteppedBlock { path: string; number: number; score: number }
+/** `run`: the counted review. `by`: the pull request that reverted it, for 'reverted'. `score`: the counted review's highest score. */
+export interface ApprovalNeeded { number: number; run: number; title: string | null; what: 'stepped_in' | 'reverted'; by: number | null; score: number }
+export interface ApprovalCard {
+  shown: 'shadow' | 'on';                      // which decisions the numbers count
+  decided: number; approved: number;           // pull requests with a decision of that kind; those with an approving one
+  steppedIn: number; commented: number;        // among approved; commented: not stepped in, a counted comment that changed nothing
+  merged: number; reverted: number; neither: number;
+  audit: { drawn: number; needed: number; of: number } | null;   // on only; of: approved or drawn
+  reasons: Array<{ code: string; count: number }>;
+  needed: ApprovalNeeded[];
+  otherMode: number;
+  rule: { state: 'off' | 'unreadable'; code: string | null; branch: string | null } | null;
+}
 /** `closed`: the pull requests closed in the window that were read (at most 300); `pullRequests`: those of them measured (a last run read). */
 export interface Quality {
   repository: string; window: QualityWindow; threshold: number;

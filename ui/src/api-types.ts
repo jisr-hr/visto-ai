@@ -5,6 +5,6 @@ export type {
   SettingValue, SettingSource, Setting, RepositorySettings, SecretKind, SecretState, SettingsView, SettingsSaved, SettingsSave, SettingIssue, SettingsInvalid,
   SettingChangeRow, SettingChanges, SettingsExport,
   WindowDays, QualityWindow, Measure, ApprovalMode, ApprovalShort, OverviewQuality, Overview, DependencyKind, DependencyStatus, DependencyPart, DependencyShown,
-  AlertShown, Health, QualityRow, SteppedBlock, Quality, QualityState, QualityAnswer, Repositories, MemoryKind, MemoryRecordShown, MemoryView,
+  AlertShown, Health, QualityRow, SteppedBlock, ApprovalNeeded, ApprovalCard, Quality, QualityState, QualityAnswer, Repositories, MemoryKind, MemoryRecordShown, MemoryView,
   MemorySwitched,
 } from '../../src/ui/api-types.ts';
