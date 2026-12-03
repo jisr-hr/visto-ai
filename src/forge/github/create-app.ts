@@ -155,7 +155,7 @@ const shown = (value: string): string => value.replace(/[^ -~]/g, '?');
 
 export interface Session {
   manifest: Manifest; org: string | null; state: string; token: string; port: number;
-  fetch: typeof fetch; sleep(ms: number): Promise<void>; fill(text: string): void; out(line: string): void;
+  fetch: typeof fetch; sleep(ms: number): Promise<void>; deliver(app: CreatedApp): void; out(line: string): void;
   taken: boolean;                // a valid way back has been handled: no other is
 }
 
@@ -202,7 +202,7 @@ export async function handle(request: Request, session: Session): Promise<Answer
       throw new Error(SHORT_CODE.test(message) ? message : 'github_network');
     }
     try {
-      session.fill(envLines(app));
+      session.deliver(app);
     } catch {
       throw new Error('write_failed');
     }
@@ -223,26 +223,40 @@ export async function handle(request: Request, session: Session): Promise<Answer
   return { status: 303, headers: { location: '/done', 'content-type': 'text/plain; charset=utf-8' }, body: 'see /done\n', exit };
 }
 
-export interface Io {
+/** What the manifest flow needs from the machine it runs on. */
+export interface FlowIo {
   out(line: string): void; fetch: typeof fetch;
   sleep(ms: number): Promise<void>;
   random(): string;                                   // 32 hex characters of fresh randomness
+  /** Starts listening at this address and answers with the port BEFORE any request is handled. */
+  listen(handler: (request: Request) => Promise<Answer>, at: { port: number; host: string }): Promise<{ port: number; close(): Promise<void> }>;
+  /** Calls the handler when the command is stopped (Ctrl-C, a closed terminal or a termination signal). */
+  onStop(handler: () => void): void;
+}
+
+export interface Io extends FlowIo {
   /** Creates the file and answers its open descriptor, or null. */
   reserve(path: string): number | null;
   /** Writes through the descriptor and closes it, whatever happens; throws `file_moved` when the path no longer names that file. */
   fill(fd: number, path: string, text: string): void;
   /** Closes the descriptor when it is not null, and removes the file. */
   release(fd: number | null, path: string): void;
-  /** Starts listening on this machine only and answers with the port BEFORE any request is handled. */
-  listen(handler: (request: Request) => Promise<Answer>): Promise<{ port: number; close(): Promise<void> }>;
-  /** Calls the handler when the command is stopped (Ctrl-C, a closed terminal or a termination signal). */
-  onStop(handler: () => void): void;
+}
+
+export interface FlowParams {
+  webhookUrl: string; name: string; org: string | null;
+  /** The port to listen on: 0 lets the system pick. */
+  port: number; host: string;
+  /** Takes the created app; throws to report that it could not be kept. */
+  deliver(app: CreatedApp): void;
+  /** Runs exactly once when the flow ends without a successful `deliver` (a failure or a stop). */
+  cleanUp(): void;
 }
 
 const USAGE = 'usage: app:create --webhook-url <https url> --out <file> --name <app name> [--org <login>]';
-const ORG = /^[A-Za-z0-9-]{1,39}$/;
+export const ORG_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 // An app's name: 1 to 34 letters, digits, spaces, hyphens, dots or underscores, not all spaces.
-const NAME = /^(?=.*[^ ])[A-Za-z0-9 ._-]{1,34}$/;
+export const APP_NAME = /^(?=.*[^ ])[A-Za-z0-9 ._-]{1,34}$/;
 
 function isWebhookUrl(value: string): boolean {
   try {
@@ -250,6 +264,60 @@ function isWebhookUrl(value: string): boolean {
     return u.protocol === 'https:' && u.hostname !== '';
   } catch {
     return false;
+  }
+}
+
+/** Listens, serves the page that sends the manifest to GitHub, exchanges the code GitHub sends back and hands the app to `deliver`. Answers the exit code. */
+export async function runFlow(params: FlowParams, io: FlowIo): Promise<number> {
+  const { org } = params;
+  let delivered = false;
+  let cleaned = false;
+  let decided = false;               // the outcome is printed: a stop adds nothing to it
+  const cleanUp = (): void => {
+    if (delivered || cleaned) return;
+    cleaned = true;
+    params.cleanUp();
+  };
+  let listenFailed = false;
+  const held: { session?: Session } = {};
+  io.onStop(() => {
+    if (delivered) return;
+    if (held.session?.taken === true && !decided) {
+      io.out('stopped before the app\'s key was written');
+      for (const line of noKeyLines(org)) io.out(line);
+    }
+    cleanUp();
+  });
+  try {
+    const state = io.random();
+    const token = io.random();
+    let finish: (exit: number) => void = () => {};
+    const finished = new Promise<number>((resolve) => { finish = resolve; });
+    const server = await io.listen(async (request) => {
+      if (held.session === undefined) return text(503, 'not ready');
+      const answer = await handle(request, held.session);
+      if (answer.exit !== null) finish(answer.exit);
+      return answer;
+    }, { port: params.port, host: params.host }).catch((error: unknown) => {
+      listenFailed = true;
+      throw error;
+    });
+    held.session = {
+      manifest: manifestFor(params.webhookUrl, `http://127.0.0.1:${server.port}/created`, params.name), org, state, token, port: server.port,
+      fetch: io.fetch, sleep: io.sleep, out: io.out, taken: false,
+      deliver: (app) => { params.deliver(app); delivered = true; },
+    };
+    io.out(`Open this address in a browser on this machine: http://127.0.0.1:${server.port}/${token}`);
+    const exit = await finished;
+    decided = true;
+    await server.close();
+    return exit;
+  } catch {
+    // Nothing of the error is printed: only whether it was the listener's own failure.
+    io.out(`failed: ${listenFailed ? 'listen_failed' : 'internal_error'}`);
+    return 1;
+  } finally {
+    cleanUp();
   }
 }
 
@@ -265,8 +333,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const out = values.out;
   const org = values.org ?? null;
   const name = values.name;
-  if (webhookUrl === undefined || !isWebhookUrl(webhookUrl) || out === undefined || out === '' || name === undefined || !NAME.test(name)
-    || (org !== null && !ORG.test(org))) {
+  if (webhookUrl === undefined || !isWebhookUrl(webhookUrl) || out === undefined || out === '' || name === undefined || !APP_NAME.test(name)
+    || (org !== null && !ORG_LOGIN.test(org))) {
     io.out(USAGE);
     return 2;
   }
@@ -278,7 +346,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
   let open = true;                   // the reservation's descriptor is still ours to close
   let written = false;
   let released = false;
-  let decided = false;               // the outcome is printed: a stop adds nothing to it
   const release = (): void => {
     if (written || released) return;
     released = true;
@@ -299,47 +366,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     written = true;
   };
-  let listenFailed = false;
-  const held: { session?: Session } = {};
-  io.onStop(() => {
-    if (written) return;
-    if (held.session?.taken === true && !decided) {
-      io.out('stopped before the app\'s key was written');
-      for (const line of noKeyLines(org)) io.out(line);
-    }
-    release();
-  });
-  try {
-    const state = io.random();
-    const token = io.random();
-    let finish: (exit: number) => void = () => {};
-    const finished = new Promise<number>((resolve) => { finish = resolve; });
-    const server = await io.listen(async (request) => {
-      if (held.session === undefined) return text(503, 'not ready');
-      const answer = await handle(request, held.session);
-      if (answer.exit !== null) finish(answer.exit);
-      return answer;
-    }).catch((error: unknown) => {
-      listenFailed = true;
-      throw error;
-    });
-    held.session = {
-      manifest: manifestFor(webhookUrl, `http://127.0.0.1:${server.port}/created`, name), org, state, token, port: server.port,
-      fetch: io.fetch, sleep: io.sleep, fill, out: io.out, taken: false,
-    };
-    io.out(`Open this address in a browser on this machine: http://127.0.0.1:${server.port}/${token}`);
-    const exit = await finished;
-    decided = true;
-    if (exit === 0) io.out(`The app's secrets are in ${out}.`);
-    await server.close();
-    return exit;
-  } catch {
-    // Nothing of the error is printed: only whether it was the listener's own failure.
-    io.out(`failed: ${listenFailed ? 'listen_failed' : 'internal_error'}`);
-    return 1;
-  } finally {
-    release();
-  }
+  const exit = await runFlow({ webhookUrl, name, org, port: 0, host: '127.0.0.1', deliver: (app) => { fill(envLines(app)); }, cleanUp: release }, io);
+  if (exit === 0) io.out(`The app's secrets are in ${out}.`);
+  return exit;
 }
 
 /** Writes one line to the standard output at once, so that an exit right after loses nothing; a closed output loses the line. */
@@ -371,7 +400,7 @@ if (import.meta.main) {
       process.once('SIGTERM', stop);
       process.once('SIGHUP', stop);
     },
-    listen: (handler) => new Promise((resolve, reject) => {
+    listen: (handler, at) => new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => {
         const request = { method: req.method ?? '', url: req.url ?? '', host: req.headers.host ?? '' };
         handler(request).then((answer) => {
@@ -383,7 +412,7 @@ if (import.meta.main) {
         });
       });
       server.once('error', reject);
-      server.listen(0, '127.0.0.1', () => {
+      server.listen(at.port, at.host, () => {
         const address = server.address();
         if (address === null || typeof address === 'string') {
           reject(new Error('listen_failed'));

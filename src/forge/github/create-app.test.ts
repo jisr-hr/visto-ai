@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import manifest from './app-manifest.json' with { type: 'json' };
-import { convert as exchange, envLines, fillFile, formPage, manifestFor, releaseFile, reserveFile, run } from './create-app.ts';
-import type { Io } from './create-app.ts';
+import { convert as exchange, envLines, fillFile, formPage, manifestFor, releaseFile, reserveFile, run, runFlow } from './create-app.ts';
+import type { CreatedApp, Io } from './create-app.ts';
 
 const PEM = '-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\n';
 const PEM_ONE_LINE = '-----BEGIN RSA PRIVATE KEY-----\\nAAAA\\nBBBB\\n-----END RSA PRIVATE KEY-----\\n';
@@ -51,7 +51,7 @@ function world(opts: { reserve?: boolean; answers?: Array<Response | Error>; fet
   const lines: string[] = [];
   const stub = stubFetch(opts.answers ?? [answer(201)]);
   if (opts.fetch !== undefined) stub.fetch = opts.fetch;
-  const calls = { reserve: [] as string[], fill: [] as Array<[string, string]>, release: [] as string[], listen: 0, close: 0, sleep: [] as number[], fds: [] as Array<number | null> };
+  const calls = { reserve: [] as string[], fill: [] as Array<[string, string]>, release: [] as string[], listen: 0, at: [] as Array<{ port: number; host: string }>, close: 0, sleep: [] as number[], fds: [] as Array<number | null> };
   /** The path each descriptor the fake reserved was opened for. */
   const opened = new Map<number, string>();
   let handler: Handler | undefined;
@@ -65,7 +65,7 @@ function world(opts: { reserve?: boolean; answers?: Array<Response | Error>; fet
     fill: (fd, p, text) => { calls.fds.push(fd); calls.fill.push([opened.get(fd) === p ? p : '?', text]); },
     release: (fd, p) => { calls.fds.push(fd); calls.release.push(p); },
     sleep: async (ms) => { calls.sleep.push(ms); },
-    listen: async (h) => { calls.listen += 1; handler = h; return { port: 4010, close: async () => { calls.close += 1; } }; },
+    listen: async (h, at) => { calls.listen += 1; calls.at.push(at); handler = h; return { port: 4010, close: async () => { calls.close += 1; } }; },
     onStop: (h) => { stop = h; },
   };
   return { io, lines, calls, fetchCalls: stub.calls, handler: () => handler, stop: () => { if (stop === undefined) throw new Error('no stop handler'); stop(); } };
@@ -484,7 +484,7 @@ test('the file is reserved before the command listens', async () => {
   const reserve = w.io.reserve;
   const listen = w.io.listen;
   w.io.reserve = (p) => { order.push('reserve'); return reserve(p); };
-  w.io.listen = (h) => { order.push('listen'); return listen(h); };
+  w.io.listen = (h, at) => { order.push('listen'); return listen(h, at); };
   const s = await start(ARGS, w);
   assert.deepEqual(order, ['reserve', 'listen']);
   await s.ask('GET', `/created?code=${CODE}&state=${s.state}`);
@@ -907,4 +907,66 @@ test('an untouched reserved file gets the secrets and the command ends with 0', 
   assert.equal(r.exit, 0);
   assert.equal(r.content, envLines({ pem: PEM, webhookSecret: SECRET }));
   assert.ok(r.text.includes('Created the app') && !r.text.includes('failed:'));
+});
+
+test('run listens on this machine only, at a port the system picks', async () => {
+  const w = world();
+  const s = await start(ARGS, w);
+  assert.deepEqual(w.calls.at, [{ port: 0, host: '127.0.0.1' }]);
+  void s;
+});
+
+/** Starts the flow on the fake machine and waits until it has printed its address. */
+async function startFlow(w: ReturnType<typeof world>, over: { deliver?: (app: CreatedApp) => void } = {}) {
+  const delivered: CreatedApp[] = [];
+  const cleaned = { count: 0 };
+  let ended: number | undefined;
+  const running = runFlow({
+    webhookUrl: 'https://reviews.example.test/webhooks/github', name: NAME, org: null, port: 47123, host: '0.0.0.0',
+    deliver: over.deliver ?? ((app) => { delivered.push(app); }),
+    cleanUp: () => { cleaned.count += 1; },
+  }, w.io).then((code) => { ended = code; return code; });
+  for (let i = 0; i < 100 && !w.lines.some((l) => /http:\/\/127\.0\.0\.1:4010\//.test(l)); i += 1) await new Promise(setImmediate);
+  const token = w.lines.map((l) => ADDRESS.exec(l)?.[1]).find((t) => t !== undefined) ?? '';
+  const h = w.handler();
+  if (h === undefined) throw new Error('not listening');
+  const page = (await h({ method: 'GET', url: `/${token}`, host: '127.0.0.1:4010' })).body;
+  const state = new URL(actionOf(page)).searchParams.get('state') ?? '';
+  const back = (): Promise<Answer> => h({ method: 'GET', url: `/created?code=${CODE}&state=${state}`, host: '127.0.0.1:4010' });
+  return { running, delivered, cleaned, back, ended: () => ended };
+}
+
+test('the flow listens where it is told, and hands the app to deliver', async () => {
+  const w = world();
+  const f = await startFlow(w);
+  await f.back();
+  assert.equal(await f.running, 0);
+  assert.deepEqual(w.calls.at, [{ port: 47123, host: '0.0.0.0' }]);
+  assert.deepEqual(f.delivered, [{
+    id: 123, slug: 'visto-ai-acme', name: 'Visto AI Acme', owner: 'acme', htmlUrl: 'https://github.com/apps/visto-ai-acme', pem: PEM, webhookSecret: SECRET,
+  }]);
+  assert.equal(f.cleaned.count, 0);
+  assert.equal(w.calls.fill.length, 0);
+});
+
+test('a deliver that throws is write_failed, and cleanUp runs once', async () => {
+  const w = world();
+  const f = await startFlow(w, { deliver: () => { throw new Error('disk full'); } });
+  await f.back();
+  assert.equal(await f.running, 1);
+  const text = visible(w.lines);
+  assert.match(text, /failed: write_failed/);
+  assert.match(text, /may now exist on GitHub with no private key/);
+  assert.match(text, /generate a private key and a webhook secret there, or delete the app/);
+  assert.equal(f.cleaned.count, 1);
+});
+
+test('a stop before the way back runs cleanUp once and prints no no-key lines', async () => {
+  const w = world();
+  const f = await startFlow(w);
+  const before = [...w.lines];
+  w.stop();
+  assert.equal(f.cleaned.count, 1);
+  assert.deepEqual(w.lines, before);
+  assert.equal(f.ended(), undefined);
 });
