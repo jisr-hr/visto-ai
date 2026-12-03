@@ -91,3 +91,97 @@ test('many stars against a long segment finish quickly', () => {
 test('a repository file cannot set approval', () => {
   assert.deepEqual(parseRepoFile('score:\n  autoApprove: shadow\n'), { patterns: [], invalid: 'unknown_key' });
 });
+
+const fileOf41 = [
+  'human_review:',
+  '  - db/migrate/',
+  'rules:',
+  "  - Every new API endpoint checks the caller's tenant before it reads data.",
+  '  - rule: "A migration that drops a column ships after a release that stops reading it."',
+  '    paths: [db/migrate/]',
+  '    severity: major',
+  '',
+].join('\n');
+const rulesFile = (...entries: string[]) => `rules:\n${entries.map((e) => `  - ${e}\n`).join('')}`;
+const badRules = { patterns: [], invalid: 'bad_rules' };
+
+test('rules are read as sentences or mappings, with ids by their place', () => {
+  assert.deepEqual(parseRepoFile(fileOf41), {
+    patterns: ['db/migrate'],
+    invalid: null,
+    rules: [
+      { id: 'R1', text: "Every new API endpoint checks the caller's tenant before it reads data.", paths: null, severity: 'minor' },
+      { id: 'R2', text: 'A migration that drops a column ships after a release that stops reading it.', paths: ['db/migrate'], severity: 'major' },
+    ],
+  });
+  const scoped = parseRepoFile('rules:\n  - rule: Keep the Dockerfile small and pinned.\n    paths: ["*.sql", /Dockerfile]\n');
+  assert.deepEqual(scoped.rules?.[0]?.paths, ['**/*.sql', 'Dockerfile']);
+  assert.equal(parseRepoFile('rules:\n  - "   Spaces around a sentence go.   "\n').rules?.[0]?.text, 'Spaces around a sentence go.');
+});
+test('no rules, null rules and an empty list hold no rules key', () => {
+  assert.deepEqual(parseRepoFile('rules:\n'), { patterns: [], invalid: null });
+  assert.deepEqual(parseRepoFile('rules: []\n'), { patterns: [], invalid: null });
+  assert.deepEqual(parseRepoFile('human_review: [a]\nrules: []\n'), { patterns: ['**/a'], invalid: null });
+});
+test('every bad value of rules makes the file unusable as bad_rules', () => {
+  const sentence = 'Every endpoint checks the tenant.';
+  const bad: string[] = [
+    'rules: text\n',
+    `rules:\n${Array.from({ length: 31 }, () => `  - ${sentence}\n`).join('')}`,
+    'rules: [1]\n',
+    'rules: [[a, b]]\n',
+    rulesFile('x'.repeat(9)),
+    rulesFile('x'.repeat(501)),
+    rulesFile('|-\n    first line is here\n    second line is here'),
+    'rules:\n  - "a hidden\\u200bcharacter here"\n',
+    'rules:\n  - "a joiner\\u034fcharacter here"\n',
+    rulesFile(`rule: ${sentence}\n    scope: all`),
+    rulesFile('paths: [a]'),
+    rulesFile('rule: 5'),
+    rulesFile(`rule: ${sentence}\n    paths: []`),
+    rulesFile(`rule: ${sentence}\n    paths: [${Array.from({ length: 21 }, (_, i) => `p${i}`).join(', ')}]`),
+    rulesFile(`rule: ${sentence}\n    paths: ['!x']`),
+    rulesFile(`rule: ${sentence}\n    paths: ['a\`b']`),
+    rulesFile(`rule: ${sentence}\n    paths: ["a\\u200bb"]`),
+    rulesFile(`rule: ${sentence}\n    paths: ["a\\nb"]`),
+    rulesFile(`rule: ${sentence}\n    paths: db/`),
+    rulesFile(`rule: ${sentence}\n    paths: null`),
+    rulesFile(`rule: ${sentence}\n    severity: nit`),
+    rulesFile(`rule: ${sentence}\n    severity: Major`),
+    rulesFile(`rule: ${sentence}\n    severity: null`),
+  ];
+  for (const text of bad) assert.deepEqual(parseRepoFile(text), badRules, text);
+});
+test('exactly 30 rules, sentences of 10 and 500 characters and 20 patterns are accepted', () => {
+  const thirty = parseRepoFile(`rules:\n${Array.from({ length: 30 }, (_, i) => `  - Rule number ${i} is here.\n`).join('')}`);
+  assert.equal(thirty.rules?.length, 30);
+  assert.equal(thirty.rules?.[29]?.id, 'R30');
+  assert.equal(parseRepoFile(rulesFile('x'.repeat(10))).invalid, null);
+  assert.equal(parseRepoFile(rulesFile('x'.repeat(500))).invalid, null);
+  const patterns = Array.from({ length: 20 }, (_, i) => `p${i}`);
+  const twenty = parseRepoFile(rulesFile(`rule: Twenty patterns are fine.\n    paths: [${patterns.join(', ')}]`));
+  assert.equal(twenty.rules?.[0]?.paths?.length, 20);
+});
+test('a bad human_review is named before bad rules', () => {
+  assert.deepEqual(parseRepoFile('human_review: db/\nrules: text\n'), { patterns: [], invalid: 'bad_patterns' });
+});
+test('a sentence with ": " left unquoted is a mapping, and the file is refused', () => {
+  assert.deepEqual(parseRepoFile('rules:\n  - Note: every endpoint checks the tenant.\n'), badRules);
+  const quoted = parseRepoFile('rules:\n  - "Note: every endpoint checks the tenant."\n');
+  assert.equal(quoted.rules?.length, 1);
+  assert.equal(quoted.rules?.[0]?.text, 'Note: every endpoint checks the tenant.');
+});
+test('unknown_key is a key other than human_review and rules', () => {
+  assert.equal(parseRepoFile('rules: [Every endpoint checks the tenant.]\n').invalid, null);
+  assert.equal(parseRepoFile('instructionFiles: [AGENTS.md]\n').invalid, 'unknown_key');
+  assert.equal(parseRepoFile('score: { autoApprove: true }\n').invalid, 'unknown_key');
+  assert.deepEqual(parseRepoFile('rules:\n  - rule: Every endpoint checks the tenant.\n    autoApprove: true\n'), badRules);
+});
+test('rules change no floor', () => {
+  const withRules = parseRepoFile(fileOf41);
+  const alone = parseRepoFile('human_review:\n  - db/migrate/\n');
+  for (const path of ['db/migrate/1.rb', 'lib/x.rb', '.github/workflows/ci.yml']) {
+    const file = { path, previousPath: null };
+    assert.equal(floorFor(file, withRules), floorFor(file, alone), path);
+  }
+});
