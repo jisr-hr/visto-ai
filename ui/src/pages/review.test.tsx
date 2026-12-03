@@ -704,6 +704,31 @@ test('a review decided in shadow says what it would have done, in the banner and
   cleanup();
 });
 
+test('the "This review" line of the Approval record wraps a long shadow chip instead of overflowing the card', async () => {
+  const record = (): HTMLElement => screen.getByText('Approval record').closest('section') ?? document.body;
+  const unmounts: Array<() => void> = [];
+  for (const approval of [
+    { decision: 'would_not_approve', code: 'finding_without_thread', text: null },
+    { decision: 'would_approve', code: 'approved', text: null },
+  ] as const) {
+    const view = open(fakeApi(withApproval(approval)).api);
+    await screen.findByRole('region', { name: 'Approval' });
+    const chip = within(record()).getByText(/^Shadow: would/);
+    const row = chip.parentElement!;
+    expect(row).toHaveClass('flex', 'flex-wrap', 'gap-y-1');
+    expect(within(row).getByText('This review')).toHaveClass('whitespace-nowrap');
+    expect(chip).toHaveClass('max-w-full', 'whitespace-normal');
+    unmounts.push(view.unmount);
+    view.unmount();
+  }
+  expect(unmounts).toHaveLength(2);
+  const view = open(fakeApi(withApproval({ decision: 'approved', code: 'approved', text: null })).api);
+  await screen.findByRole('region', { name: 'Approval' });
+  const real = within(record()).getAllByText('approved').find((e) => e.getAttribute('data-slot') === 'badge')!;
+  expect(real).not.toHaveClass('whitespace-normal');
+  view.unmount();
+});
+
 const HEAD2 = '9a1e5c07b3d2';
 test("the approval record shows this review's code and each approval up to it with its withdrawal", async () => {
   const failedEntry = { run: 8990, ordinal: 2, head: HEAD2, state: 'withdrawal_failed' as const, code: 'github_403', retryAt: at(52), stoodAtMerge: false };

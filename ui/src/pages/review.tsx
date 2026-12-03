@@ -680,6 +680,9 @@ function UsageCard({ review }: { review: OneReview }): ReactElement {
   );
 }
 
+// A chip that may break between words, so a long code never pushes it past its card.
+const WRAPS = 'max-w-full whitespace-normal';
+
 function decisionBadge(review: OneReview): ReactElement {
   const { decision, code } = review.approval;
   switch (decision) {
@@ -688,9 +691,9 @@ function decisionBadge(review: OneReview): ReactElement {
     case 'not_approved':
       return <Badge tone={code === 'audit_sample' ? 'accent' : 'warn'}>{code ?? 'not_approved'}</Badge>;
     case 'would_approve':
-      return <Badge tone="info">Shadow: would approve</Badge>;
+      return <Badge tone="info" className={WRAPS}>Shadow: would approve</Badge>;
     case 'would_not_approve':
-      return <Badge tone="muted">{`Shadow: would not approve (${code ?? 'unknown'})`}</Badge>;
+      return <Badge tone="muted" className={WRAPS}>{`Shadow: would not approve (${code ?? 'unknown'})`}</Badge>;
     case 'dry_run':
       return <Badge tone="muted">Not decided in dry run</Badge>;
     case 'not_posted':
@@ -742,8 +745,8 @@ function ApprovalRecordCard({ review }: { review: OneReview }): ReactElement {
   return (
     <SideCard title="Approval record" gap="gap-3">
       <div className={ROWS}>
-        <div className={ROW}>
-          <span>This review</span>
+        <div className={`${ROW} flex-wrap gap-y-1`}>
+          <span className="whitespace-nowrap">This review</span>
           {decisionBadge(review)}
         </div>
         {review.approvals.map((entry, i) => (

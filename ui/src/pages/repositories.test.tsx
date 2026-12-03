@@ -374,6 +374,56 @@ test('with approval on the card says Approved, Audit sample and Reverted', async
   expect(within(box).getByText(/each by its first approval/)).toBeInTheDocument();
 });
 
+test('the card reads right for a count of one, in shadow and with approval on', async () => {
+  const on: ApprovalShort = { mode: 'on', threads: 'strict', auditShare: 5 };
+  const one = open(fakeApi({
+    repositories: () => Promise.resolve(LIST),
+    quality: () => Promise.resolve(withCard({ decided: 2, approved: 1, otherMode: 1, merged: 1, steppedIn: 0, commented: 1 })),
+  }).api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  let box = approvalCard();
+  expect(within(box).getByText('Why the other 1 would not be approved')).toBeInTheDocument();
+  expect(within(box).getByText('of 2 pull requests reviewed and closed, 50%')).toBeInTheDocument();
+  expect(within(box).getByText('1 more pull request of this window was decided with approval on, and is not counted here.')).toBeInTheDocument();
+  expect(within(box).getByText(/On 1 more a person commented and nothing changed\./)).toBeInTheDocument();
+  one.unmount();
+
+  const single = open(fakeApi({
+    repositories: () => Promise.resolve(LIST),
+    quality: () => Promise.resolve(withCard({ decided: 1, approved: 0, otherMode: 1, merged: 0, steppedIn: 0, commented: 0, neither: 0 })),
+  }).api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  box = approvalCard();
+  expect(within(box).getByText('of 1 pull request reviewed and closed, 0%')).toBeInTheDocument();
+  single.unmount();
+
+  const onView = open(fakeApi({
+    repositories: () => Promise.resolve(LIST),
+    quality: () => Promise.resolve(withCard({ shown: 'on', audit: null, otherMode: 1, rule: null, decided: 2, approved: 1, merged: 1, reverted: 0 }, on)),
+  }).api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  box = approvalCard();
+  expect(within(box).getByText('Why the other 1 was not approved')).toBeInTheDocument();
+  expect(within(box).getByText('1 more pull request of this window was decided in shadow, and is not counted here.')).toBeInTheDocument();
+  onView.unmount();
+});
+
+test('the card draws a divider between its three numbers and between its two lists, wherever they sit side by side or stacked', async () => {
+  const { api } = fakeApi({ repositories: () => Promise.resolve(LIST), quality: () => Promise.resolve(withCard()) });
+  open(api);
+  await screen.findByRole('heading', { level: 2, name: 'Automatic approval' });
+  const box = approvalCard();
+  // The columns sit on the border colour with a one pixel gap, so the gap shows as a vertical line beside each other and a horizontal one stacked.
+  const stats = within(box).getByText('Would have approved').parentElement!.parentElement!;
+  expect(stats.children).toHaveLength(3);
+  expect(classes(stats)).toEqual(expect.arrayContaining(['flex', 'flex-wrap', 'gap-px', 'bg-border']));
+  for (const stat of stats.children) expect(classes(stat)).toContain('bg-card');
+  const lists = within(box).getByText('Would-be approvals that needed a person').parentElement!.parentElement!;
+  expect(lists.children).toHaveLength(2);
+  expect(classes(lists)).toEqual(expect.arrayContaining(['flex', 'flex-wrap', 'gap-px', 'bg-border']));
+  for (const list of lists.children) expect(classes(list)).toContain('bg-card');
+});
+
 test('an audit that needed a person says how many, and an empty list says None in this window', async () => {
   const on: ApprovalShort = { mode: 'on', threads: 'strict', auditShare: 5 };
   const { api } = fakeApi({

@@ -40,7 +40,8 @@ const SUMMARY = 'flex flex-col gap-2 p-[18px]';
 const LABEL = 'text-[13px] font-medium text-muted';
 const BIG = 'text-[30px] font-semibold leading-[1.1] tracking-[-0.02em]';
 const LINE = 'text-[13px] text-muted';
-const HALF = 'flex min-w-0 grow basis-[360px] flex-col gap-3 px-5 py-[18px]';
+const HALF = 'flex min-w-0 grow basis-[360px] flex-col gap-3 bg-card px-5 py-[18px]';
+const COLUMNS = 'flex flex-wrap gap-px border-t border-border bg-border';
 const TAB = '-mb-px min-h-11 cursor-pointer border-0 border-b-2 border-transparent bg-transparent px-3.5 py-2.5 text-sm font-medium text-muted';
 
 function Muted({ children }: { children: ReactNode }) {
@@ -287,7 +288,7 @@ function ExportButton({ repository, window, now }: { repository: string; window:
 
 function Stat({ label, big, children }: { label: string; big: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 grow basis-[200px] flex-col gap-1.5 px-5 pb-[18px] pt-4">
+    <div className="flex min-w-0 grow basis-[200px] flex-col gap-1.5 bg-card px-5 pb-[18px] pt-4">
       <span className={LABEL}>{label}</span>
       <span className={BIG}>{big}</span>
       <span className={LINE}>{children}</span>
@@ -371,6 +372,7 @@ function ApprovalSection({ card, short, repository, window, now }: { card: Appro
   const on = card.shown === 'on';
   const badge = short.mode === 'shadow' ? { tone: 'info' as const, text: 'Shadow' } : short.mode === 'off' ? { tone: 'muted' as const, text: 'Off' } : approvalWords(short);
   const { audit } = card;
+  const other = card.decided - card.approved;
   return (
     <section data-slot="card" aria-labelledby="rp-approval" className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3.5 pt-[18px]">
@@ -386,10 +388,10 @@ function ApprovalSection({ card, short, repository, window, now }: { card: Appro
           {me.role === 'admin' ? <ExportButton key={`${repository} ${window}`} repository={repository} window={window} now={now} /> : null}
         </div>
       </div>
-      <div className="flex flex-wrap border-t border-border">
+      <div className={COLUMNS}>
         {on ? (
           <>
-            <Stat label="Approved" big={card.approved}>{`of ${card.decided} pull requests reviewed and closed, ${share(card.approved, card.decided)}`}</Stat>
+            <Stat label="Approved" big={card.approved}>{`of ${plural(card.decided, 'pull request', 'pull requests')} reviewed and closed, ${share(card.approved, card.decided)}`}</Stat>
             <Stat label="Audit sample" big={audit?.drawn ?? 0}>
               {`drawn for a person out of ${audit?.of ?? 0} it would approve. ${audit !== null && audit.needed > 0 ? `${audit.needed} needed one.` : 'None needed one.'}`}
             </Stat>
@@ -399,7 +401,7 @@ function ApprovalSection({ card, short, repository, window, now }: { card: Appro
           </>
         ) : (
           <>
-            <Stat label="Would have approved" big={card.approved}>{`of ${card.decided} pull requests reviewed and closed, ${share(card.approved, card.decided)}`}</Stat>
+            <Stat label="Would have approved" big={card.approved}>{`of ${plural(card.decided, 'pull request', 'pull requests')} reviewed and closed, ${share(card.approved, card.decided)}`}</Stat>
             <Stat label="A person stepped in" big={card.steppedIn}>
               {`of the ${card.approved}, ${share(card.steppedIn, card.approved)}. They commented and the lines changed afterwards, or asked for changes. On ${card.commented} more a person commented and nothing changed.`}
             </Stat>
@@ -422,13 +424,15 @@ function ApprovalSection({ card, short, repository, window, now }: { card: Appro
           <ApprovalNotice rule={card.rule} />
         </div>
       )}
-      <div className="flex flex-wrap border-t border-border">
-        <Reasons card={card} title={on ? `Why the other ${card.decided - card.approved} were not approved` : `Why the other ${card.decided - card.approved} would not be approved`} />
+      <div className={COLUMNS}>
+        <Reasons card={card} title={`Why the other ${other} ${on ? (other === 1 ? 'was' : 'were') + ' not approved' : 'would not be approved'}`} />
         <Needed card={card} title={on ? 'Approved pull requests that needed a person' : 'Would-be approvals that needed a person'} />
       </div>
       {card.otherMode > 0 ? (
         <p className="m-0 border-t border-border px-5 py-3 text-[13px] text-muted">
-          {`${card.otherMode} more pull requests of this window were decided ${on ? 'in shadow' : 'with approval on'}, and are not counted here.`}
+          {card.otherMode === 1
+            ? `1 more pull request of this window was decided ${on ? 'in shadow' : 'with approval on'}, and is not counted here.`
+            : `${card.otherMode} more pull requests of this window were decided ${on ? 'in shadow' : 'with approval on'}, and are not counted here.`}
         </p>
       ) : null}
       <p className="m-0 border-t border-border px-5 pb-3.5 pt-3 text-[13px] text-muted">
