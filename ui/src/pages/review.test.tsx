@@ -659,6 +659,47 @@ test('usage shows the models, the calls, the tokens with their thousands and the
   expect(fact('Usage', 'Model')).toHaveTextContent('None');
 });
 
+test('a review decided in shadow says what it would have done, in the banner and in the Approval record', async () => {
+  const record = (): HTMLElement => screen.getByText('Approval record').closest('section') ?? document.body;
+  let cleanup = (): void => {};
+  const check = async (approval: OneReview['approval'], title: string): Promise<HTMLElement> => {
+    cleanup();
+    const view = open(fakeApi(withApproval(approval)).api);
+    const element = await screen.findByRole('region', { name: 'Approval' });
+    within(element).getByText(title);
+    cleanup = view.unmount;
+    expect(document.body).not.toHaveTextContent('Approved automatically');
+    expect(document.body).not.toHaveTextContent('No approval decided');
+    return element;
+  };
+
+  let element = await check({ decision: 'would_approve', code: 'approved', text: null }, 'Would have approved');
+  expect(element).toHaveClass('border-info', 'bg-info-bg');
+  expect(element).toHaveTextContent(
+    'Would have approved' + 'Automatic approval is in shadow mode on acme/shop, so this review was posted as a comment. Every condition for an approval held.',
+  );
+  expect(within(record()).getByText('Shadow: would approve')).toHaveClass('bg-info-bg', 'text-info');
+
+  element = await check({ decision: 'would_not_approve', code: 'needs_human', text: null }, 'Would not have approved');
+  expect(element).toHaveClass('border-border', 'bg-card');
+  expect(element).toHaveTextContent(
+    'Would not have approved' + 'Decided as needs_human. Automatic approval is in shadow mode on acme/shop, so the review was posted as a comment either way.',
+  );
+  expect(within(element).getByText('needs_human')).toHaveClass('font-mono');
+  expect(within(record()).getByText('Shadow: would not approve (needs_human)')).toHaveClass('bg-subtle', 'text-muted');
+
+  element = await check(
+    { decision: 'would_not_approve', code: 'threads_unreadable', text: 'the review threads of this pull request could not be read (`github_502`).' },
+    'Would not have approved',
+  );
+  expect(element).toHaveTextContent(
+    'Decided as threads_unreadable: the review threads of this pull request could not be read (github_502). Automatic approval is in shadow mode on acme/shop',
+  );
+  expect(within(element).getByText('github_502')).toHaveClass('font-mono');
+  expect(element.textContent).not.toContain('`');
+  cleanup();
+});
+
 const HEAD2 = '9a1e5c07b3d2';
 test("the approval record shows this review's code and each approval up to it with its withdrawal", async () => {
   const failedEntry = { run: 8990, ordinal: 2, head: HEAD2, state: 'withdrawal_failed' as const, code: 'github_403', retryAt: at(52), stoodAtMerge: false };

@@ -57,11 +57,12 @@ export function ReviewNotFound(): ReactElement {
 }
 
 interface Tone { border: string; icon: string }
-const TONES: Readonly<Record<'ok' | 'warn' | 'bad' | 'muted', Tone>> = {
+const TONES: Readonly<Record<'ok' | 'warn' | 'bad' | 'muted' | 'info', Tone>> = {
   warn: { border: 'border-warn bg-warn-bg', icon: 'text-warn' },
   ok: { border: 'border-ok bg-ok-bg', icon: 'text-ok' },
   bad: { border: 'border-bad bg-bad-bg', icon: 'text-bad' },
   muted: { border: 'border-border bg-card', icon: 'text-muted' },
+  info: { border: 'border-info bg-info-bg', icon: 'text-info' },
 };
 
 /** Text with each backtick span in the code face. */
@@ -143,6 +144,25 @@ function bannerOf(review: OneReview): Banner {
         tone: 'warn',
         title: 'Not approved automatically',
         body: text === null ? <>{'Decided as '}{code === null ? null : mono(code)}{'.'}</> : <Spans text={sentence(text)} />,
+      };
+    case 'would_approve':
+      return {
+        tone: 'info',
+        title: 'Would have approved',
+        body: `Automatic approval is in shadow mode on ${review.pullRequest.repository}, so this review was posted as a comment. Every condition for an approval held.`,
+      };
+    case 'would_not_approve':
+      return {
+        tone: 'muted',
+        title: 'Would not have approved',
+        body: (
+          <>
+            {'Decided as '}
+            {code === null ? null : mono(code)}
+            {text === null ? '.' : <>{': '}<Spans text={text} /></>}
+            {` Automatic approval is in shadow mode on ${review.pullRequest.repository}, so the review was posted as a comment either way.`}
+          </>
+        ),
       };
     case 'not_decided':
       return {
@@ -667,6 +687,10 @@ function decisionBadge(review: OneReview): ReactElement {
       return <Badge tone="ok">{code ?? 'approved'}</Badge>;
     case 'not_approved':
       return <Badge tone={code === 'audit_sample' ? 'accent' : 'warn'}>{code ?? 'not_approved'}</Badge>;
+    case 'would_approve':
+      return <Badge tone="info">Shadow: would approve</Badge>;
+    case 'would_not_approve':
+      return <Badge tone="muted">{`Shadow: would not approve (${code ?? 'unknown'})`}</Badge>;
     case 'dry_run':
       return <Badge tone="muted">Not decided in dry run</Badge>;
     case 'not_posted':
