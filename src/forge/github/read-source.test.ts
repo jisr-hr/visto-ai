@@ -360,6 +360,13 @@ test('a default branch entry is a directory\'s file names in one read, from the 
   assert.equal(calls[0]!.headers.accept, 'application/vnd.github.raw+json');
 });
 
+test('a listed file whose size is over 2,000,000 bytes is left out of a directory\'s files', async () => {
+  const sized = (name: string, size: unknown): Record<string, unknown> => ({ ...dirEntry(name, 'file'), size });
+  const listing = [sized('huge.md', 2_000_001), sized('edge.md', 2_000_000), sized('odd.md', '9000000'), sized('small.md', 0)];
+  queue(new Response(JSON.stringify(listing), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }));
+  assert.deepEqual(await source().getDefaultBranchEntry!(pr, '.cursor/rules'), { kind: 'directory', files: ['edge.md', 'odd.md', 'small.md'] });
+});
+
 test('a default branch entry under another content type is a file\'s text, cut as the team file is', async () => {
   queue(new Response('Run the tests.', { status: 200, headers: { 'content-type': 'application/vnd.github.raw+json; charset=utf-8' } }));
   assert.deepEqual(await source().getDefaultBranchEntry!(pr, 'AGENTS.md'), { kind: 'file', text: 'Run the tests.' });

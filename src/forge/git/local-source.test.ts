@@ -224,3 +224,20 @@ test('a default branch entry is a blob\'s text, a tree\'s files that are not lin
     await assert.rejects(source.getDefaultBranchFile(pr, '.cursor/rules'), /^LocalGitError: team_file_unreadable$/);
   });
 });
+
+test('a default branch entry that is itself a link is absent, and the file reader still reads the link as before', async () => {
+  await withRepo((r) => {
+    r.write('AGENTS.md', 'Run the tests.\n');
+    r.write('.cursor/rules/forms.mdc', 'Forms.\n');
+    symlinkSync('AGENTS.md', join(r.dir, 'CLAUDE.md'));
+    mkdirSync(join(r.dir, '.claude'));
+    symlinkSync('../.cursor/rules', join(r.dir, '.claude/rules'));
+  }, (r) => { r.write('README', 'x\n'); }, async (r, baseId, headId) => {
+    const source = createLocalSource(createGit(r.dir, r.env), baseId);
+    const pr = prOf(baseId, headId);
+    assert.equal(await source.getDefaultBranchEntry!(pr, 'CLAUDE.md'), null);
+    assert.equal(await source.getDefaultBranchEntry!(pr, '.claude/rules'), null);
+    assert.deepEqual(await source.getDefaultBranchEntry!(pr, '.cursor/rules'), { kind: 'directory', files: ['forms.mdc'] });
+    assert.equal(await source.getDefaultBranchFile(pr, 'CLAUDE.md'), 'AGENTS.md');
+  });
+});

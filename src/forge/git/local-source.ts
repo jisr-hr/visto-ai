@@ -76,7 +76,7 @@ function checkPath(path: string): void {
   if (path.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) throw new LocalGitError('bad_path');
 }
 
-interface Entry { type: string; oid: string; size: number | null }
+interface Entry { mode: string; type: string; oid: string; size: number | null }
 
 /** A local branch's files and contents. `teamCommit`: the `--base` tip, where the team file is read. */
 export function createLocalSource(git: Git, teamCommit: string): Source {
@@ -84,8 +84,8 @@ export function createLocalSource(git: Git, teamCommit: string): Source {
     checkPath(path);
     const { stdout } = await git(['ls-tree', '-l', '-z', '--full-tree', commit, '--', path]);
     for (const record of stdout.toString('utf8').split('\0')) {
-      const m = /^[0-7]+ ([a-z]+) ([0-9a-f]+) +(-|[0-9]+)\t([^]*)$/.exec(record);
-      if (m !== null && m[4] === path) return { type: m[1]!, oid: m[2]!, size: m[3] === '-' ? null : Number(m[3]) };
+      const m = /^([0-7]+) ([a-z]+) ([0-9a-f]+) +(-|[0-9]+)\t([^]*)$/.exec(record);
+      if (m !== null && m[5] === path) return { mode: m[1]!, type: m[2]!, oid: m[3]!, size: m[4] === '-' ? null : Number(m[4]) };
     }
     return null;
   }
@@ -147,10 +147,11 @@ export function createLocalSource(git: Git, teamCommit: string): Source {
       return cutText(new TextDecoder().decode(await blob(entry.oid)), MAX_CONTENT_CHARS);
     },
 
-    // A blob is a file, read as the team file is; a tree is a directory whose files are its direct blobs that are not links.
+    // A blob is a file, read as the team file is; a tree is a directory whose files are its direct blobs that are not links. A path
+    // that is itself a link is absent: its blob is the target's name, not a file's text.
     async getDefaultBranchEntry(_pr, path) {
       const entry = await entryAt(teamCommit, path);
-      if (entry === null) return null;
+      if (entry === null || entry.mode === '120000') return null;
       if (entry.type === 'tree') {
         const { stdout } = await git(['ls-tree', '-z', entry.oid]);
         const files: string[] = [];
