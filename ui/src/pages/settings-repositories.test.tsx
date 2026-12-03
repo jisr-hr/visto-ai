@@ -464,9 +464,9 @@ test('instruction files are a list after A new commit is reviewed, None when emp
   expect(commit.nextElementSibling).toBe(row);
   for (const path of FIVE) expect(within(row).getByText(path)).toBeInTheDocument();
   expect(row).toHaveTextContent(
-    "Read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. Up to 8,000 characters of each and 16,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none.",
+    "Files and folders read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. A folder gives the .md and .mdc files directly inside it. A file whose header names paths is shown only when the change touches them. Up to 16,000 characters of each file and 24,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none.",
   );
-  await user.click(within(row).getByRole('button', { name: 'Add a file' }));
+  await user.click(within(row).getByRole('button', { name: 'Add a file or folder' }));
   await user.keyboard('docs/AGENTS.md{Enter}');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(sent()[0]![2]).toEqual({ version: 14, changes: [{ scope: 'defaults', path: 'instructionFiles', value: [...FIVE, 'docs/AGENTS.md'] }] });
@@ -477,7 +477,7 @@ test('an empty list of instruction files shows None, and a refused save shows th
   await open(viewOf({ defaults: { instructionFiles: written([]) } }), { saveSettings: () => Promise.resolve({ kind: 'invalid', issues }) });
   expect(within(rowOf('Instruction files')).getByText('None')).toBeInTheDocument();
   const user = userEvent.setup();
-  await user.click(within(rowOf('Instruction files')).getByRole('button', { name: 'Add a file' }));
+  await user.click(within(rowOf('Instruction files')).getByRole('button', { name: 'Add a file or folder' }));
   await user.keyboard('AGENTS.md{Enter}');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByText('must not repeat an entry')).toBeInTheDocument();

@@ -128,9 +128,9 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
           path="instructionFiles"
           id="r-instructions"
           label={LABELS.instructionFiles!}
-          help="Read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. Up to 8,000 characters of each and 16,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none."
+          help="Files and folders read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. A folder gives the .md and .mdc files directly inside it. A file whose header names paths is shown only when the change touches them. Up to 16,000 characters of each file and 24,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none."
         >
-          <List form={form} scope={scope} path="instructionFiles" label="Instruction files" add="Add a file" empty="None" />
+          <List form={form} scope={scope} path="instructionFiles" label="Instruction files" add="Add a file or folder" empty="None" />
         </Row>
       </div>
 

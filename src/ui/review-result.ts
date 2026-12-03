@@ -190,7 +190,7 @@ export function dependenciesOf(result: unknown): ReviewDependency[] {
     out.push(shownOf({ kind: 'rules', name: null, status: rulesStatus, code: codeOf(rulesStatus, field(rules, 'code')), count: count(field(rules, 'written')) }, field(rules, 'shown')));
   }
   const files = field(dependencies, 'instructions');
-  for (const file of (Array.isArray(files) ? files : []).slice(0, 10)) {
+  for (const file of (Array.isArray(files) ? files : []).slice(0, 40)) {
     const path = field(file, 'path');
     const status = statusOf(field(file, 'status'), ['ok', 'empty', 'skipped', 'error']);
     if (typeof path !== 'string' || path.length < 1 || path.length > 200 || inlineText(path) !== path || status === null) continue;
