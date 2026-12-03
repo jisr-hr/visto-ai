@@ -2769,6 +2769,49 @@ test('with approval off the job records, posts and logs what it did', async () =
   assert.deepEqual(await runOf(10, { ...SETTINGS, approval: { mode: 'off', threads: 'strict', auditShare: 0 } }, true), bare);
 });
 
+test('the review line counts the rules and the instruction files', async () => {
+  const dependencies = {
+    model: 'ok', rules: { status: 'ok', code: 'ok', shown: 2, written: 5 },
+    instructions: [
+      { path: 'AGENTS.md', status: 'ok', code: 'ok', chars: 120, shown: 120 },
+      { path: 'docs/team-notes.md', status: 'error', code: 'github_502', chars: 0, shown: 0 },
+      { path: 'REVIEW.md', status: 'skipped', code: 'no_room', chars: 40, shown: 0 },
+    ],
+  } as unknown as ReviewResult['dependencies'];
+  const h = await live({ pullRequest: 61, live: LIVE_OK, result: approvable({ dependencies }) });
+  await runReviewJob(h.job, h.deps);
+  const line = reviewLine(h);
+  assert.deepEqual([line.rules, line.instructions], [{ shown: 2, written: 5 }, { read: 3, shown: 1, failed: 1 }]);
+  const keys = Object.keys(line);
+  assert.deepEqual(keys.slice(keys.indexOf('extensions')), ['extensions', 'rules', 'instructions']);
+  assert.equal(JSON.stringify(line).includes('AGENTS.md'), false);
+  assert.equal(JSON.stringify(line).includes('team-notes'), false);
+  // a review an earlier start recorded: its line carries what it stored
+  await recorded({ ref: { ...REF, number: 62 }, result: approvable({ dependencies }) });
+  const resumed = await live({ pullRequest: 62 });
+  await runReviewJob(resumed.job, resumed.deps);
+  assert.deepEqual([reviewLine(resumed).rules, reviewLine(resumed).instructions], [line.rules, line.instructions]);
+});
+
+test('a result with neither key gives the review line it gave before', async () => {
+  const plain = await live({ pullRequest: 63, live: LIVE_OK, result: approvable() });
+  await runReviewJob(plain.job, plain.deps);
+  const before = Object.keys(reviewLine(plain));
+  assert.equal(before.includes('rules') || before.includes('instructions'), false);
+  const damaged: unknown[] = [
+    { rules: 'x' }, { rules: { status: 'ok', shown: -1 } }, { rules: { status: 'ok', code: 'ok', shown: 1.5, written: 2 } }, { rules: { status: 'fine', code: 'ok', shown: 1, written: 1 } },
+    { instructions: {} }, { instructions: 'x' }, { instructions: null },
+  ];
+  let number = 64;
+  for (const extra of damaged) {
+    const dependencies = { model: 'ok', ...(extra as object) } as unknown as ReviewResult['dependencies'];
+    const h = await live({ pullRequest: number, live: LIVE_OK, result: approvable({ dependencies }) });
+    await runReviewJob(h.job, h.deps);
+    assert.deepEqual(Object.keys(reviewLine(h)), before, JSON.stringify(extra));
+    number += 1;
+  }
+});
+
 test("the rule is read with the gate's check where the gate enforces on the base branch, and without it where it does not", async () => {
   const cases = [['enforce', 41, [['staleApprovals', 'main', 'AI Review']]], ['shadow', 42, [['staleApprovals', 'main']]]] as const;
   for (const [mode, number, expected] of cases) {

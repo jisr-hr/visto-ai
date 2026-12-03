@@ -226,6 +226,44 @@ function memoryOf(result: unknown): { status: MemoryState; code: string; lines: 
   return lessons === undefined ? { status, code, lines } : { status, code, lines, lessons };
 }
 
+/** The dependencies of an engine result, or of a stored one, when they are an object; else undefined. */
+function dependenciesOf(result: unknown): Record<string, unknown> | undefined {
+  const dependencies = (result as { dependencies?: unknown } | null | undefined)?.dependencies;
+  return typeof dependencies === 'object' && dependencies !== null && !Array.isArray(dependencies) ? dependencies as Record<string, unknown> : undefined;
+}
+
+const isWhole = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+
+/** How many rules were shown and how many the team wrote, in an engine result or a stored one; null when `dependencies.rules` has no known status or no whole counts from 0. */
+function rulesOf(result: unknown): { shown: number; written: number } | null {
+  const entry = dependenciesOf(result)?.rules;
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null;
+  const { status, shown, written } = entry as { status?: unknown; shown?: unknown; written?: unknown };
+  if (!isMemoryState(status) || status === 'error') return null;
+  if (!isWhole(shown) || !isWhole(written)) return null;
+  return { shown, written };
+}
+
+/**
+ * How the instruction files did, in an engine result or a stored one: the entries with a known status counted as read, those ok as shown
+ * and those error as failed; null when `dependencies.instructions` is not an array. No path is carried.
+ */
+function instructionsOf(result: unknown): { read: number; shown: number; failed: number } | null {
+  const entries = dependenciesOf(result)?.instructions;
+  if (!Array.isArray(entries)) return null;
+  let read = 0;
+  let shown = 0;
+  let failed = 0;
+  for (const entry of entries as unknown[]) {
+    const status = typeof entry === 'object' && entry !== null ? (entry as { status?: unknown }).status : undefined;
+    if (!isMemoryState(status)) continue;
+    read += 1;
+    if (status === 'ok') shown += 1;
+    if (status === 'error') failed += 1;
+  }
+  return { read, shown, failed };
+}
+
 /** The findings of an engine result, or of a stored one, counted by severity; 0 each when they cannot be read. */
 function severitiesOf(result: unknown): ReviewNotice['findings'] {
   const counts = { blocker: 0, major: 0, minor: 0 };
@@ -1022,9 +1060,11 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
       }
     }
 
-    // 9. The log. The MCP servers' map and memory's status only when the result has them: with neither the line is what it was.
+    // 9. The log. The MCP servers' map, memory's status and the counts of rules and instruction files only when the result has them: with none the line is what it was.
     const mcp = mcpOf(result ?? resumed?.result);
     const memory = memoryOf(result ?? resumed?.result);
+    const rules = rulesOf(result ?? resumed?.result);
+    const instructions = instructionsOf(result ?? resumed?.result);
     log({
       event: 'review', job: job.id, repo, number: job.ref.number, head: run.headSha, trigger: job.trigger, mode: run.mode, dry_run: deps.dryRun,
       outcome: written ? run.outcome : 'record_failed', failure_stage: run.failureStage, failure_code: run.failureCode,
@@ -1043,6 +1083,8 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
       extensions: extensionsOf(result ?? resumed?.result),
       ...(mcp === null ? {} : { mcp }),
       ...(memory === null ? {} : { memory }),
+      ...(rules === null ? {} : { rules }),
+      ...(instructions === null ? {} : { instructions }),
     });
     // 10. The notice: the last thing the job does, so the line's duration does not count it.
     if (toTell !== null) await tell(toTell.target, live!.info, toTell.reviewId, toTell.body);
