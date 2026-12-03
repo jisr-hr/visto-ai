@@ -15,6 +15,7 @@ export interface RunRow {
   result: unknown;   // without audit, overview, acceptance and providers; null when the stored result is no object
   calls: number; input_tokens: number; output_tokens: number; cached_tokens: number; cost: number;
   started_at: Date; finished_at: Date; published: boolean; published_at: Date | null; approved: boolean; approval_code: string | null;
+  shadow_code: string | null; decided_threshold: number | null; decided_threads: string | null; decided_read: string | null;   // of a shadow decision
   body_tail: string | null;   // the body's last 4,000 characters, read only when approval_code is set
   title: string | null; author: string | null; head_branch: string | null; pr_base_branch: string | null;   // of its pull request
   job_reason: string | null; job_requested_by: string | null;   // of its job; null when it has none or it was deleted
@@ -28,6 +29,7 @@ export async function runOf(db: Db, id: number): Promise<RunRow | null> {
             case when jsonb_typeof(r.result) = 'object' then r.result - 'audit' - 'overview' - 'acceptance' - 'providers' end as result,
             r.calls, r.input_tokens, r.output_tokens, r.cached_tokens, r.cost::float8 as cost,
             r.started_at, r.finished_at, r.published, r.published_at, r.approved, r.approval_code,
+            r.shadow_code, r.decided_threshold::float8 as decided_threshold, r.decided_threads, r.decided_read,
             case when r.approval_code is not null then right(r.body, 4000) end as body_tail,
             p.title, p.author, p.head_branch, p.base_branch as pr_base_branch,
             j.reason as job_reason, j.requested_by as job_requested_by,

@@ -60,7 +60,7 @@ export interface ReviewFinding {
   kind: FindingKind; severity: 'blocker' | 'major' | 'minor'; path: string; side: 'LEFT' | 'RIGHT'; line: number; body: string;
   thread: { state: ThreadState; by: string | null };   // by: who resolved it, for 'resolved' only
 }
-export type ApprovalDecision = 'approved' | 'not_approved' | 'not_decided' | 'dry_run' | 'not_posted' | 'nothing_new' | 'failed';
+export type ApprovalDecision = 'approved' | 'not_approved' | 'would_approve' | 'would_not_approve' | 'not_decided' | 'dry_run' | 'not_posted' | 'nothing_new' | 'failed';
 export type Posting = 'published' | 'not_posted' | 'dry_run' | 'nothing_new' | 'failed';
 export interface GateShown { mode: string; state: string; code: string | null; blocking: number }
 export interface ApprovalEntry {
