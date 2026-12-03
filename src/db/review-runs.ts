@@ -15,6 +15,8 @@ export interface RunRecord {
   result: unknown;                                  // the engine's result
   usage: RunUsage;
   startedAt: string; finishedAt: string;
+  /** The release of the service that made the run; absent is stored as null. */
+  serviceVersion?: string | null;
 }
 export interface StoredRun extends RunRecord {
   id: number;
@@ -33,9 +35,9 @@ export async function recordRun(db: Db, run: RunRecord): Promise<number> {
     `insert into visto_ai.review_runs
        (service, owner, repo, number, job, trigger, mode, dry_run, head_sha, base_sha, base_branch, outcome,
         failure_stage, failure_code, needs_human, highest_score, body, comments, result,
-        calls, input_tokens, output_tokens, cached_tokens, cost, started_at, finished_at)
+        calls, input_tokens, output_tokens, cached_tokens, cost, started_at, finished_at, service_version)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19::jsonb,
-             $20, $21, $22, $23, $24, $25::timestamptz, $26::timestamptz)
+             $20, $21, $22, $23, $24, $25::timestamptz, $26::timestamptz, $27)
      returning id`,
     [
       run.ref.service, storable(run.ref.owner).toLowerCase(), storable(run.ref.repo).toLowerCase(), run.ref.number,
@@ -43,7 +45,7 @@ export async function recordRun(db: Db, run: RunRecord): Promise<number> {
       storableOrNull(run.failureStage), storableOrNull(run.failureCode), run.needsHuman, run.highestScore,
       storable(run.body), storableJson(run.comments), storableJson(run.result),
       count(run.usage.calls), count(run.usage.inputTokens), count(run.usage.outputTokens), count(run.usage.cachedTokens), amount(run.usage.cost),
-      run.startedAt, run.finishedAt,
+      run.startedAt, run.finishedAt, storableOrNull(run.serviceVersion ?? null),
     ]);
   return rows[0]!.id;
 }
@@ -96,16 +98,26 @@ export async function listRuns(db: Db, ref: PullRequestRef): Promise<StoredRun[]
 /**
  * Fills in a run's publication, once. false when the run was already marked. `approved` is stored true only when it is
  * true (the review was posted as an approval); `approvalCode` is the decision it was posted with, null when none was made.
+ * `shadowCode` and `shadowRule` (a would-be decision of shadow mode) are stored only beside no real decision: with `approved`
+ * true or an `approvalCode` they are stored null. `decided` is what the decision was made with; the threshold only when finite.
  */
 export async function markPublished(db: Db, runId: number, p: {
   reviewId: string; publishedAt: string; body: string; inlineDropped: boolean; approved?: boolean; approvalCode?: string | null;
+  shadowCode?: string | null; shadowRule?: string | null; decided?: { threshold: number; threads: string; read: string | null } | null;
 }): Promise<boolean> {
+  const real = p.approved === true || (p.approvalCode ?? null) !== null;
   const rows = await db.query(
     `update visto_ai.review_runs set published = true, review_id = $2, published_at = $3::timestamptz, body = $4, inline_dropped = $5,
-            approved = $6, approval_code = $7
+            approved = $6, approval_code = $7, shadow_code = $8, shadow_rule = $9,
+            decided_threshold = $10, decided_threads = $11, decided_read = $12
      where id = $1 and published = false
      returning id`,
-    [runId, storable(p.reviewId), p.publishedAt, storable(p.body), p.inlineDropped, p.approved === true, storableOrNull(p.approvalCode ?? null)]);
+    [
+      runId, storable(p.reviewId), p.publishedAt, storable(p.body), p.inlineDropped, p.approved === true, storableOrNull(p.approvalCode ?? null),
+      real ? null : storableOrNull(p.shadowCode ?? null), real || (p.shadowCode ?? null) === null ? null : storableOrNull(p.shadowRule ?? null),
+      p.decided && Number.isFinite(p.decided.threshold) ? p.decided.threshold : null,
+      p.decided ? storable(p.decided.threads) : null, p.decided?.read == null ? null : storable(p.decided.read),
+    ]);
   return rows.length === 1;
 }
 

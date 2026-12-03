@@ -363,3 +363,45 @@ test('only the path and the old path of each entry are read, and an entry that i
   assert.deepEqual(revertedFiles(odd), [{ path: 'a.ts', previousPath: null }]);
   await db.close();
 });
+const publication = { reviewId: '501', publishedAt: at(95), body: 'posted', inlineDropped: false };
+const decisionOf = (db: Awaited<ReturnType<typeof testDb>>, id: number): Promise<unknown[]> => db.query(
+  'select approved, approval_code, shadow_code, shadow_rule, decided_threshold, decided_threads, decided_read from visto_ai.review_runs where id = $1', [id]);
+test('a shadow decision is recorded with its publication, beside no approval', async () => {
+  const db = await testDb();
+  const id = await recordRun(db, run());
+  assert.equal(await markPublished(db, id, { ...publication, shadowCode: 'approved', shadowRule: 'off', decided: { threshold: 70, threads: 'strict', read: null } }), true);
+  assert.deepEqual(await decisionOf(db, id), [{
+    approved: false, approval_code: null, shadow_code: 'approved', shadow_rule: 'off', decided_threshold: 70, decided_threads: 'strict', decided_read: null,
+  }]);
+  await db.close();
+});
+test('a real decision keeps its detail and never a shadow code', async () => {
+  const db = await testDb();
+  const id = await recordRun(db, run());
+  assert.equal(await markPublished(db, id, {
+    ...publication, approved: true, approvalCode: 'approved', shadowCode: 'approved', shadowRule: 'off', decided: { threshold: 70, threads: 'strict', read: 'ok' },
+  }), true);
+  assert.deepEqual(await decisionOf(db, id), [{
+    approved: true, approval_code: 'approved', shadow_code: null, shadow_rule: null, decided_threshold: 70, decided_threads: 'strict', decided_read: 'ok',
+  }]);
+  const coded = await recordRun(db, run({ headSha: 'h2' }));
+  await markPublished(db, coded, { ...publication, approvalCode: 'rule_off', shadowCode: 'approved', shadowRule: 'on' });
+  assert.deepEqual(await decisionOf(db, coded), [{
+    approved: false, approval_code: 'rule_off', shadow_code: null, shadow_rule: null, decided_threshold: null, decided_threads: null, decided_read: null,
+  }]);
+  const odd = await recordRun(db, run({ headSha: 'h3' }));
+  await markPublished(db, odd, { ...publication, decided: { threshold: Number.NaN, threads: 'strict', read: null } });
+  assert.deepEqual(await decisionOf(db, odd), [{
+    approved: false, approval_code: null, shadow_code: null, shadow_rule: null, decided_threshold: null, decided_threads: 'strict', decided_read: null,
+  }]);
+  await db.close();
+});
+test('the release that made a run is stored with it', async () => {
+  const db = await testDb();
+  const withVersion = await recordRun(db, run({ serviceVersion: '0.10.0' }));
+  const without = await recordRun(db, run({ headSha: 'h2' }));
+  assert.deepEqual(
+    await db.query('select id, service_version from visto_ai.review_runs order by id'),
+    [{ id: withVersion, service_version: '0.10.0' }, { id: without, service_version: null }]);
+  await db.close();
+});
