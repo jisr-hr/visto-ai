@@ -68,7 +68,7 @@ const changes = (db: Db, number: number, sourceId: string, seconds: number): Pro
   recordActivity(db, { ...inline(number, sourceId, HEAD_A, seconds), kind: 'review', state: 'changes_requested', path: null, side: null, line: null, fileLevel: null });
 
 // -- the harness: a spy on the statements, a clock a hook may move -----------------------------------------------------------
-type Hook = (text: string) => void;
+type Hook = (text: string) => Promise<void> | void;
 interface Harness { deps: ExportDeps; sent: string[]; hook: { before: Hook | null }; move(ms: number): void; stop: { now: boolean } }
 function harness(inner: Db): Harness {
   let now = Date.parse('2026-03-10T00:00:00.000Z');
@@ -78,7 +78,7 @@ function harness(inner: Db): Harness {
   const db: Db = {
     query: async <Row,>(text: string, params?: unknown[]): Promise<Row[]> => {
       sent.push(text);
-      hook.before?.(text);
+      await hook.before?.(text);
       return inner.query<Row>(text, params);
     },
     script: (sql) => inner.script(sql), close: () => inner.close(), transaction: (work) => inner.transaction(work),
@@ -234,9 +234,24 @@ test('a pull request at or past a cut reads not_computed, unless a kept row alre
   await changes(other, 9, '7209', -2 * DAY + 60);
   const asked = (await csvOf(harness(other), null, { comments: 1 })).csv;
   assert.equal(persons(asked, n), 'yes,no');
-  assert.equal(persons(asked, e), 'not_computed,no');
+  // 8 is cut for changes: its comment beside a stepping in not known is not known either.
+  assert.equal(persons(asked, e), 'not_computed,not_computed');
   assert.equal(persons((await csvOf(harness(other))).csv, e), 'yes,no');
   await other.close();
+
+  // The same cut with no comment on 8: no comment is no comment, whoever stepped in.
+  const bare = await testDb();
+  await savePullRequest(bare, facts(8, -DAY - 2));
+  const b8 = await decided(bare, 8, at(-3 * DAY), WOULD);
+  await changes(bare, 8, '7108', -2 * DAY);
+  await savePullRequest(bare, facts(9, -DAY - 1));
+  const b9 = await decided(bare, 9, at(-3 * DAY), WOULD);
+  await changes(bare, 9, '7109', -2 * DAY);
+  await changes(bare, 9, '7209', -2 * DAY + 60);
+  const none = (await csvOf(harness(bare), null, { comments: 1 })).csv;
+  assert.equal(persons(none, b9), 'yes,no');
+  assert.equal(persons(none, b8), 'not_computed,no');
+  await bare.close();
 });
 
 test('a stop of the service ends the export before its next statement', async () => {
@@ -289,6 +304,23 @@ test('nothing personal and no free text leaves', async () => {
   await db.close();
 });
 
+test('dismissed_by is written only as app or git_service, as stored', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts(1, -DAY));
+  const ids: number[] = [];
+  for (const [i, by] of [['1', 'app'], ['2', 'git_service'], ['3', 'alice']] as const) {
+    const id = await decided(db, 1, at(-3 * DAY + Number(i)), { approved: true, approvalCode: 'approved' });
+    await db.query(`update visto_ai.review_runs set dismissed_at = $2::timestamptz, dismissed_by = $3 where id = $1`, [id, at(-2 * DAY), by]);
+    ids.push(id);
+  }
+  const kept = await decided(db, 1, at(-2.9 * DAY), { approved: true, approvalCode: 'approved' });
+  const { csv } = await csvOf(harness(db));
+  assert.deepEqual(ids.map((id) => rowOf(csv, id).dismissed_by), ['app', 'git_service', 'unknown']);
+  assert.equal(rowOf(csv, kept).dismissed_by, '');
+  assert.ok(!csv.includes('alice'));
+  await db.close();
+});
+
 test('rows from before the migration export with what they hold', async () => {
   const db = await testDb();
   await savePullRequest(db, facts(1, -DAY));
@@ -309,6 +341,18 @@ test('a range of more than 2,000 pull requests with a decision is refused', asyn
   const h = harness(db);
   assert.equal(await decisionsCsv(h.deps, 'acme/shop', null, { rows: 2 }), 'range_too_large');
   assert.deepEqual(kinds(h), ['exportSize']);
+  // Pull requests published after the count are held to the same bound.
+  const late = harness(db);
+  let counted = false;
+  late.hook.before = async (text) => {
+    // A fourth pull request is published between the count and the first page.
+    if (kindOf(text) === 'exportSize' || counted) return;
+    counted = true;
+    await savePullRequest(db, facts(4, -DAY));
+    await decided(db, 4, at(-3 * DAY), WOULD);
+  };
+  assert.equal(await decisionsCsv(late.deps, 'acme/shop', null, { pulls: 3 }), 'range_too_large');
+  assert.deepEqual(kinds(late), ['exportSize', 'exportRows']);
   await db.close();
 });
 

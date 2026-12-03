@@ -27,6 +27,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const HEAD = /^[0-9a-fA-F]{7,64}$/;
 const VERSION = /^[0-9A-Za-z.+-]{1,50}$/;
 const STATES: ReadonlySet<string> = new Set(['open', 'merged', 'closed']);
+const DISMISSED_BY: ReadonlySet<string> = new Set(['app', 'git_service']);
 /** What a statement asked for after the service's stop rejects with. */
 const STOPPED = 'stopped';
 
@@ -81,13 +82,15 @@ function cellsOf(repository: string, row: ExportRow, models: unknown, pull: Pull
   const stepped = pull.changes.some((d) => d.getTime() >= row.published_at.getTime()) ? 'yes'
     : !full || pull.cutForChanges ? 'not_computed'
     : steppedIn(runs, pull.changes, row.id, row.published_at) ? 'yes' : 'no';
-  const person = !full ? 'not_computed' : stepped === 'no' && commented(runs, row.id) ? 'yes' : 'no';
+  // A comment beside a stepping in not known is not known either: never a `no` where it may be `yes`.
+  const said = full && commented(runs, row.id);
+  const person = !full || (stepped === 'not_computed' && said) ? 'not_computed' : stepped === 'no' && said ? 'yes' : 'no';
   return [
     repository, String(row.number), String(row.id), HEAD.test(row.head_sha) ? row.head_sha : '', time(row.published_at),
     shadow ? 'shadow' : 'on', decision, code(shadow ? row.shadow_code : row.approval_code), code(row.shadow_rule),
     String(row.highest_score), row.decided_threshold === null ? '' : String(row.decided_threshold),
     modelsOf({ models }).join(' '), row.service_version !== null && VERSION.test(row.service_version) ? row.service_version : '',
-    time(row.dismissed_at), code(row.dismissed_by), time(row.stood_at_merge),
+    time(row.dismissed_at), row.dismissed_by === null ? '' : DISMISSED_BY.has(row.dismissed_by) ? row.dismissed_by : 'unknown', time(row.stood_at_merge),
     pull.state === null ? 'unknown' : STATES.has(pull.state) ? pull.state : 'unknown', time(pull.mergedAt),
     stepped, person, pull.revertedBy === null ? '' : String(pull.revertedBy),
   ];
@@ -115,18 +118,21 @@ export async function decisionsCsv(
   const size = await send(() => exportSize(deps.db, key, from, until));
   if (size.pulls > pullsBound || size.rows > rowsBound) return 'range_too_large';
   const rows: ExportRow[] = [];
+  const byPull = new Map<number, ExportRow[]>();
   for (let after = 0; ;) {
     const page = await send(() => exportRows(deps.db, key, from, until, after, EXPORT_PAGE));
-    rows.push(...page);
-    // Rows published since the count are held to the same bound.
-    if (rows.length > rowsBound) return 'range_too_large';
+    for (const r of page) {
+      rows.push(r);
+      const list = byPull.get(r.number);
+      if (list === undefined) byPull.set(r.number, [r]); else list.push(r);
+    }
+    // Rows published since the count are held to the same bounds.
+    if (rows.length > rowsBound || byPull.size > pullsBound) return 'range_too_large';
     if (page.length < EXPORT_PAGE) break;
     after = page[page.length - 1]!.id;
   }
   rows.sort((a, b) => a.published_at.getTime() - b.published_at.getTime() || a.id - b.id);
 
-  const byPull = new Map<number, ExportRow[]>();
-  for (const r of rows) byPull.set(r.number, [...(byPull.get(r.number) ?? []), r]);
   const numbers = [...byPull.keys()].sort((a, b) => b - a);
   const pulls = new Map<number, PullFacts>();
   const models = new Map<number, unknown>();
