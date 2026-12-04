@@ -60,6 +60,16 @@ test('a plain answer on a terminal is echoed', async () => {
   assert.ok(text().includes('acme'), JSON.stringify(text()));
 });
 
+test('a secret pasted in the same chunk as a plain answer is not echoed', async () => {
+  const { input } = terminalInput();
+  const { output, text } = collected();
+  const answer = askLine('The base URL:', { secret: false }, { input, output, interrupt: never });
+  input.write('\nsk-SECRETKEY\n');
+  assert.equal(await answer, '');
+  assert.ok(text().includes('The base URL: '), JSON.stringify(text()));
+  assert.ok(!text().includes('SECRETKEY'), JSON.stringify(text()));
+});
+
 test('closed input answers null', async () => {
   const input = new PassThrough();
   const { output, text } = collected();

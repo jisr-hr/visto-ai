@@ -1,6 +1,6 @@
 // The setup wizard's terminal and folder: a typed line, hidden when it is a secret, and the files it writes.
 import fs from 'node:fs';
-import { createInterface } from 'node:readline/promises';
+import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { fillFile, reserveFile } from '../forge/github/create-app.ts';
 
@@ -33,7 +33,13 @@ export async function askLine(question: string, opts: { secret: boolean }, strea
   const closed = new Promise<null>((resolve) => { rl.once('close', () => { resolve(null); }); });
   let answer: string | null = null;
   try {
-    const typed = rl.question(`${question} `).catch(() => null);
+    const typed = new Promise<string>((resolve) => {
+      rl.question(`${question} `, (line) => {
+        // Muted at once: readline goes on reading the rest of a pasted chunk, perhaps the next secret, before the answer is awaited.
+        muted = true;
+        resolve(line);
+      });
+    });
     muted = opts.secret;
     answer = await Promise.race([typed, closed]);
     return answer;
