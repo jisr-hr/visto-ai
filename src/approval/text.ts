@@ -3,7 +3,7 @@ import { head12 } from '../gate/answers.ts';
 import { isShortCode } from '../shell/codes.ts';
 import type { ApprovalCode } from './rule.ts';
 
-type Meta = { head: string; threshold: number; rule: ApprovalThreads; code?: string };
+type Meta = { threshold: number; rule: ApprovalThreads; code?: string };
 
 const commit = (head: string): string => (typeof head === 'string' ? head12(head) : '');
 const shown = (code: string | undefined): string => (typeof code === 'string' && isShortCode(code) ? code : 'internal_error');
@@ -33,14 +33,23 @@ const REASONS: Record<Exclude<ApprovalCode, 'approved'>, (meta: Meta) => string>
   audit_sample: () => 'this pull request was drawn for the audit sample. Every other condition for an automatic approval holds, and a share of the pull requests this reviewer would approve is sent to a person anyway, so that people keep checking what it approves. A person should review it.',
 };
 
+/** Whether `code` is a decision that is not an approval and that this release has a sentence for. */
+export function isReasonCode(code: string): code is Exclude<ApprovalCode, 'approved'> {
+  return Object.hasOwn(REASONS, code);
+}
+
+/** The reason a decision that is not an approval gives, as its paragraph says it after the lead. One line of ASCII. */
+export function approvalReason(decided: Exclude<ApprovalCode, 'approved'>, meta: { threshold: number; rule: ApprovalThreads; code?: string }): string {
+  // A code this release does not know never reads as an approval.
+  return (REASONS[decided] ?? REASONS.record_unreadable)(meta);
+}
+
 /** The paragraph a review ends with when approval is on: it was approved, or the one reason it was not. One line of ASCII. */
 export function approvalParagraph(decided: ApprovalCode, meta: { head: string; threshold: number; rule: ApprovalThreads; code?: string }): string {
   if (decided === 'approved') {
     return `**Approved automatically** for commit \`${commit(meta.head)}\`: every file is reviewed, nothing is at or above ${percent(meta.threshold)}, and no major or blocker finding is open. A new commit withdraws this approval.`;
   }
-  // A code this release does not know never reads as an approval.
-  const reason = REASONS[decided] ?? REASONS.record_unreadable;
-  return `**Not approved automatically:** ${reason(meta)}`;
+  return `**Not approved automatically:** ${approvalReason(decided, meta)}`;
 }
 
 /** The message an approval of commit `head` is dismissed with. */

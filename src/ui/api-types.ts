@@ -60,7 +60,7 @@ export interface ReviewFinding {
   kind: FindingKind; severity: 'blocker' | 'major' | 'minor'; path: string; side: 'LEFT' | 'RIGHT'; line: number; body: string;
   thread: { state: ThreadState; by: string | null };   // by: who resolved it, for 'resolved' only
 }
-export type ApprovalDecision = 'approved' | 'not_approved' | 'not_decided' | 'dry_run' | 'not_posted' | 'nothing_new' | 'failed';
+export type ApprovalDecision = 'approved' | 'not_approved' | 'would_approve' | 'would_not_approve' | 'not_decided' | 'dry_run' | 'not_posted' | 'nothing_new' | 'failed';
 export type Posting = 'published' | 'not_posted' | 'dry_run' | 'nothing_new' | 'failed';
 export interface GateShown { mode: string; state: string; code: string | null; blocking: number }
 export interface ApprovalEntry {
@@ -69,8 +69,9 @@ export interface ApprovalEntry {
   code: string | null; retryAt: string | null; stoodAtMerge: boolean;
 }
 export interface ReviewDependency {
-  kind: 'model' | 'memory' | 'lessons' | 'mcp' | 'extension'; name: string | null;
+  kind: 'model' | 'memory' | 'lessons' | 'rules' | 'instruction' | 'mcp' | 'extension'; name: string | null;
   status: 'ok' | 'empty' | 'skipped' | 'error'; code: string | null; count: number | null;
+  shown?: number;   // rules: the rules shown; an instruction file: the characters shown
 }
 export interface FeedbackReason { reason: string; login: string | null }   // login: only of GitHub's shape (call 15)
 export interface OneReview {
@@ -129,9 +130,24 @@ export type WindowDays = 7 | 30 | 90;
 export type QualityWindow = WindowDays | 'all';
 /** `share`: `part` of `of`, three decimals; null when `of` is 0. */
 export interface Measure { share: number | null; part: number; of: number }
-export interface ApprovalShort { enabled: boolean; threads: 'strict' | 'gate'; auditShare: number }
+/** Written again here: this file imports nothing. */
+export type ApprovalMode = 'off' | 'shadow' | 'on';
+export interface ApprovalShort { mode: ApprovalMode; threads: 'strict' | 'gate'; auditShare: number }
 export interface QualityRow { threshold: number; current: boolean; safetyBlocks: Measure; safetyFiles: Measure; benefit: Measure; focus: Measure }
 export interface SteppedBlock { path: string; number: number; score: number }
+/** `run`: the counted review. `by`: the pull request that reverted it, for 'reverted'. `score`: the counted review's highest score. */
+export interface ApprovalNeeded { number: number; run: number; title: string | null; what: 'stepped_in' | 'reverted'; by: number | null; score: number }
+export interface ApprovalCard {
+  shown: 'shadow' | 'on';                      // which decisions the numbers count
+  decided: number; approved: number;           // pull requests with a decision of that kind; those with an approving one
+  steppedIn: number; commented: number;        // among approved; commented: not stepped in, a counted comment that changed nothing
+  merged: number; reverted: number; neither: number;
+  audit: { drawn: number; needed: number; of: number } | null;   // on only; of: approved or drawn
+  reasons: Array<{ code: string; count: number }>;
+  needed: ApprovalNeeded[];
+  otherMode: number;
+  rule: { state: 'off' | 'unreadable'; code: string | null; branch: string | null } | null;
+}
 /** `closed`: the pull requests closed in the window that were read (at most 300); `pullRequests`: those of them measured (a last run read). */
 export interface Quality {
   repository: string; window: QualityWindow; threshold: number;
@@ -139,10 +155,11 @@ export interface Quality {
   rows: QualityRow[]; stepped: SteppedBlock[];
   reverts: { merged: number; approved: number }; audits: { drawn: number; needed: number };
   feedback: { helpful: number; notHelpful: number; reasons: Array<{ reason: string; count: number }> };
+  approval?: ApprovalCard;   // modes shadow and on; mode off only while the window holds a shadow decision; none for a repository with no pull request stored
 }
 export type QualityState = 'ready' | 'computing' | 'failed';
-/** `quality` only when `state` is ready. */
-export interface QualityAnswer { now: string; state: QualityState; quality: Quality | null }
+/** `quality` only when `state` is ready. `approval`: the mode in force, present exactly when `quality.approval` is. */
+export interface QualityAnswer { now: string; state: QualityState; quality: Quality | null; approval?: ApprovalShort }
 export interface Repositories { now: string; repositories: string[] }
 
 // -- the Overview and dependency health (the same plan; calls 14 to 18 and 22) -------------------------------------------------

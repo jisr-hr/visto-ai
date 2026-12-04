@@ -66,7 +66,9 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
     return typeof value === 'string' ? value : '';
   };
   const gateOn = form.shown(scope, 'gate.enabled').value === true;
-  const approveOn = form.shown(scope, 'score.autoApprove').value === true;
+  const approveValue = form.shown(scope, 'score.autoApprove').value;
+  const approveMode = approveValue === true ? 'on' : approveValue === 'shadow' ? 'shadow' : 'off';
+  const approveOn = approveMode !== 'off';
   const headValue = form.shown(scope, 'newHead').value;
   const threshold = form.shown(scope, 'score.threshold');
   const thresholdValue = typeof threshold.value === 'number' ? threshold.value : 0;
@@ -120,6 +122,15 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
             value={headValue === 'incremental' || headValue === 'full' ? headValue : null}
             onChange={(next) => form.set(scope, 'newHead', next)}
           />
+        </Row>
+        <Row
+          {...row}
+          path="instructionFiles"
+          id="r-instructions"
+          label={LABELS.instructionFiles!}
+          help="Files and folders read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. A folder gives the .md and .mdc files directly inside it. A file whose header names paths is shown only when the change touches them. Up to 16,000 characters of each file and 24,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none."
+        >
+          <List form={form} scope={scope} path="instructionFiles" label="Instruction files" add="Add a file or folder" empty="None" />
         </Row>
       </div>
 
@@ -278,7 +289,12 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
           <h3 id="r-approve" className="m-0 text-sm font-semibold">
             {LABELS['score.autoApprove']}
           </h3>
-          <Switch checked={approveOn} labelledBy="r-approve" onChange={(next) => form.set(scope, 'score.autoApprove', next)} />
+          <Segmented
+            label="Automatic approval"
+            options={[{ value: 'off', label: 'Off' }, { value: 'shadow', label: 'Shadow' }, { value: 'on', label: 'On' }]}
+            value={approveMode}
+            onChange={(next) => form.set(scope, 'score.autoApprove', next === 'on' ? true : next === 'shadow' ? 'shadow' : false)}
+          />
         </div>
         <HeadLine form={form} scope={scope} path="score.autoApprove" />
         {approveOn ? (
@@ -286,10 +302,16 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
             <div className={HOW}>
               <strong className="text-[13px] font-semibold">How it works</strong>
               <span>
+                {approveMode === 'shadow' ? (
+                  "In shadow, Visto AI decides at each review whether it would approve, records the decision and posts no approval: the pull request on GitHub reads as it does with approval off. The base branch's rule and the audit sample are left out of the decision. The Repositories page shows what it would have approved and what people then did."
+                ) : (
+                  <>
                 Visto AI posts the review as an approval only when every file is reviewed, nothing is at or above the threshold, no major or blocker finding it
                 raised is still open, the pull request is not a draft or from a fork, its author is listed when a list of approved authors is written, and the
                 base branch&apos;s rules on GitHub dismiss old approvals when new
                 commits are pushed, or the merge gate enforces on the branch and its rules require the gate&apos;s check. Any new commit takes the approval back.
+                  </>
+                )}
               </span>
             </div>
             <Row
@@ -316,7 +338,7 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
               id="r-audit"
               labelFor="r-audit-in"
               label={LABELS['score.auditShare']!}
-              help="Of the pull requests that would be approved, the share sent to a person anyway. 0 turns the audit off."
+              help={`Of the pull requests that would be approved, the share sent to a person anyway. 0 turns the audit off.${approveMode === 'shadow' ? ' Nothing is drawn in shadow.' : ''}`}
             >
               <NumberField form={form} scope={scope} path="score.auditShare" id="r-audit-in" className="max-w-[120px]" />
               <span className="text-muted">%</span>
@@ -335,10 +357,12 @@ function Pane({ form, scope }: { form: Form; scope: string }) {
             >
               <List form={form} scope={scope} path="score.autoApproveAuthors" label="Approved authors" add="Add an author" empty="Any author" />
             </Row>
-            <p className="mt-1 mb-2 text-[13px] text-muted">
-              It approves only where the base branch&apos;s rules dismiss stale approvals or require the enforced gate&apos;s check, never a draft or a pull request from a
-              fork, and, when a list of approved authors is written, only their pull requests.
-            </p>
+            {approveMode === 'on' ? (
+              <p className="mt-1 mb-2 text-[13px] text-muted">
+                It approves only where the base branch&apos;s rules dismiss stale approvals or require the enforced gate&apos;s check, never a draft or a pull request from a
+                fork, and, when a list of approved authors is written, only their pull requests.
+              </p>
+            ) : null}
           </>
         ) : null}
       </div>

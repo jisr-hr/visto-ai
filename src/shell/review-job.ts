@@ -100,6 +100,8 @@ export interface ReviewJobDeps {
   auditKey?: string;
   /** Whether the job writes its stage on its row; absent: none is written and the engine is given no progress. */
   stages?: boolean;
+  /** The release of the service, stored with every run; absent: null is stored. */
+  version?: string;
 }
 
 /** The newest published run of these, or null. */
@@ -222,6 +224,45 @@ function memoryOf(result: unknown): { status: MemoryState; code: string; lines: 
   if (typeof lines !== 'number' || !Number.isInteger(lines) || lines < 0) return null;
   const lessons = lessonsOf((entry as { lessons?: unknown }).lessons);
   return lessons === undefined ? { status, code, lines } : { status, code, lines, lessons };
+}
+
+/** The dependencies of an engine result, or of a stored one, when they are an object; else undefined. */
+function dependenciesOf(result: unknown): Record<string, unknown> | undefined {
+  const dependencies = (result as { dependencies?: unknown } | null | undefined)?.dependencies;
+  return typeof dependencies === 'object' && dependencies !== null && !Array.isArray(dependencies) ? dependencies as Record<string, unknown> : undefined;
+}
+
+const isWhole = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+
+/** How many rules were shown and how many the team wrote, in an engine result or a stored one; null when `dependencies.rules` has no known status or no whole counts from 0. */
+function rulesOf(result: unknown): { shown: number; written: number } | null {
+  const entry = dependenciesOf(result)?.rules;
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null;
+  const { status, shown, written } = entry as { status?: unknown; shown?: unknown; written?: unknown };
+  // A rules entry takes three statuses; an error is not one of them.
+  if (status !== 'ok' && status !== 'empty' && status !== 'skipped') return null;
+  if (!isWhole(shown) || !isWhole(written)) return null;
+  return { shown, written };
+}
+
+/**
+ * How the instruction files did, in an engine result or a stored one: the entries with a known status counted as read, those ok as shown
+ * and those error as failed; null when `dependencies.instructions` is not an array. No path is carried.
+ */
+function instructionsOf(result: unknown): { read: number; shown: number; failed: number } | null {
+  const entries = dependenciesOf(result)?.instructions;
+  if (!Array.isArray(entries)) return null;
+  let read = 0;
+  let shown = 0;
+  let failed = 0;
+  for (const entry of entries as unknown[]) {
+    const status = typeof entry === 'object' && entry !== null ? (entry as { status?: unknown }).status : undefined;
+    if (!isMemoryState(status)) continue;
+    read += 1;
+    if (status === 'ok') shown += 1;
+    if (status === 'error') failed += 1;
+  }
+  return { read, shown, failed };
 }
 
 /** The findings of an engine result, or of a stored one, counted by severity; 0 each when they cannot be read. */
@@ -643,7 +684,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
               const replySettles = !(reviewedOnRequest(gatingOf(settings, live.info.baseBranch)) && !settings.gate.clearByReply);
               // With approval on, a thread is settled only when the thread rule in force closes it too (call 7).
               const approval = approvalOf(settings);
-              earlier = approval.enabled
+              earlier = approval.mode === 'on'
                 ? earlierOf({ last, runs, stored, threads, replySettles, approval: { rule: approval.threads, author: live.info.author, clearByReply: settings.gate.clearByReply } })
                 : earlierOf({ last, runs, stored, threads, replySettles });
             }
@@ -674,7 +715,10 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
         try {
           const input: ReviewInput = {
             pullRequest: pr.info, trigger: job.trigger,
-            repoConfig: { primaryBranches: settings.primaryBranches, scoreThreshold: settings.scoreThreshold },
+            repoConfig: {
+              primaryBranches: settings.primaryBranches, scoreThreshold: settings.scoreThreshold,
+              ...(settings.instructionFiles === undefined ? {} : { instructionFiles: settings.instructionFiles }),
+            },
             limits: deps.limits, asOf: now, earlier,
           };
           // With learning on, the review is given its repository's memory, in dry run too; with it off the object is what it was.
@@ -799,6 +843,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
         baseBranch: live?.info.baseBranch ?? null,
         outcome: 'failed', failureStage: failure!.stage, failureCode: failure!.code, needsHuman: true, highestScore: 100,
         body: '', comments: [], result: {}, usage: NO_USAGE, startedAt: nowIso, finishedAt: deps.clock().toISOString(),
+        serviceVersion: deps.version ?? null,
       }
       : {
         ref: job.ref, job: job.id, trigger: job.trigger, mode: result.mode, dryRun: deps.dryRun,
@@ -806,6 +851,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
         outcome: result.status, failureStage: result.failure?.stage ?? null, failureCode: result.failure?.code ?? null,
         needsHuman: result.verdict.needsHuman, highestScore: result.verdict.highest,
         body, comments, result, usage: result.usage, startedAt: nowIso, finishedAt: deps.clock().toISOString(),
+        serviceVersion: deps.version ?? null,
       });
 
     const gitFailed = failure?.stage === 'prepare'
@@ -825,7 +871,7 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
      * dismissed since or not, and the new head needs its own (call 12). A read that fails posts it too, never as an approval.
      */
     const afterApproval = async (): Promise<boolean> => {
-      if (!approvalOf(deps.settingsFor(repo)).enabled) return false;
+      if (approvalOf(deps.settingsFor(repo)).mode !== 'on') return false;
       try {
         return await newestWasApproval(db, job.ref);
       } catch {
@@ -913,13 +959,13 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
           return null;
         }
       };
-      /** With approval on (the settings as they read now), what the decision is made from besides the live reads; with it off, nothing. */
+      /** With approval on or in shadow (the settings as they read now), what the decision is made from besides the live reads; with it off, nothing. */
       const approvalContext = async (): Promise<ApprovalContext | undefined> => {
         const settings = deps.settingsFor(repo);
         const approval = approvalOf(settings);
-        if (!approval.enabled) return undefined;
+        if (approval.mode === 'off') return undefined;
         return {
-          rule: approval.threads, clearByReply: settings.gate.clearByReply, threshold: settings.scoreThreshold,
+          mode: approval.mode, rule: approval.threads, clearByReply: settings.gate.clearByReply, threshold: settings.scoreThreshold,
           // The newest review that could not be read stands for a record that cannot be: never approved.
           runs: newestUnread ? null : await orNull(() => listRuns(db, job.ref)),
           stored: await orNull(() => listComments(db, job.ref)),
@@ -957,6 +1003,8 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
           await markPublished(tx, target.id, {
             reviewId: out.reviewId, publishedAt: later(0), body: out.body, inlineDropped: out.inlineDropped,
             approved: out.approval?.approved === true, approvalCode: out.approval?.code ?? null,
+            // In shadow, the decision made and not acted on; with either, what it was made with.
+            shadowCode: out.shadow?.code ?? null, shadowRule: out.shadow?.rule ?? null, decided: (out.shadow ?? out.approval)?.detail ?? null,
           });
           // An adopted review GitHub holds as a dismissed approval.
           if (out.approval?.dismissed === true) await markDismissed(tx, target.id, later(0), 'git_service');
@@ -1013,9 +1061,11 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
       }
     }
 
-    // 9. The log. The MCP servers' map and memory's status only when the result has them: with neither the line is what it was.
+    // 9. The log. The MCP servers' map, memory's status and the counts of rules and instruction files only when the result has them: with none the line is what it was.
     const mcp = mcpOf(result ?? resumed?.result);
     const memory = memoryOf(result ?? resumed?.result);
+    const rules = rulesOf(result ?? resumed?.result);
+    const instructions = instructionsOf(result ?? resumed?.result);
     log({
       event: 'review', job: job.id, repo, number: job.ref.number, head: run.headSha, trigger: job.trigger, mode: run.mode, dry_run: deps.dryRun,
       outcome: written ? run.outcome : 'record_failed', failure_stage: run.failureStage, failure_code: run.failureCode,
@@ -1026,12 +1076,16 @@ export async function runReviewJob(job: Job, deps: ReviewJobDeps): Promise<void>
       resumed: resumed !== null, adopted: publish?.kind === 'published' && publish.adopted,
       // Only when the publication carried a decision (its code) or an adopted approval (null): with approval off the line is what it was.
       ...(publish?.kind === 'published' && publish.approval !== undefined ? { approved: publish.approval.approved, approval: publish.approval.code } : {}),
+      // In shadow, the decision made and not acted on; never beside the two above.
+      ...(publish?.kind === 'published' && publish.shadow !== undefined ? { shadow: publish.shadow.code } : {}),
       threads_due: threadsDueOf(result ?? resumed?.result), verdicts: verdictsOf(result ?? resumed?.result).length, duplicates: duplicatesOf(result ?? resumed?.result),
       blocking_on_unchanged: blockingOnUnchangedOf(result ?? resumed?.result), nothing_new: endedNothingNew,
       notes: endedNothingNew ? 0 : notesOf(run.comments), notes_dropped: publish?.kind === 'published' ? publish.notesDropped : null,
       extensions: extensionsOf(result ?? resumed?.result),
       ...(mcp === null ? {} : { mcp }),
       ...(memory === null ? {} : { memory }),
+      ...(rules === null ? {} : { rules }),
+      ...(instructions === null ? {} : { instructions }),
     });
     // 10. The notice: the last thing the job does, so the line's duration does not count it.
     if (toTell !== null) await tell(toTell.target, live!.info, toTell.reviewId, toTell.body);

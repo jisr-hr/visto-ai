@@ -5,12 +5,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isApplied, loadMigrations, MIGRATIONS_DIR, migrate } from './migrate.ts';
 import { pgliteDb } from './pglite.ts';
-import { recordRun, spentSince } from './review-runs.ts';
+import { spentSince } from './review-runs.ts';
 import { testDb } from './testing.ts';
 import type { Db } from './types.ts';
 
 const one = { name: '0001_a', sql: 'create table visto_ai.a (n integer);' };
 const two = { name: '0002_b', sql: 'create table visto_ai.b (n integer); insert into visto_ai.b values (1);' };
+
+/** A run row written by statement, as the schema before the later migrations took it (recordRun writes the newest columns). */
+const insertOldRun = async (db: Db, dryRun: boolean): Promise<number> => {
+  const rows = await db.query<{ id: number }>(
+    `insert into visto_ai.review_runs
+       (service, owner, repo, number, trigger, mode, dry_run, head_sha, base_sha, base_branch, outcome, needs_human, highest_score, body, comments, result,
+        calls, input_tokens, output_tokens, cached_tokens, cost, started_at, finished_at)
+     values ('github', 'acme', 'shop', 7, 'automatic', 'full', $1, 'h1', $2, 'main', 'ok', false, 35, 'text', '[]'::jsonb, '{"findings":[]}'::jsonb,
+             1, 1000, 200, 0, 0.5, '2026-03-01T10:00:00.000Z', '2026-03-01T10:01:00.000Z')
+     returning id`,
+    [dryRun, dryRun ? 'b1' : 'merge000']);
+  return rows[0]!.id;
+};
 
 test('migrations apply in name order, once each', async () => {
   const db = await pgliteDb();
@@ -126,13 +139,7 @@ test('0011_lessons comes right after 0010_memory, and applies over the rows of t
     `insert into visto_ai.memory_records (service, owner, repo, kind, source_ref, created_at, expires_at, number, path, directory, excerpt)
      values ('github', 'acme', 'shop', 'human_signal', '7:h1:src/billing/tax.ts', '2026-03-01T10:00:00Z', '2026-08-28T10:00:00Z', 7,
              'src/billing/tax.ts', 'src/billing', 'check this')`);
-  await recordRun(db, {
-    ref: { service: 'github', owner: 'acme', repo: 'shop', number: 7 }, job: null, trigger: 'automatic', mode: 'full', dryRun: true,
-    headSha: 'h1', baseSha: 'b1', baseBranch: 'main', outcome: 'ok', failureStage: null, failureCode: null, needsHuman: false, highestScore: 35,
-    body: 'text', comments: [], result: { findings: [] },
-    usage: { calls: 1, inputTokens: 1000, outputTokens: 200, cachedTokens: 0, cost: 0.5 },
-    startedAt: '2026-03-01T10:00:00.000Z', finishedAt: '2026-03-01T10:01:00.000Z',
-  });
+  await insertOldRun(db, true);
   assert.deepEqual(await migrate(db, all.filter((m) => m.name <= '0011_lessons')), ['0011_lessons']);
   assert.deepEqual(await db.query('select source_ref, lesson from visto_ai.memory_records'), [{ source_ref: '7:h1:src/billing/tax.ts', lesson: null }]);
   assert.equal(await spentSince(db, '2026-03-01T00:00:00.000Z'), 0.5);
@@ -191,13 +198,7 @@ test('0013_approval comes right after 0012_reverts, and applies over the rows of
   const db = await pgliteDb();
   const all = loadMigrations(MIGRATIONS_DIR);
   await migrate(db, all.filter((m) => m.name <= '0012_reverts'));
-  const id = await recordRun(db, {
-    ref: { service: 'github', owner: 'acme', repo: 'shop', number: 7 }, job: null, trigger: 'automatic', mode: 'full', dryRun: false,
-    headSha: 'h1', baseSha: 'merge000', baseBranch: 'main', outcome: 'ok', failureStage: null, failureCode: null, needsHuman: false, highestScore: 35,
-    body: 'text', comments: [], result: { findings: [] },
-    usage: { calls: 1, inputTokens: 1000, outputTokens: 200, cachedTokens: 0, cost: 0.5 },
-    startedAt: '2026-03-01T10:00:00.000Z', finishedAt: '2026-03-01T10:01:00.000Z',
-  });
+  const id = await insertOldRun(db, false);
   await db.query(
     `update visto_ai.review_runs set published = true, review_id = '501', published_at = '2026-03-01T10:01:30Z', inline_dropped = false
      where id = $1`, [id]);
@@ -388,5 +389,38 @@ test('0018_audit_key follows 0017_overview and makes the table of generated secr
   await assert.rejects(insert('other', 'k'.repeat(32)));
   await assert.rejects(insert('audit_key', 'k'.repeat(31)));
   assert.deepEqual(await db.query('select count(*)::int as n from visto_ai.generated_secrets'), [{ n: 0 }]);
+  await db.close();
+});
+test('0019_approval_shadow follows 0018_audit_key, leaves every stored run with six null columns, and refuses a shadow decision beside a real one', async () => {
+  const ledger = await testDb();
+  const names = (await ledger.query<{ name: string }>('select name from visto_ai.schema_migrations order by name')).map((r) => r.name);
+  assert.equal(names.indexOf('0019_approval_shadow'), names.indexOf('0018_audit_key') + 1);
+  await ledger.close();
+  const db = await pgliteDb();
+  const all = loadMigrations(MIGRATIONS_DIR);
+  await migrate(db, all.filter((m) => m.name < '0019_approval_shadow'));
+  const insert = (head: string, extra: string): Promise<Array<{ id: number }>> => db.query(
+    `insert into visto_ai.review_runs
+       (service, owner, repo, number, trigger, mode, dry_run, head_sha, outcome, needs_human, highest_score, body, comments, result,
+        calls, input_tokens, output_tokens, cached_tokens, cost, started_at, finished_at, published${extra ? ', approved, approval_code' : ''})
+     values ('github', 'acme', 'shop', 7, 'automatic', 'full', false, '${head}', 'ok', false, 10, '', '[]'::jsonb, '{}'::jsonb,
+             0, 0, 0, 0, 0, '2026-03-01T10:00:00Z', '2026-03-01T10:01:00Z', true${extra})
+     returning id`);
+  const [plain] = await insert('h1', '');
+  assert.deepEqual(await migrate(db, all.filter((m) => m.name <= '0019_approval_shadow')), ['0019_approval_shadow']);
+  assert.deepEqual(
+    await db.query('select shadow_code, shadow_rule, service_version, decided_threshold, decided_threads, decided_read from visto_ai.review_runs where id = $1', [plain!.id]),
+    [{ shadow_code: null, shadow_rule: null, service_version: null, decided_threshold: null, decided_threads: null, decided_read: null }]);
+  const [approved] = await insert('h2', ", true, 'approved'");
+  const [coded] = await insert('h3', ", false, 'rule_off'");
+  await assert.rejects(db.query("update visto_ai.review_runs set shadow_code = 'approved' where id = $1", [approved!.id]));
+  await assert.rejects(db.query("update visto_ai.review_runs set shadow_code = 'approved' where id = $1", [coded!.id]));
+  await assert.rejects(db.query("update visto_ai.review_runs set shadow_rule = 'off' where id = $1", [plain!.id]));
+  assert.deepEqual(
+    await db.query("update visto_ai.review_runs set shadow_code = 'approved', shadow_rule = 'off' where id = $1 returning id", [plain!.id]),
+    [{ id: plain!.id }]);
+  assert.deepEqual(
+    await db.query("select indexname from pg_indexes where schemaname = 'visto_ai' and indexname = 'review_runs_decided'"),
+    [{ indexname: 'review_runs_decided' }]);
   await db.close();
 });

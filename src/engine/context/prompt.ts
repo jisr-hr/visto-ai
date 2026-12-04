@@ -4,10 +4,14 @@ import type { Batch } from './batches.ts';
 import { ANCHOR_LEGEND } from './diff.ts';
 import { extensionPart } from './extensions.ts';
 import type { ExtensionContext } from './extensions.ts';
+import { instructionsPart } from './instructions.ts';
+import type { InstructionFile } from './instructions.ts';
 import { lessonsPart } from './lessons.ts';
 import type { LessonsContext } from './lessons.ts';
 import { memoryParts } from './memory.ts';
 import type { MemoryContext } from './memory.ts';
+import { rulesPart } from './rules.ts';
+import type { RepoRule } from '../score/floors.ts';
 import { submitToolFor } from '../model/submit-review.ts';
 import { MEASURE_NUMBER, MEASURE_TOKEN, fileSection } from './section.ts';
 import { THREAD_HEADING, THREAD_RULES, threadsPart } from './threads.ts';
@@ -54,8 +58,10 @@ export function buildMessages(args: {
   extension?: ExtensionContext;   // what the context providers gave, the same for every call of a review
   memory?: MemoryContext;         // where people stepped in before, the same for every call of a review
   lessons?: LessonsContext;       // lessons from earlier reviews of this repository, the same for every call of a review
+  rules?: readonly RepoRule[];    // the rules of this repository that this review shows, the same for every call of a review
+  instructions?: readonly InstructionFile[];   // the instruction files this review shows, the same for every call of a review
 }): ChatMessage[] {
-  const { contract, pr, fileCount, firstFileNumber, batch, batchIndex, batchCount, token, lastOverview, extension, memory, lessons } = args;
+  const { contract, pr, fileCount, firstFileNumber, batch, batchIndex, batchCount, token, lastOverview, extension, memory, lessons, rules, instructions } = args;
   const parts: string[] = [];
   if (batchCount > 1) {
     parts.push(`Batch ${batchIndex + 1} of ${batchCount}.`);
@@ -76,24 +82,32 @@ export function buildMessages(args: {
   const pulled = remembered === undefined ? header : `${header}\n${remembered.pullRequest}`;
   // Lessons stand after memory's part and before what the providers gave, between data markers with the review's token.
   const taught = lessons === undefined ? '' : lessonsPart(lessons, token);
-  const top = taught === '' ? pulled : `${pulled}\n${taught}`;
+  // Rules stand after memory's part and before lessons, the same way.
+  const ruled = rules === undefined ? '' : rulesPart(rules, token);
+  const withRules = ruled === '' ? pulled : `${pulled}\n${ruled}`;
+  const top = taught === '' ? withRules : `${withRules}\n${taught}`;
+  // Instruction files stand in a message of their own, after memory's repository message and before the pull request's (4.7).
+  const read = instructions === undefined ? '' : instructionsPart(instructions, token);
   return [
     { role: 'system', content: contract },
     ...(remembered === undefined || remembered.repository === '' ? [] : [{ role: 'user' as const, content: remembered.repository }]),
+    ...(read === '' ? [] : [{ role: 'user' as const, content: read }]),
     { role: 'user', content: part === '' ? top : `${top}\n${part}` },
     { role: 'user', content: parts.join('\n\n') },
   ];
 }
 
 // Everything in a call except the file sections: the contract, the header, the
-// batch line, the legend, the tool definition, the retry turn, what the context providers gave, memory, and lessons.
+// batch line, the legend, the tool definition, the retry turn, what the context providers gave, memory, rules, lessons and instruction files.
 export function fixedTokens(
   contract: string, pr: PullRequestInfo, withThreads = false, lastOverview?: string, extension?: ExtensionContext, memory?: MemoryContext,
-  lessons?: LessonsContext,
+  lessons?: LessonsContext, more: { rules?: readonly RepoRule[]; instructions?: readonly InstructionFile[] } = {},
 ): number {
   const part = extension === undefined ? '' : extensionPart(extension, MEASURE_TOKEN);
   const remembered = memory === undefined ? undefined : memoryParts(memory);
   const taught = lessons === undefined ? '' : lessonsPart(lessons, MEASURE_TOKEN);
+  const ruled = more.rules === undefined ? '' : rulesPart(more.rules, MEASURE_TOKEN);
+  const read = more.instructions === undefined ? '' : instructionsPart(more.instructions, MEASURE_TOKEN);
   return (
     estimateTokens(contract) +
     estimateTokens(pullRequestHeader(pr, MEASURE_NUMBER, MEASURE_TOKEN, lastOverview)) +
@@ -105,6 +119,8 @@ export function fixedTokens(
     RETRY_ALLOWANCE_TOKENS +
     (part === '' ? 0 : estimateTokens(`\n${part}`)) +
     (remembered === undefined ? 0 : estimateTokens(remembered.repository) + estimateTokens(`\n${remembered.pullRequest}`)) +
-    (taught === '' ? 0 : estimateTokens(`\n${taught}`))
+    (taught === '' ? 0 : estimateTokens(`\n${taught}`)) +
+    (ruled === '' ? 0 : estimateTokens(`\n${ruled}`)) +
+    (read === '' ? 0 : estimateTokens(read))
   );
 }

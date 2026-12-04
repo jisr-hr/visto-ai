@@ -297,6 +297,100 @@ test('a default branch file with a NUL byte is returned as text, for the parser 
   assert.equal(await source().getDefaultBranchFile(pr, '.visto-ai.yml'), 'h\u0000i\u0000');
 });
 
+// GitHub answers a directory with the JSON list of its entries, whatever media type is asked, and serves a file's raw bytes
+// under application/vnd.github.raw.
+test('a listed directory is not_a_file, and the team file reads as before', async () => {
+  const listing = '[{"type":"file","name":"a.md","path":"docs/a.md"}]';
+  const listed = (): Response => new Response(listing, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
+  queue(listed(), listed());
+  await assert.rejects(source().getDefaultBranchFile(pr, 'docs', { onlyFile: true }), (e: Error) => e.message === 'not_a_file');
+  assert.equal(await source().getDefaultBranchFile(pr, 'docs'), listing);
+  queue(new Response('{"type":"submodule","name":"vendor"}', { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }));
+  await assert.rejects(source().getDefaultBranchFile(pr, 'vendor', { onlyFile: true }), (e: Error) => e.message === 'not_a_file');
+  queue(new Response('{"type":"dir"}', { status: 200, headers: { 'content-type': 'Application/JSON; charset=utf-8' } }));
+  await assert.rejects(source().getDefaultBranchFile(pr, 'lib', { onlyFile: true }), (e: Error) => e.message === 'not_a_file');
+  assert.equal(calls[0]!.headers.accept, 'application/vnd.github.raw+json');
+  assert.equal(calls[0]!.url, 'https://api.github.com/repos/acme/shop/contents/docs');
+});
+
+test('a file whose raw bytes are JSON is still a file', async () => {
+  queue(new Response('[1,2]', { status: 200, headers: { 'content-type': 'application/vnd.github.raw' } }));
+  assert.equal(await source().getDefaultBranchFile(pr, 'list.json', { onlyFile: true }), '[1,2]');
+  // What GitHub sends for a file under this reader's Accept header: the raw media type, ending in +json.
+  const raw = { 'content-type': 'application/vnd.github.raw+json; charset=utf-8' };
+  queue(new Response('[1,2]', { status: 200, headers: raw }));
+  assert.equal(await source().getDefaultBranchFile(pr, 'list.json', { onlyFile: true }), '[1,2]');
+  queue(new Response('{"type":"dir"}', { status: 200, headers: raw }));
+  assert.equal(await source().getDefaultBranchFile(pr, 'dir.json', { onlyFile: true }), '{"type":"dir"}');
+});
+
+// A file's bytes always come under the raw media type, so with onlyFile every answer under exactly application/json is
+// not a file, whatever its body.
+test('with onlyFile every answer under application/json is not_a_file, whatever its body', async () => {
+  for (const body of ['{"type":"file","name":"x"}', '[not json', '"text"', '']) {
+    queue(new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }));
+    await assert.rejects(source().getDefaultBranchFile(pr, 'x.json', { onlyFile: true }), (e: Error) => e.message === 'not_a_file', body);
+  }
+  // Without onlyFile the team file reads as before.
+  queue(new Response('[not json', { status: 200, headers: { 'content-type': 'application/json' } }));
+  assert.equal(await source().getDefaultBranchFile(pr, '.visto-ai.yml'), '[not json');
+});
+
+// GitHub's answer for a directory, asked under application/vnd.github.raw+json (seen on 2026-12-03): the entries in an array, a
+// link to a file listed as type file, a link to a directory as symlink, a directory as dir. The names here are invented.
+const dirEntry = (name: string, type: string): Record<string, unknown> => ({
+  name, path: `.cursor/rules/${name}`, sha: '0123456789abcdef0123456789abcdef01234567', size: 120, type,
+  url: `https://api.github.com/repos/acme/shop/contents/.cursor/rules/${name}?ref=main`,
+  git_url: 'https://api.github.com/repos/acme/shop/git/blobs/0123456789abcdef0123456789abcdef01234567',
+  html_url: `https://github.com/acme/shop/blob/main/.cursor/rules/${name}`,
+  download_url: type === 'file' ? `https://raw.githubusercontent.com/acme/shop/main/.cursor/rules/${name}` : null,
+  _links: { self: 'https://api.github.com/repos/acme/shop/contents/x', git: 'https://api.github.com/repos/acme/shop/git/x', html: 'https://github.com/acme/shop/x' },
+});
+
+test('a default branch entry is a directory\'s file names in one read, from the same URL and Accept as a file', async () => {
+  const listing = [
+    dirEntry('forms.mdc', 'file'), dirEntry('shared.md', 'file'), dirEntry('nested', 'dir'), dirEntry('linked-dir', 'symlink'),
+    dirEntry('vendor-kit', 'submodule'), { name: 7, type: 'file' }, { name: 'odd.md', type: 'File' }, 'stray',
+  ];
+  queue(new Response(JSON.stringify(listing), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }));
+  assert.deepEqual(await source().getDefaultBranchEntry!(pr, '.cursor/rules'), { kind: 'directory', files: ['forms.mdc', 'shared.md'] });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.method, 'GET');
+  assert.equal(calls[0]!.url, 'https://api.github.com/repos/acme/shop/contents/.cursor/rules');
+  assert.equal(calls[0]!.headers.accept, 'application/vnd.github.raw+json');
+});
+
+test('a listed file whose size is over 2,000,000 bytes is left out of a directory\'s files', async () => {
+  const sized = (name: string, size: unknown): Record<string, unknown> => ({ ...dirEntry(name, 'file'), size });
+  const listing = [sized('huge.md', 2_000_001), sized('edge.md', 2_000_000), sized('odd.md', '9000000'), sized('small.md', 0)];
+  queue(new Response(JSON.stringify(listing), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }));
+  assert.deepEqual(await source().getDefaultBranchEntry!(pr, '.cursor/rules'), { kind: 'directory', files: ['edge.md', 'odd.md', 'small.md'] });
+});
+
+test('a default branch entry under another content type is a file\'s text, cut as the team file is', async () => {
+  queue(new Response('Run the tests.', { status: 200, headers: { 'content-type': 'application/vnd.github.raw+json; charset=utf-8' } }));
+  assert.deepEqual(await source().getDefaultBranchEntry!(pr, 'AGENTS.md'), { kind: 'file', text: 'Run the tests.' });
+  queue(new Response('[1,2]', { status: 200, headers: { 'content-type': 'application/vnd.github.raw' } }));
+  assert.deepEqual(await source().getDefaultBranchEntry!(pr, 'list.json'), { kind: 'file', text: '[1,2]' });
+  queue(new Response(new Uint8Array([0x68, 0x00, 0x69]), { status: 200 }));
+  assert.deepEqual(await source().getDefaultBranchEntry!(pr, 'AGENTS.md'), { kind: 'file', text: 'h\u0000i' });
+  queue(new Response('x'.repeat(2_000_005), { status: 200 }));
+  const long = await source().getDefaultBranchEntry!(pr, 'AGENTS.md');
+  assert.equal(long?.kind === 'file' ? long.text.length : -1, 2_000_000);
+});
+
+test('a default branch entry that is absent is null, a body under application/json that is no array is not_a_file, and a failure keeps its code', async () => {
+  queue(new Response('', { status: 404 }));
+  assert.equal(await source().getDefaultBranchEntry!(pr, '.claude/rules'), null);
+  for (const body of ['{"type":"submodule","name":"vendor"}', '[not json', '"text"', '', 'null']) {
+    queue(new Response(body, { status: 200, headers: { 'content-type': 'Application/JSON; charset=utf-8' } }));
+    await assert.rejects(source().getDefaultBranchEntry!(pr, 'vendor'), (e: Error) => e.message === 'not_a_file', body);
+  }
+  queue(new Response('', { status: 502 }), new Response('', { status: 502 }));
+  await assert.rejects(source().getDefaultBranchEntry!(pr, 'AGENTS.md'), (e: Error) => e.message === 'github_502');
+  await assert.rejects(source().getDefaultBranchEntry!(pr, 'a/../b'), (e: Error) => e.message === 'github_bad_path');
+});
+
 test('an oversized default branch file is returned cut to the size limit', async () => {
   queue(new Response('x'.repeat(2_000_005), { status: 200 }));
   const text = await source().getDefaultBranchFile(pr, '.visto-ai.yml');

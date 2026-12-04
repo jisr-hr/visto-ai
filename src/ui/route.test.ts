@@ -24,6 +24,8 @@ import { createPasswordAuth } from './password-auth.ts';
 import { hashPassword } from './passwords.ts';
 import { createQualityCache } from './quality.ts';
 import { createUiRoute, METHODS } from './route.ts';
+import type { decisionsCsv } from './decisions-export.ts';
+import { EXPORT_HEADER } from './decisions-export.ts';
 
 const at = (seconds: number): string => new Date(Date.parse('2026-03-01T10:00:00.000Z') + seconds * 1000).toISOString();
 const REF: PullRequestRef = { service: 'github', owner: 'acme', repo: 'shop', number: 7 };
@@ -89,7 +91,7 @@ interface Harness {
  * `github` false: a route with GitHub sign-in off, and auth given no sign-in. `changesOf`: the account changes the route is given, from the real ones.
  * `guests`: `ui.guests` on, for auth, the password sign-in and the route.
  */
-async function harness(github = true, changesOf: (real: AccountChanges) => AccountChanges = (real) => real, withSettings = false, withInsight = false, open = false, guests = false): Promise<Harness> {
+async function harness(github = true, changesOf: (real: AccountChanges) => AccountChanges = (real) => real, withSettings = false, withInsight = false, open = false, guests = false, exportDecisions?: typeof decisionsCsv): Promise<Harness> {
   const real = await testDb();
   const logs: Array<Record<string, unknown>> = [];
   const statements: string[] = [];
@@ -130,6 +132,7 @@ async function harness(github = true, changesOf: (real: AccountChanges) => Accou
   const route = createUiRoute({
     auth, passwords: createPasswordAuth({ db, clock, log, cost: COST, ...(guests ? { guests: true as const } : {}) }), accounts: changesOf(createAccountChanges({ db, clock, log, cost: COST })), api, files: FILES,
     ui: { publicUrl: 'https://visto.example.test', github, ...(open ? { open: true as const } : {}), ...(guests ? { guests: true as const } : {}) }, log,
+    ...(exportDecisions === undefined ? {} : { exportDecisions }),
     ...(!withInsight ? {} : {
       insight: {
         db, clock, inForce: () => parseConfig('model:\n  apiKey: { env: K }\n  model: vendor/model-a\n', { K: 'model-key-for-tests-only' }),
@@ -1094,13 +1097,154 @@ test('a handler of these routes that fails is internal_error, logged with its ro
   await h.db.close();
 });
 
+// -- the decisions export (the plan "Approval shadow", task 11) ------------------------------------------------------------
+
+const DECISIONS = '/api/repositories/acme/shop/decisions.csv';
+const CSV_HEADERS = {
+  'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="visto-ai-decisions-acme-shop-2026-03-01-2026-03-31.csv"',
+  'cache-control': 'no-store', ...SECURITY,
+};
+type Export = typeof decisionsCsv;
+/** A stub that records what it was asked and answers `answer`. */
+function recording(answer: Awaited<ReturnType<Export>> | Error = { csv: 'head\r\n', rows: 0 }): { stub: Export; calls: unknown[][] } {
+  const calls: unknown[][] = [];
+  const stub: Export = async (deps, repository, range) => {
+    calls.push([deps.threshold, repository, range]);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  return { stub, calls };
+}
+
+test("an admin downloads a repository's decisions as CSV", async () => {
+  const h = await harness(true, (real) => real, false, true);
+  const { cookie } = await adminSession(h);
+  h.logs.length = 0;
+  const answer = await h.send('GET', DECISIONS, { cookie, query: 'from=2026-03-01&to=2026-03-31' });
+  assert.deepEqual([answer.status, answer.headers], [200, CSV_HEADERS]);
+  assert.equal(String(answer.body), `${EXPORT_HEADER.join(',')}\r\n`);
+  assert.deepEqual(h.logs, [{ event: 'decisions_export', way: 'ui', repo: 'acme/shop', rows: 0 }]);
+  const all = await h.send('GET', '/api/repositories/Acme/Shop/decisions.csv', { cookie });
+  assert.equal(all.status, 200);
+  assert.equal(all.headers['content-disposition'], 'attachment; filename="visto-ai-decisions-acme-shop-all.csv"');
+  assert.deepEqual(h.logs[1], { event: 'decisions_export', way: 'ui', repo: 'acme/shop', rows: 0 });
+  await h.db.close();
+});
+
+test('the export is asked the lower-cased repository, its threshold in force and the range', async () => {
+  const { stub, calls } = recording({ csv: 'a,b\r\n', rows: 3 });
+  const h = await harness(true, (real) => real, false, true, false, false, stub);
+  const { cookie } = await adminSession(h);
+  const answer = await h.send('GET', '/api/repositories/Acme/Shop/decisions.csv', { cookie, query: 'from=2026-03-01&to=2026-03-31' });
+  assert.deepEqual([answer.status, answer.body], [200, 'a,b\r\n']);
+  assert.deepEqual(calls, [[70, 'acme/shop', { from: '2026-03-01', to: '2026-03-31' }]]);
+  await h.send('GET', DECISIONS, { cookie, query: 'from=&to=' });
+  assert.deepEqual(calls[1], [70, 'acme/shop', null]);
+  await h.db.close();
+});
+
+test('a viewer and a guest are refused, and nothing is read for them', async () => {
+  const { stub, calls } = recording();
+  const h = await guestHarness(false, stub);
+  await account(h, 'octo-viewer', 'viewer');
+  const viewer = await passwordSignIn(h, 'octo-viewer');
+  h.statements.length = 0;
+  assert.deepEqual(await h.send('GET', DECISIONS, { cookie: viewer.cookie }), error(403, 'forbidden'));
+  assert.deepEqual(await h.send('GET', DECISIONS, { cookie: GUEST }), error(401, 'signed_out'));
+  assert.deepEqual(await h.send('GET', DECISIONS), error(401, 'signed_out'));
+  assert.deepEqual(calls, []);
+  assert.equal(h.statements.some((text) => text.includes('review_runs')), false);
+  await h.db.close();
+});
+
+test('a malformed range, another method, a malformed name, and no insight', async () => {
+  const { stub, calls } = recording();
+  const h = await harness(true, (real) => real, false, true, false, false, stub);
+  const { cookie } = await adminSession(h);
+  for (const query of ['from=2026-03-01', 'from=2026-03-31&to=2026-03-01', 'from=2026-02-30&to=2026-03-01']) {
+    assert.deepEqual(await h.send('GET', DECISIONS, { cookie, query }), error(400, 'bad_request'), query);
+  }
+  assert.deepEqual(await h.send('POST', DECISIONS, { cookie }), error(405, 'method_not_allowed', { allow: 'GET' }));
+  for (const path of [`${DECISIONS}/`, `/api/repositories/${'a'.repeat(101)}/shop/decisions.csv`, '/api/repositories/acme/sh%6fp/decisions.csv', '/api/repositories/acme/decisions.csv']) {
+    assert.deepEqual(await h.send('GET', path, { cookie }), error(404, 'not_found'), path);
+  }
+  assert.deepEqual(calls, []);
+  await h.db.close();
+  const bare = await harness(true, (real) => real, false, false, false, false, stub);
+  const session = await bare.signIn();
+  bare.statements.length = 0;
+  assert.deepEqual(await bare.send('GET', DECISIONS, { cookie: session.cookie }), error(404, 'not_found'));
+  assert.deepEqual([bare.statements, calls], [[], []]);
+  await bare.db.close();
+});
+
+test('a range too large, and a second export while one runs', async () => {
+  let tooLarge = true;
+  const large: Export = async () => {
+    if (tooLarge) { tooLarge = false; return 'range_too_large'; }
+    return { csv: 'x\r\n', rows: 1 };
+  };
+  const a = await harness(true, (real) => real, false, true, false, false, large);
+  const first = await adminSession(a);
+  assert.deepEqual(await a.send('GET', DECISIONS, { cookie: first.cookie }), error(422, 'range_too_large'));
+  // A refused range lets the next one in.
+  assert.equal((await a.send('GET', DECISIONS, { cookie: first.cookie })).status, 200);
+  await a.db.close();
+
+  let throws = true;
+  const boom: Export = async () => {
+    if (throws) { throws = false; throw new Error('boom'); }
+    return { csv: 'x\r\n', rows: 1 };
+  };
+  const b = await harness(true, (real) => real, false, true, false, false, boom);
+  const second = await adminSession(b);
+  assert.equal((await b.send('GET', DECISIONS, { cookie: second.cookie })).status, 500);
+  // An export that threw lets the next one in.
+  assert.equal((await b.send('GET', DECISIONS, { cookie: second.cookie })).status, 200);
+  await b.db.close();
+
+  let release: () => void = () => {};
+  let started: () => void = () => {};
+  const begun = new Promise<void>((resolve) => { started = resolve; });
+  let held = true;
+  const stub: Export = async () => {
+    if (held) {
+      started();
+      await new Promise<void>((resolve) => { release = resolve; });
+    }
+    return { csv: 'x\r\n', rows: 1 };
+  };
+  const h = await harness(true, (real) => real, false, true, false, false, stub);
+  const { cookie } = await adminSession(h);
+  const running = h.send('GET', DECISIONS, { cookie });
+  await begun;
+  assert.deepEqual(await h.send('GET', DECISIONS, { cookie }), error(503, 'busy'));
+  held = false;
+  release();
+  assert.equal((await running).status, 200);
+  assert.equal((await h.send('GET', DECISIONS, { cookie })).status, 200);
+  await h.db.close();
+
+  let stops = true;
+  const once: Export = async () => {
+    if (stops) { stops = false; throw new Error('stopped'); }
+    return { csv: 'x\r\n', rows: 1 };
+  };
+  const stopped = await harness(true, (real) => real, false, true, false, false, once);
+  const admin = await adminSession(stopped);
+  assert.deepEqual(await stopped.send('GET', DECISIONS, { cookie: admin.cookie }), error(503, 'busy'));
+  // A stopped export lets the next one in.
+  assert.equal((await stopped.send('GET', DECISIONS, { cookie: admin.cookie })).status, 200);
+  await stopped.db.close();
+});
+
 // -- a guest (the design "Look without signing in", 4.2) ---------------------------------------------------------------
 
 const GUEST = '__Host-visto_guest=1';
 const GUEST_SET = '__Host-visto_guest=1; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Strict';
 const GUEST_CLEARED = '__Host-visto_guest=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict';
 /** Open sign-in with guests, the insight routes given; the settings routes too with `withSettings`. */
-const guestHarness = (withSettings = false): Promise<Harness> => harness(true, (real) => real, withSettings, true, true, true);
+const guestHarness = (withSettings = false, exportDecisions?: typeof decisionsCsv): Promise<Harness> => harness(true, (real) => real, withSettings, true, true, true, exportDecisions);
 const setCookies = (answer: UiAnswer): string[] => [answer.headers['set-cookie'] ?? []].flat();
 
 test("with guests on, the ways say so, and a guest comes in from the page's origin only", async () => {
@@ -1145,6 +1289,7 @@ test('a guest reads every reading route and is refused every other as signed out
   const changes: Array<[string, string]> = [
     ['POST', `/api/reviews/${failed}/retry`], ['POST', '/api/me/password'], ['GET', '/api/accounts'], ['POST', '/api/accounts/new'],
     ['POST', '/api/accounts/role'], ['POST', '/api/accounts/reset'], ['POST', '/api/accounts/remove'], ['PUT', '/api/memory/1'],
+    ['GET', '/api/repositories/acme/shop/decisions.csv'],
   ];
   for (const [method, path] of changes) {
     assert.deepEqual(await h.send(method, path, { cookie: GUEST, csrf: '', origin: ORIGIN, type: JSON_TYPE, body: '{}' }), error(401, 'signed_out'), path);

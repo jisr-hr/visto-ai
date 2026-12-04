@@ -111,6 +111,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['quality', repository, window]);
       return over.quality ? over.quality(repository, window) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
+    decisions: (repository, range) => {
+      calls.push(['decisions', repository, range]);
+      return over.decisions ? over.decisions(repository, range) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    },
     memory: (query) => {
       calls.push(['memory', query]);
       return over.memory ? over.memory(query) : Promise.reject(new RequestFailed(500, 'not_expected'));

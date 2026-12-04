@@ -1,5 +1,5 @@
 // src/engine/types.ts
-import type { ChangedFile, PullRequestInfo, Side, Source } from '../forge/types.ts';
+import type { ChangedFile, DefaultBranchEntry, PullRequestInfo, Side, Source } from '../forge/types.ts';
 import type { FileScore, ScoreEntry, ScoreHistory, Verdict } from './score/types.ts';
 
 export type Severity = 'blocker' | 'major' | 'minor';
@@ -24,7 +24,8 @@ export interface ModelResponse {
 export interface ModelClient { complete(request: ModelRequest): Promise<ModelResponse> }
 
 export interface Limits { inputTokensPerCall: number; batchesPerReview: number; modelTimeoutSeconds: number }
-export interface RepoConfig { primaryBranches: string[]; scoreThreshold: number }
+/** `instructionFiles` are paths from the repository root; absent reads none. */
+export interface RepoConfig { primaryBranches: string[]; scoreThreshold: number; instructionFiles?: string[] }
 
 export interface EarlierReply { author: string; kind: 'person' | 'bot' | 'app'; body: string }
 export interface EarlierThread {
@@ -152,6 +153,13 @@ export type MemoryState = 'ok' | 'empty' | 'skipped' | 'error';
 export interface LessonsStatus { status: MemoryState; code: string; shown: number }   // code: a short code; shown: the lessons shown
 // lessons: absent when the memory has no `lessons`, and when the review ended before they were asked.
 export interface MemoryStatus { status: MemoryState; code: string; lines: number; lessons?: LessonsStatus }   // code: a short code; lines: the lines shown
+// code: ok, no_match (no rule is for a file the review sends) or no_model_call; shown: the rules shown; written: the rules the file holds
+export interface RulesStatus { status: 'ok' | 'empty' | 'skipped'; code: string; shown: number; written: number }
+// One per instruction file read, in list order, a listed directory's files where it stood. code: ok, empty, not_a_file, not_text,
+// import_only, bad_patterns, no_match, same_text, over_total, no_room, no_model_call or the read's code. A directory has its own,
+// after its files, only for empty/no_files, skipped/over_count and a failed listing.
+// chars: the cleaned length, after a header; shown: the characters of it shown
+export interface InstructionStatus { path: string; status: 'ok' | 'empty' | 'skipped' | 'error'; code: string; chars: number; shown: number }
 
 /** How far a review's model calls have got. */
 export interface ReviewProgress {
@@ -197,8 +205,10 @@ export interface ReviewResult {
   usage: Usage;
   models: string[];           // models that answered, distinct, in first-seen order
   providers: string[];        // upstream providers that answered, distinct, in first-seen order
-  // extensions: absent when no provider was asked; mcp: absent when no server was considered; memory: absent when no memory was given, and when the review ended before it was asked
-  dependencies: { model: 'ok' | 'error'; extensions?: Record<string, ExtensionStatus>; mcp?: Record<string, McpStatus>; memory?: MemoryStatus };
+  // extensions: absent when no provider was asked; mcp: absent when no server was considered; memory: absent when no memory was given, and when the review ended before it was asked;
+  // rules: absent when the repository's file holds no rule or cannot be used, and when the review ended before its batches were packed;
+  // instructions: one status for each listed file that exists or could not be read, in list order; absent when there is none, and when none was read
+  dependencies: { model: 'ok' | 'error'; extensions?: Record<string, ExtensionStatus>; mcp?: Record<string, McpStatus>; memory?: MemoryStatus; rules?: RulesStatus; instructions?: InstructionStatus[] };
   audit: AuditEntry[];
   scores: FileScore[];        // one per changed file; empty when the review failed
   verdict: Verdict;
@@ -212,7 +222,7 @@ export interface ReviewResult {
   blockingOnUnchanged?: number;       // in a full review of a later head: its blocker and major findings on lines unchanged since their file was last read
   acceptance?: AcceptanceRow[];       // one row for each criterion, in the order shown; absent when no criterion was supplied, and on a failed review
 }
-export type { ChangedFile, PullRequestInfo, Side, Source };
+export type { ChangedFile, DefaultBranchEntry, PullRequestInfo, Side, Source };
 export type {
   Anchor,
   Block,

@@ -372,9 +372,11 @@ const RUN_OK = recordedWith(approvable());
 /** An earlier review of the pull request, published as review 480. */
 const EARLIER: StoredRun = { ...RUN_OK, id: 3, job: 2, published: true, reviewId: '480', publishedAt: at(0) };
 const ctx = (over: Partial<ApprovalContext> = {}): ApprovalContext => ({
-  rule: 'strict', clearByReply: true, threshold: 70, runs: [RUN_OK], stored: [], enforcedCheck: () => null, drawn: () => false,
+  mode: 'on', rule: 'strict', clearByReply: true, threshold: 70, runs: [RUN_OK], stored: [], enforcedCheck: () => null, drawn: () => false,
   authors: [], isTeamMember: () => Promise.reject(new Error('not_used')), ...over,
 });
+/** What a decision's sentence needs beyond its code, with the threshold and the thread rule of `ctx()`. */
+const det = (read: string | null = null, threads: ApprovalThreads = 'strict') => ({ threshold: 70, threads, read });
 const para = (decided: ApprovalCode, more: { code?: string; rule?: ApprovalThreads } = {}): string =>
   approvalParagraph(decided, { head: 'h1', threshold: 70, rule: more.rule ?? 'strict', ...(more.code === undefined ? {} : { code: more.code }) });
 /** The body this job renders for `result` with the paragraph `p`. */
@@ -425,7 +427,7 @@ test('an approvable review is posted as an approval that ends with the approved 
   const body = withPara(approvable(), para('approved'));
   assert.ok(body.endsWith(`\n\n${para('approved')}`));
   assert.deepEqual(await publishRun(h.deps, h.args), {
-    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false },
+    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false, detail: det() },
   });
   assert.deepEqual(h.calls, [['readPullRequest'], ['listOwnReviews'], ['listThreads'], ['staleApprovals', 'main'], ['publishReview', 'h1', body, 1]]);
   assert.deepEqual(h.drafts, [{ commit: 'h1', body, comments: RUN_OK.comments, event: 'approve' }]);
@@ -468,7 +470,7 @@ test('each refusal posts a comment that ends with its paragraph, and reads no fu
     const body = withPara(recorded.result as ReviewResult, p);
     assert.ok(body.endsWith(`\n\n${p}`), code);
     assert.deepEqual(await publishRun(h.deps, h.args), {
-      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code, dismissed: false },
+      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code, dismissed: false, detail: det(shown ?? null) },
     }, code);
     assert.deepEqual(names(h.calls), reads, code);
     assert.deepEqual(h.drafts, [{ commit: 'h1', body, comments: recorded.comments }], code);
@@ -479,7 +481,7 @@ test('each refusal posts a comment that ends with its paragraph, and reads no fu
   delete bare.deps.approvals;
   const out = await publishRun(bare.deps, bare.args);
   assert.equal(out.kind === 'published' && out.body, withPara(approvable(), para('rule_unreadable', { code: 'internal_error' })));
-  assert.deepEqual(out.kind === 'published' && out.approval, { approved: false, code: 'rule_unreadable', dismissed: false });
+  assert.deepEqual(out.kind === 'published' && out.approval, { approved: false, code: 'rule_unreadable', dismissed: false, detail: det('internal_error') });
   assert.deepEqual(names(bare.calls), upToThreads);
 });
 
@@ -489,7 +491,7 @@ test('a thread list that cannot be read is threads_unreadable, never no thread',
     const h = onHarness({ threads });
     const body = withPara(approvable(), para('threads_unreadable', { code: shown }));
     assert.deepEqual(await publishRun(h.deps, h.args), {
-      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'threads_unreadable', dismissed: false },
+      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'threads_unreadable', dismissed: false, detail: det(shown) },
     }, shown);
     assert.deepEqual(names(h.calls), ['readPullRequest', 'listOwnReviews', 'listThreads', 'publishReview'], shown);
     assert.equal('event' in h.drafts[0]!, false);
@@ -501,7 +503,7 @@ test('a stored finding whose thread is gone is open_thread, and the rule is not 
     const h = onHarness({ approval: ctx({ rule, runs: [EARLIER, RUN_OK], stored: [STORED_MAJOR] }), threads: [] });
     const body = withPara(approvable(), approvalParagraph('open_thread', { head: 'h1', threshold: 70, rule }));
     assert.deepEqual(await publishRun(h.deps, h.args), {
-      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'open_thread', dismissed: false },
+      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'open_thread', dismissed: false, detail: det(null, rule) },
     }, rule);
     assert.deepEqual(names(h.calls), ['readPullRequest', 'listOwnReviews', 'listThreads', 'publishReview'], rule);
   }
@@ -512,7 +514,7 @@ test('runs or comments that could not be read are record_unreadable, and the rev
     const h = onHarness({ approval: ctx(over) });
     const body = withPara(approvable(), para('record_unreadable'));
     assert.deepEqual(await publishRun(h.deps, h.args), {
-      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'record_unreadable', dismissed: false },
+      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'record_unreadable', dismissed: false, detail: det() },
     }, JSON.stringify(over));
     assert.deepEqual(names(h.calls), ['readPullRequest', 'listOwnReviews', 'publishReview']);
     assert.deepEqual(h.drafts, [{ commit: 'h1', body, comments: RUN_OK.comments }]);
@@ -549,7 +551,7 @@ test('an approval GitHub refuses is posted once more as a comment with the refus
   const refused = para('refused', { code: 'review_rejected' });
   const asComment = withPara(approvable(), refused);
   const bodyOnly = withPara(approvable(), refused, false);
-  const outcome = { approval: { approved: false, code: 'refused', dismissed: false }, adopted: false };
+  const outcome = { approval: { approved: false, code: 'refused', dismissed: false, detail: det('review_rejected') }, adopted: false };
   // Refused once: the same comments, as a comment.
   const once = onHarness({ posts: [REJECTED(), { id: '502' }] });
   assert.deepEqual(await publishRun(once.deps, once.args), { kind: 'published', reviewId: '502', body: asComment, inlineDropped: false, notesDropped: false, ...outcome });
@@ -636,7 +638,7 @@ test('when the body cannot be rendered again the recorded body is posted with th
   h.deps.lineUrl = () => { throw new Error('no_link'); };
   const body = fitBody(recorded.body, para('approved'));
   assert.deepEqual(await publishRun(h.deps, h.args), {
-    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false },
+    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false, detail: det() },
   });
   assert.deepEqual(h.drafts, [{ commit: 'h1', body, comments: recorded.comments, event: 'approve' }]);
 });
@@ -649,7 +651,7 @@ test("the prefix never names the current job's requester for a run they did not 
   const h = harness({ ...theirs, approval: ctx({ runs: [manual] }) });
   const body = fitBody(manual.body, para('approved'));
   assert.deepEqual(await publishRun(h.deps, h.args), {
-    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false },
+    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false, detail: det() },
   });
   assert.equal(h.drafts[0]?.body.includes('@octo-dev'), false);
   // GitHub refuses inline: the body alone is rendered with the run's own trigger and no requester, with approval on and off,
@@ -677,7 +679,7 @@ test("the prefix never names the current job's requester for a run they did not 
 
 test('under the strict rule the author alone, replying and resolving, closes nothing, and the review is not approved', async () => {
   const on = { approval: ctx({ runs: [EARLIER, RUN_OK], stored: [STORED_MAJOR] }) };
-  const open = { approved: false, code: 'open_thread', dismissed: false };
+  const open = { approved: false, code: 'open_thread', dismissed: false, detail: det() };
   const byAuthor = onHarness({ ...on, threads: [repliedThread('octo-dev', 'owner')] });
   const out = await publishRun(byAuthor.deps, byAuthor.args);
   assert.deepEqual(out.kind === 'published' && out.approval, open);
@@ -686,7 +688,7 @@ test('under the strict rule the author alone, replying and resolving, closes not
   // A member who is not the author closes it.
   const byMember = onHarness({ ...on, threads: [repliedThread('octo-lead', 'member')] });
   const closed = await publishRun(byMember.deps, byMember.args);
-  assert.deepEqual(closed.kind === 'published' && closed.approval, { approved: true, code: 'approved', dismissed: false });
+  assert.deepEqual(closed.kind === 'published' && closed.approval, { approved: true, code: 'approved', dismissed: false, detail: det() });
   // The author is the live pull request's: when it is that member, the same reply closes nothing.
   const theirOwn = onHarness({ ...on, live: { ...LIVE_OK, info: { ...LIVE_OK.info, author: 'octo-lead' } }, threads: [repliedThread('octo-lead', 'member')] });
   const held = await publishRun(theirOwn.deps, theirOwn.args);
@@ -698,13 +700,13 @@ test("under the gate rule with clearing by reply off a person's reply clears not
   const threads = [repliedThread('octo-lead', 'member')];
   const off = onHarness({ approval: ctx({ rule: 'gate', clearByReply: false, runs: [EARLIER, RUN_OK], stored: [STORED_MAJOR] }), threads });
   const out = await publishRun(off.deps, off.args);
-  assert.deepEqual(out.kind === 'published' && out.approval, { approved: false, code: 'open_thread', dismissed: false });
+  assert.deepEqual(out.kind === 'published' && out.approval, { approved: false, code: 'open_thread', dismissed: false, detail: det(null, 'gate') });
   assert.deepEqual(names(off.calls), ['readPullRequest', 'listOwnReviews', 'listThreads', 'publishReview']);
   assert.deepEqual(off.drafts, [{ commit: 'h1', body: withPara(approvable(), para('open_thread', { rule: 'gate' })), comments: RUN_OK.comments }]);
   // With clearing by reply on, the same reply clears it.
   const on = onHarness({ approval: ctx({ rule: 'gate', clearByReply: true, runs: [EARLIER, RUN_OK], stored: [STORED_MAJOR] }), threads });
   const cleared = await publishRun(on.deps, on.args);
-  assert.deepEqual(cleared.kind === 'published' && cleared.approval, { approved: true, code: 'approved', dismissed: false });
+  assert.deepEqual(cleared.kind === 'published' && cleared.approval, { approved: true, code: 'approved', dismissed: false, detail: det(null, 'gate') });
 });
 
 test('where the gate enforces on the base branch its check is named to the rule read, and a branch that requires it is approved', async () => {
@@ -712,14 +714,14 @@ test('where the gate enforces on the base branch its check is named to the rule 
   const gated = onHarness({ approval: ctx({ enforcedCheck }), rule: 'gated' });
   const body = withPara(approvable(), para('approved'));
   assert.deepEqual(await publishRun(gated.deps, gated.args), {
-    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false },
+    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false, detail: det() },
   });
   assert.deepEqual(gated.calls.find((c) => c[0] === 'staleApprovals'), ['staleApprovals', 'main', 'AI Review']);
   assert.equal(gated.drafts[0]!.event, 'approve');
   // Neither dismissing nor requiring it: rule_off, as before.
   const kept = onHarness({ approval: ctx({ enforcedCheck }), rule: 'kept' });
   const out = await publishRun(kept.deps, kept.args);
-  assert.deepEqual(out.kind === 'published' && out.approval, { approved: false, code: 'rule_off', dismissed: false });
+  assert.deepEqual(out.kind === 'published' && out.approval, { approved: false, code: 'rule_off', dismissed: false, detail: det() });
   // On a base branch the gate does not enforce on, no check is named.
   const other = onHarness({ approval: ctx({ enforcedCheck }), live: { ...LIVE_OK, info: { ...LIVE_OK.info, baseBranch: 'release/1.0' } } });
   await publishRun(other.deps, other.args);
@@ -731,7 +733,7 @@ test('a rule answer that is neither dismissed nor kept is no answer, and the rev
   for (const answer of ['yes', true, undefined, null, 'DISMISSED', {}]) {
     const h = onHarness({ rule: answer });
     assert.deepEqual(await publishRun(h.deps, h.args), {
-      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'rule_unreadable', dismissed: false },
+      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'rule_unreadable', dismissed: false, detail: det('internal_error') },
     }, String(answer));
     assert.deepEqual(h.drafts, [{ commit: 'h1', body, comments: RUN_OK.comments }], String(answer));
   }
@@ -742,7 +744,7 @@ test('a review a later start publishes is approved without its notes', async () 
   const h = onHarness({ run: noted, approval: ctx({ runs: [noted] }), resumed: true });
   const body = withPara(approvable(), para('approved'));
   assert.deepEqual(await publishRun(h.deps, h.args), {
-    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: true, adopted: false, approval: { approved: true, code: 'approved', dismissed: false },
+    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: true, adopted: false, approval: { approved: true, code: 'approved', dismissed: false, detail: det() },
   });
   assert.deepEqual(h.drafts, [{ commit: 'h1', body, comments: [FINDING], event: 'approve' }]);
 });
@@ -753,7 +755,7 @@ test('a repair of the stored comments that throws leaves them as read, and the r
   const h = onHarness({ approval: ctx({ runs: [EARLIER, RUN_OK] }), threads: [empty] });
   const body = withPara(approvable(), para('open_thread'));
   assert.deepEqual(await publishRun(h.deps, h.args), {
-    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'open_thread', dismissed: false },
+    kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'open_thread', dismissed: false, detail: det() },
   });
   assert.deepEqual(names(h.calls), ['readPullRequest', 'listOwnReviews', 'listThreads', 'publishReview']);
 });
@@ -780,14 +782,14 @@ test('runs or comments handed in as something that is no list could not be read 
   for (const over of [{ stored: {} }, { runs: {} }, { stored: 'x' }]) {
     const h = onHarness({ approval: ctx(over as Partial<ApprovalContext>) });
     assert.deepEqual(await publishRun(h.deps, h.args), {
-      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'record_unreadable', dismissed: false },
+      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: false, code: 'record_unreadable', dismissed: false, detail: det() },
     }, JSON.stringify(over));
     assert.deepEqual(names(h.calls), ['readPullRequest', 'listOwnReviews', 'publishReview'], JSON.stringify(over));
   }
 });
 
 // The audit sample.
-const AUDITED = { approved: false, code: 'audit_sample', dismissed: false } as const;
+const AUDITED = { approved: false, code: 'audit_sample', dismissed: false, detail: det() } as const;
 /** Approval on, with a draw that answers `answer` and is put in the calls, as ['drawn'], each time it is asked. */
 const drawnHarness = (options: Options = {}, over: Partial<ApprovalContext> = {}, answer = false) => {
   const into: { calls: unknown[][] } = { calls: [] };
@@ -808,7 +810,7 @@ test('a review drawn for the audit sample is posted as a comment that ends with 
   // A branch that keeps stale approvals is named, drawn or not.
   const kept = onHarness({ approval: ctx({ drawn: () => true }), rule: 'kept' });
   const out = await publishRun(kept.deps, kept.args);
-  assert.deepEqual(out.kind === 'published' && out.approval, { approved: false, code: 'rule_off', dismissed: false });
+  assert.deepEqual(out.kind === 'published' && out.approval, { approved: false, code: 'rule_off', dismissed: false, detail: det() });
   assert.equal(out.kind === 'published' && out.body, withPara(approvable(), para('rule_off')));
   assert.equal('event' in kept.drafts[0]!, false);
 });
@@ -817,12 +819,12 @@ test('the draw is asked once, last, and only when every other condition held', a
   // Approvable: asked once, after the rule was read and before the post.
   const ok = drawnHarness();
   const out = await publishRun(ok.deps, ok.args);
-  assert.deepEqual(out.kind === 'published' && out.approval, { approved: true, code: 'approved', dismissed: false });
+  assert.deepEqual(out.kind === 'published' && out.approval, { approved: true, code: 'approved', dismissed: false, detail: det() });
   assert.deepEqual(names(ok.calls), ['readPullRequest', 'listOwnReviews', 'listThreads', 'staleApprovals', 'drawn', 'publishReview']);
   // An approval GitHub refuses is posted again as a comment: the draw is not asked again.
   const refused = drawnHarness({ posts: [REJECTED(), { id: '502' }] });
   const again = await publishRun(refused.deps, refused.args);
-  assert.deepEqual(again.kind === 'published' && again.approval, { approved: false, code: 'refused', dismissed: false });
+  assert.deepEqual(again.kind === 'published' && again.approval, { approved: false, code: 'refused', dismissed: false, detail: det('review_rejected') });
   assert.deepEqual(names(refused.calls), ['readPullRequest', 'listOwnReviews', 'listThreads', 'staleApprovals', 'drawn', 'publishReview', 'publishReview']);
   // Never asked when a condition before it refused, nor on a path that decides nothing.
   const NOT_COVERED = recordedWith(okResult());
@@ -863,7 +865,7 @@ test('a draw that throws or answers anything but false is an audit, never an app
   const h = onHarness({ approval: ctx({ drawn: () => false }) });
   const approved = withPara(approvable(), para('approved'));
   assert.deepEqual(await publishRun(h.deps, h.args), {
-    kind: 'published', reviewId: '501', body: approved, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false },
+    kind: 'published', reviewId: '501', body: approved, inlineDropped: false, notesDropped: false, adopted: false, approval: { approved: true, code: 'approved', dismissed: false, detail: det() },
   });
   assert.deepEqual(h.drafts, [{ commit: 'h1', body: approved, comments: RUN_OK.comments, event: 'approve' }]);
 });
@@ -890,4 +892,191 @@ test('when GitHub refuses the comment of an audited review it is posted as today
     { commit: 'h1', body: bodyOnly, comments: [] },
   ]);
   assert.equal(names(three.calls).filter((c) => c === 'drawn').length, 1);
+});
+
+// Shadow: the decision is made and carried out, and the review is posted as with approval off.
+const shadowed = ctx({ mode: 'shadow' });
+/** Shadow: an approvable run on a pull request from the repository itself, the read of the pull request in the calls. */
+const shadowHarness = (options: Options = {}) => harness({ run: RUN_OK, live: LIVE_OK, approval: shadowed, readsLive: true, ...options });
+/** The same options with approval off: what it posts, and its outcome. */
+const offRun = async (options: Options = {}): Promise<{ out: PublishOutcome; drafts: ReviewDraft[] }> => {
+  const rest: Options = { ...options };
+  delete rest.approval;
+  const h = harness({ run: RUN_OK, live: LIVE_OK, readsLive: true, ...rest });
+  return { out: await publishRun(h.deps, h.args), drafts: h.drafts };
+};
+
+test('in shadow an approvable review is posted exactly as with approval off, and the outcome says it would approve', async () => {
+  const h = harness({ run: RUN_OK, live: LIVE_OK, approval: shadowed, readsLive: true });
+  assert.deepEqual(await publishRun(h.deps, h.args), {
+    kind: 'published', reviewId: '501', body: RUN_OK.body, inlineDropped: false, notesDropped: false, adopted: false,
+    shadow: { code: 'approved', rule: 'on', detail: { threshold: 70, threads: 'strict', read: null } },
+  });
+  assert.deepEqual(h.drafts, (await offRun()).drafts);
+  assert.equal('event' in h.drafts[0]!, false);
+  assert.ok(para('approved').includes('automatically'));
+  assert.equal(h.drafts[0]!.body.includes('automatically'), false);
+  assert.deepEqual(names(h.calls), ['readPullRequest', 'listOwnReviews', 'listThreads', 'staleApprovals', 'publishReview']);
+});
+
+test("in shadow the base branch's rule does not decide, and its state is kept", async () => {
+  const cases: Array<[Options, string]> = [
+    [{ rule: 'dismissed' }, 'on'], [{ rule: 'gated' }, 'on'], [{ rule: 'kept' }, 'off'],
+    [{ rule: new Error('github_403') }, 'github_403'], [{ rule: new Error('Something private') }, 'internal_error'], [{ rule: 'maybe' }, 'internal_error'],
+  ];
+  for (const [options, rule] of cases) {
+    const h = shadowHarness(options);
+    const out = await publishRun(h.deps, h.args);
+    assert.deepEqual(out, { ...(await offRun(options)).out, shadow: { code: 'approved', rule, detail: det() } }, rule);
+    assert.deepEqual(h.drafts, (await offRun(options)).drafts, rule);
+  }
+  // With no approvals at hand the rule cannot be read.
+  const bare = shadowHarness();
+  delete bare.deps.approvals;
+  const out = await publishRun(bare.deps, bare.args);
+  assert.deepEqual(out.kind === 'published' && out.shadow, { code: 'approved', rule: 'internal_error', detail: det() });
+  assert.deepEqual(bare.drafts, (await offRun()).drafts);
+  assert.deepEqual(names(bare.calls), ['readPullRequest', 'listOwnReviews', 'listThreads', 'publishReview']);
+});
+
+test('in shadow the audit is never drawn', async () => {
+  let count = 0;
+  const h = shadowHarness({ approval: ctx({ mode: 'shadow', drawn: () => { count += 1; throw new Error('not_used'); } }) });
+  const out = await publishRun(h.deps, h.args);
+  assert.equal(out.kind === 'published' && out.shadow?.code, 'approved');
+  assert.equal(count, 0);
+  assert.deepEqual(h.drafts, (await offRun()).drafts);
+});
+
+test('in shadow a listed team is read as with approval on', async () => {
+  const asked: Array<[string, string]> = [];
+  const calls: { into: unknown[][] } = { into: [] };
+  const h = shadowHarness({
+    approval: ctx({ mode: 'shadow', authors: ['acme/core'], isTeamMember: (team, login) => (asked.push([team, login]), calls.into.push(['isTeamMember']), Promise.resolve(true)) }),
+  });
+  calls.into = h.calls;
+  const out = await publishRun(h.deps, h.args);
+  assert.equal(out.kind === 'published' && out.shadow?.code, 'approved');
+  assert.deepEqual(asked, [['acme/core', 'octo-dev']]);
+  assert.deepEqual(names(h.calls), ['readPullRequest', 'listOwnReviews', 'isTeamMember', 'listThreads', 'staleApprovals', 'publishReview']);
+});
+
+test('in shadow the first condition that fails is the would-be code, and the rule is not read', async () => {
+  const HIGH = recordedWith(approvable({ scores: [fileScore('a.ts', 80)], verdict: { threshold: 70, needsHuman: true, highest: 80 } }));
+  const cases: Array<[Options, string, string | null]> = [
+    [{ run: HIGH, approval: ctx({ mode: 'shadow', runs: [HIGH] }) }, 'needs_human', null],
+    [{ live: { ...LIVE_OK, info: { ...LIVE_OK.info, draft: true } } }, 'draft', null],
+    [{ approval: ctx({ mode: 'shadow', authors: ['octo-lead'] }) }, 'author_not_listed', null],
+    [{ threads: new Error('github_502') }, 'threads_unreadable', 'github_502'],
+    [{ approval: ctx({ mode: 'shadow', runs: [EARLIER, RUN_OK], stored: [STORED_MAJOR] }), threads: [appThread('8001')] }, 'open_thread', null],
+    [{ approval: ctx({ mode: 'shadow', runs: null }) }, 'record_unreadable', null],
+  ];
+  for (const [options, code, read] of cases) {
+    const h = shadowHarness(options);
+    const out = await publishRun(h.deps, h.args);
+    const off = await offRun(options);
+    assert.equal(out.kind === 'published' && out.body, (options.run ?? RUN_OK).body, code);
+    assert.deepEqual(out, { ...off.out, shadow: { code, rule: null, detail: det(read) } }, code);
+    assert.equal(names(h.calls).includes('staleApprovals'), false, code);
+    assert.deepEqual(h.drafts, off.drafts, code);
+  }
+});
+
+test('in shadow every way a post can end posts what approval off posts', async () => {
+  const noted: StoredRun = { ...RUN_OK, comments: [FINDING, NOTE] };
+  const notedCtx = ctx({ mode: 'shadow', runs: [noted] });
+  const manual = recordedWith(approvable(), { trigger: 'manual', requestedBy: 'octo-lead' });
+  const theirs = { run: manual, approval: ctx({ mode: 'shadow', runs: [manual] }), ownRun: false, trigger: 'manual', requestedBy: 'octo-dev' } as const;
+  const cases: Array<[string, Options]> = [
+    ['notes refused once', { run: noted, approval: notedCtx, posts: [REJECTED(), { id: '502' }] }],
+    ['the body-only fallback', { run: noted, approval: notedCtx, posts: [REJECTED(), REJECTED(), { id: '503' }] }],
+    ['inline refused, no note', { posts: [REJECTED(), { id: '502' }] }],
+    ['resumed', { run: noted, approval: notedCtx, resumed: true }],
+    ['resumed and refused', { run: noted, approval: notedCtx, resumed: true, posts: [REJECTED(), { id: '502' }] }],
+    ['another job recorded it', theirs],
+    ['another job recorded it, refused inline', { ...theirs, posts: [REJECTED(), { id: '502' }] }],
+  ];
+  for (const [name, options] of cases) {
+    const h = shadowHarness(options);
+    const out = await publishRun(h.deps, h.args);
+    const off = await offRun(options);
+    assert.equal(off.out.kind, 'published', name);
+    assert.deepEqual(out, { ...off.out, shadow: { code: 'approved', rule: 'on', detail: det() } }, name);
+    assert.equal('approval' in out, false, name);
+    assert.deepEqual(h.drafts, off.drafts, name);
+    for (const d of h.drafts) assert.equal('event' in d, false, name);
+  }
+  // Refused every time: rejected, as with approval off.
+  const rejected = shadowHarness({ posts: [REJECTED(), REJECTED()] });
+  assert.deepEqual(await publishRun(rejected.deps, rejected.args), { kind: 'rejected' });
+  assert.deepEqual(rejected.drafts, (await offRun({ posts: [REJECTED(), REJECTED()] })).drafts);
+});
+
+test('an adopted review is not decided in shadow', async () => {
+  for (const state of ['commented', 'approved', 'dismissed', undefined] as const) {
+    const own = [{ id: '480', commit: 'h1', ...(state === undefined ? {} : { state }) }];
+    const h = shadowHarness({ own });
+    const out = await publishRun(h.deps, h.args);
+    const name = String(state);
+    assert.equal(out.kind === 'published' && out.adopted, true, name);
+    assert.equal('shadow' in out, false, name);
+    assert.equal(names(h.calls).includes('listThreads'), false, name);
+    assert.deepEqual(out, (await offRun({ own })).out, name);
+  }
+  const held = shadowHarness({ own: [{ id: '480', commit: 'h1', state: 'approved' }] });
+  const out = await publishRun(held.deps, held.args);
+  assert.deepEqual(out.kind === 'published' && out.approval, { approved: true, code: null, dismissed: false });
+});
+
+test('with approval on the outcome carries what its sentence needs', async () => {
+  const approved = await publishRun(onHarness().deps, onHarness().args);
+  assert.deepEqual(approved.kind === 'published' && approved.approval?.detail, { threshold: 70, threads: 'strict', read: null });
+  const unread = onHarness({ threads: new Error('github_502') });
+  const threads = await publishRun(unread.deps, unread.args);
+  assert.deepEqual(threads.kind === 'published' && threads.approval?.detail, { threshold: 70, threads: 'strict', read: 'github_502' });
+  const refused = onHarness({ posts: [REJECTED(), { id: '502' }] });
+  const again = await publishRun(refused.deps, refused.args);
+  assert.deepEqual(again.kind === 'published' && again.approval, { approved: false, code: 'refused', dismissed: false, detail: { threshold: 70, threads: 'strict', read: 'review_rejected' } });
+  // The threshold and the rule in force at the decision.
+  const other = onHarness({ approval: ctx({ threshold: 60, rule: 'gate' }) });
+  const out = await publishRun(other.deps, other.args);
+  assert.deepEqual(out.kind === 'published' && out.approval?.detail, { threshold: 60, threads: 'gate', read: null });
+});
+
+test("a failed rule read whose message is a state's name is unreadable, never the state", async () => {
+  for (const message of ['on', 'off']) {
+    // Approval on: never an approval, never rule_off.
+    const h = onHarness({ rule: new Error(message) });
+    const out = await publishRun(h.deps, h.args);
+    const body = withPara(approvable(), para('rule_unreadable', { code: 'internal_error' }));
+    assert.deepEqual(out, {
+      kind: 'published', reviewId: '501', body, inlineDropped: false, notesDropped: false, adopted: false,
+      approval: { approved: false, code: 'rule_unreadable', dismissed: false, detail: det('internal_error') },
+    }, message);
+    assert.deepEqual(h.drafts, [{ commit: 'h1', body, comments: RUN_OK.comments }], message);
+    // Shadow: the stored rule is the read that failed, not the state.
+    const s = shadowHarness({ rule: new Error(message) });
+    const shadowOut = await publishRun(s.deps, s.args);
+    assert.deepEqual(shadowOut.kind === 'published' && shadowOut.shadow, { code: 'approved', rule: 'internal_error', detail: det() }, message);
+    assert.deepEqual(s.drafts, (await offRun({ rule: new Error(message) })).drafts, message);
+  }
+});
+
+test('in shadow a decision that throws posts what approval off posts, with no decision told', async () => {
+  const throwing = (mode: 'on' | 'shadow'): ApprovalContext => {
+    const c = ctx({ mode });
+    Object.defineProperty(c, 'runs', { get: () => { throw new Error('boom'); } });
+    return c;
+  };
+  const h = shadowHarness({ approval: throwing('shadow') });
+  const out = await publishRun(h.deps, h.args);
+  const off = await offRun();
+  assert.deepEqual(out, off.out);
+  assert.equal('shadow' in out, false);
+  assert.equal('approval' in out, false);
+  assert.deepEqual(h.drafts, off.drafts);
+  // With approval on a throw is never an approval: the publication fails as it did.
+  const on = onHarness({ approval: throwing('on') });
+  assert.deepEqual(await publishRun(on.deps, on.args), { kind: 'failed', code: 'boom' });
+  assert.deepEqual(on.drafts, []);
 });

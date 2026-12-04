@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { testDb } from './testing.ts';
 import type { Db } from './types.ts';
 import { markPublished, recordRun } from './review-runs.ts';
+import { savePullRequest } from './pull-requests.ts';
+import { auditedPulls, mergedReverts } from './quality.ts';
+import { approvalCounts } from './overview.ts';
 import type { RunRecord } from './review-runs.ts';
 import {
-  clearDismissFailure, failedDismissal, failedDismissals, hasStandingApproval, markDismissed, markDismissFailed, markStoodAtMerge,
+  clearDismissFailure, failedDismissal, failedDismissals, hasStandingApproval, markDismissed, staleApprovalStands, markDismissFailed, markStoodAtMerge,
   newestApprovalStands, newestWasApproval, standingApprovals,
 } from './approvals.ts';
 
@@ -158,5 +161,30 @@ test('a recorded failure is cleared once, and never on a dismissed run', async (
   assert.deepEqual(await db.query('select id, dismiss_failure from visto_ai.review_runs order by id'), [
     { id, dismiss_failure: null }, { id: dismissed, dismiss_failure: 'github_502' }, { id: comment, dismiss_failure: 'github_502' },
   ]);
+  await db.close();
+});
+test('a shadow would-be approval is no approval to any reader', async () => {
+  const db = await testDb();
+  const id = await recordRun(db, run({ startedAt: at(0) }));
+  await markPublished(db, id, {
+    reviewId: '501', publishedAt: at(95), body: 'posted text', inlineDropped: false, shadowCode: 'approved', shadowRule: 'on',
+    decided: { threshold: 70, threads: 'strict', read: null },
+  });
+  assert.deepEqual(await db.query('select shadow_code from visto_ai.review_runs where id = $1', [id]), [{ shadow_code: 'approved' }]);
+  assert.deepEqual(await standingApprovals(db, REF), []);
+  assert.deepEqual(
+    await Promise.all([
+      hasStandingApproval(db, REF), hasStandingApproval(db, REF, '501'), staleApprovalStands(db, REF, 'h1', 'main'),
+      newestApprovalStands(db, REF), newestWasApproval(db, REF), markDismissed(db, id, at(100), 'app'), markStoodAtMerge(db, id, at(200)),
+    ]),
+    [false, false, false, false, false, false, false]);
+  const shop = { service: 'github', owner: 'acme', repo: 'shop' } as const;
+  assert.deepEqual(await auditedPulls(db, shop, [7]), []);
+  assert.deepEqual(await approvalCounts(db, at(-1000)), { approved: 0, audited: 0 });
+  await savePullRequest(db, {
+    ref: { ...REF, number: 8 }, author: 'octo-dev', authorIsBot: false, baseBranch: 'main', headBranch: 'revert', headSha: 'h9', draft: false, state: 'merged',
+    mergedAt: at(300), closedAt: at(305), mergeCommit: null, installation: null, updatedAt: at(0), reverts: 7,
+  });
+  assert.deepEqual((await mergedReverts(db, shop, 10)).map((r) => [r.number, r.reverts, r.approved]), [[8, 7, false]]);
   await db.close();
 });

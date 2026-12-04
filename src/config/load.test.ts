@@ -6,6 +6,7 @@ import {
   APPROVAL_OFF, ConfigError, GATE_OFF, approvalOf, approvalTeamsOf, approvalUseOf, contractFile, gateUseOf, githubSignInOn, parseConfig, parseDocument, readYaml, repoConfigFor, repoSettingsFor, serviceConfig,
 } from './load.ts';
 import type { DeploymentConfig, RepoSettings } from './load.ts';
+import { DEFAULT_INSTRUCTION_FILES } from './schema.ts';
 
 const minimal = 'model:\n  apiKey: { env: MODEL_KEY }\n  model: vendor/model-a\n';
 
@@ -134,7 +135,7 @@ test('a repository can lower it', () => {
 
 test('an override that sets only primaryBranches keeps the default threshold', () => {
   const c = parseConfig(minimal + 'repositories:\n  overrides:\n    acme/shop: { primaryBranches: [trunk] }\n', { MODEL_KEY: 'k' });
-  assert.deepEqual(repoConfigFor(c, 'acme/shop'), { primaryBranches: ['trunk'], scoreThreshold: 70 });
+  assert.deepEqual(repoConfigFor(c, 'acme/shop'), { primaryBranches: ['trunk'], scoreThreshold: 70, instructionFiles: [...DEFAULT_INSTRUCTION_FILES] });
 });
 
 test('0, 101, 69.5 and an unknown key in score are errors', () => {
@@ -392,11 +393,11 @@ test('serviceConfig accepts a config in dry run and one out of it, and still nam
     (e: unknown) => e instanceof ConfigError && JSON.stringify(e.issues) === JSON.stringify(['app: required to run the service', 'database: required to run the service']),
   );
 });
-test('repoSettingsFor applies an override key by key, and repoConfigFor still returns the two keys the engine reads', () => {
+test('repoSettingsFor applies an override key by key, and repoConfigFor still returns the keys the engine reads', () => {
   const c = parseConfig(`${SERVICE_YAML}repositories:\n  overrides:\n    Acme/Shop: { baseBranches: [main], ignoredAuthors: [] }\n`, ENV);
-  assert.deepEqual(repoSettingsFor(c, 'acme/shop'), { primaryBranches: ['main', 'master'], scoreThreshold: 70, ignoredAuthors: [], baseBranches: ['main'], newHead: null, inlineNotes: false, gate: GATE_OFF });
+  assert.deepEqual(repoSettingsFor(c, 'acme/shop'), { primaryBranches: ['main', 'master'], scoreThreshold: 70, ignoredAuthors: [], baseBranches: ['main'], newHead: null, inlineNotes: false, instructionFiles: [...DEFAULT_INSTRUCTION_FILES], gate: GATE_OFF });
   assert.deepEqual(repoSettingsFor(c, 'acme/other').ignoredAuthors, ['dependabot[bot]']);
-  assert.deepEqual(repoConfigFor(c, 'acme/shop'), { primaryBranches: ['main', 'master'], scoreThreshold: 70 });
+  assert.deepEqual(repoConfigFor(c, 'acme/shop'), { primaryBranches: ['main', 'master'], scoreThreshold: 70, instructionFiles: [...DEFAULT_INSTRUCTION_FILES] });
 });
 test('how a new head is reviewed can be set for all repositories or for one, and is not set otherwise', () => {
   const unset = parseConfig(SERVICE_YAML, ENV);
@@ -815,7 +816,7 @@ test('learning is not a key of a repository', () => {
 const repos = (body: string): string => `${SERVICE_YAML}repositories:\n${body}`;
 
 test('approval is off unless the config writes it, and a config that writes none gives the settings it gave', () => {
-  assert.deepEqual(APPROVAL_OFF, { enabled: false, threads: 'strict', auditShare: 5 });
+  assert.deepEqual(APPROVAL_OFF, { mode: 'off', threads: 'strict', auditShare: 5 });
   const others = repos('  overrides:\n    acme/shop: { score: { threshold: 40, inlineNotes: true }, gate: { mode: shadow } }\n');
   const configs = [parseConfig(minimal, KEY), parseConfig(SERVICE_YAML, ENV), parseConfig(example(), exampleEnv), parseConfig(others, ENV)];
   for (const c of configs) {
@@ -830,7 +831,7 @@ test('approval is off unless the config writes it, and a config that writes none
   }
   assert.deepEqual(repoSettingsFor(parseConfig(others, ENV), 'acme/shop'), {
     primaryBranches: ['main', 'master'], scoreThreshold: 40, ignoredAuthors: ['dependabot[bot]'], baseBranches: [], newHead: null, inlineNotes: true,
-    gate: { ...GATE_OFF, mode: 'shadow' },
+    instructionFiles: [...DEFAULT_INSTRUCTION_FILES], gate: { ...GATE_OFF, mode: 'shadow' },
   });
 });
 
@@ -839,23 +840,57 @@ test('the three keys are read for all repositories and for one, and an override 
     repos('  defaults: { score: { autoApprove: true, auditShare: 0 } }\n  overrides:\n    acme/shop: { score: { approvalThreads: gate } }\n    acme/off: { score: { autoApprove: false } }\n'),
     ENV,
   );
-  assert.deepEqual(c.repositories.defaults.approval, { enabled: true, threads: 'strict', auditShare: 0 });
+  assert.deepEqual(c.repositories.defaults.approval, { mode: 'on', threads: 'strict', auditShare: 0 });
   assert.deepEqual(c.repositories.overrides['acme/shop']!.approval, { threads: 'gate' });
-  assert.deepEqual(c.repositories.overrides['acme/off']!.approval, { enabled: false });
-  assert.deepEqual(repoSettingsFor(c, 'Acme/Shop').approval, { enabled: true, threads: 'gate', auditShare: 0 });
-  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/shop')), { enabled: true, threads: 'gate', auditShare: 0 });
-  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/other')), { enabled: true, threads: 'strict', auditShare: 0 });
-  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/off')), { enabled: false, threads: 'strict', auditShare: 0 });
+  assert.deepEqual(c.repositories.overrides['acme/off']!.approval, { mode: 'off' });
+  assert.deepEqual(repoSettingsFor(c, 'Acme/Shop').approval, { mode: 'on', threads: 'gate', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/shop')), { mode: 'on', threads: 'gate', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/other')), { mode: 'on', threads: 'strict', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/off')), { mode: 'off', threads: 'strict', auditShare: 0 });
   assert.deepEqual([repoSettingsFor(c, 'acme/shop').scoreThreshold, repoSettingsFor(c, 'acme/shop').inlineNotes], [70, false]);
   assert.equal(approvalUseOf(c), true);
   const one = parseConfig(repos('  overrides:\n    acme/shop: { score: { autoApprove: true, auditShare: 0 } }\n'), ENV);
-  assert.deepEqual(approvalOf(repoSettingsFor(one, 'acme/shop')), { enabled: true, threads: 'strict', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(one, 'acme/shop')), { mode: 'on', threads: 'strict', auditShare: 0 });
   assert.equal('approval' in one.repositories.defaults, false);
   assert.equal('approval' in repoSettingsFor(one, 'acme/other'), false);
   assert.equal(approvalUseOf(one), true);
   const idle = parseConfig(repos('  defaults: { score: { approvalThreads: gate, auditShare: 0 } }\n  overrides:\n    acme/shop: { score: { autoApprove: false } }\n'), ENV);
-  assert.deepEqual(approvalOf(repoSettingsFor(idle, 'acme/other')), { enabled: false, threads: 'gate', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(idle, 'acme/other')), { mode: 'off', threads: 'gate', auditShare: 0 });
   assert.equal(approvalUseOf(idle), false);
+});
+
+test('autoApprove takes true, false and shadow, and loads as a mode', () => {
+  const modeOf = (yaml: string, name = 'acme/shop'): string => approvalOf(repoSettingsFor(parseConfig(repos(yaml), ENV), name)).mode;
+  assert.equal(modeOf('  defaults: { score: { autoApprove: shadow } }\n'), 'shadow');
+  assert.equal(modeOf('  defaults: { score: { autoApprove: true } }\n'), 'on');
+  assert.equal(modeOf('  defaults: { score: { autoApprove: false } }\n'), 'off');
+  const over = '  defaults: { score: { autoApprove: shadow } }\n  overrides:\n    acme/shop: { score: { autoApprove: true } }\n';
+  assert.equal(modeOf(over, 'acme/shop'), 'on');
+  assert.equal(modeOf(over, 'acme/web'), 'shadow');
+  const audit = '  defaults: { score: { autoApprove: shadow } }\n  overrides:\n    acme/shop: { score: { auditShare: 0 } }\n';
+  assert.equal(modeOf(audit, 'acme/shop'), 'shadow');
+});
+
+test('any other value of autoApprove is refused, naming the three it takes and quoting none', () => {
+  for (const value of ['Shadow', 'yes', 'on', '1', '"true"']) {
+    assert.deepEqual(
+      issuesOf(repos(`  defaults: { score: { autoApprove: ${value} } }\n`)),
+      ['repositories.defaults.score.autoApprove: must be true, false or shadow'],
+      value,
+    );
+  }
+});
+
+test('shadow asks the app for nothing at start', () => {
+  const shadow = parseConfig(repos('  defaults: { score: { autoApprove: shadow, autoApproveAuthors: [acme/core] } }\n'), ENV);
+  assert.equal(approvalUseOf(shadow), false);
+  assert.equal(approvalTeamsOf(shadow), false);
+  const on = parseConfig(
+    repos('  defaults: { score: { autoApprove: shadow, autoApproveAuthors: [acme/core] } }\n  overrides:\n    acme/shop: { score: { autoApprove: true } }\n'),
+    ENV,
+  );
+  assert.equal(approvalUseOf(on), true);
+  assert.equal(approvalTeamsOf(on), true);
 });
 
 const AUDIT_KEY_YAML = 'auditKey: { env: AUDIT }\n';
@@ -932,7 +967,8 @@ test('the audit key is read from its variable, and refused when unset, empty or 
 
 test('a config that writes no audit key has none, and gives the settings it gave', () => {
   const plain: RepoSettings = {
-    primaryBranches: ['main', 'master'], scoreThreshold: 70, ignoredAuthors: ['dependabot[bot]'], baseBranches: [], newHead: null, inlineNotes: false, gate: GATE_OFF,
+    primaryBranches: ['main', 'master'], scoreThreshold: 70, ignoredAuthors: ['dependabot[bot]'], baseBranches: [], newHead: null, inlineNotes: false,
+    instructionFiles: [...DEFAULT_INSTRUCTION_FILES], gate: GATE_OFF,
   };
   // The example's one override, for acme/shop.
   const exampleShop: RepoSettings = { ...plain, primaryBranches: ['trunk'], baseBranches: ['trunk'], scoreThreshold: 60 };
@@ -1021,9 +1057,9 @@ test('an approval key of the wrong kind is refused by name, and the issue quotes
 
 test('the example with its score block switched on reads approval as written: off, strict, share 5, any author', () => {
   const c = parseConfig(uncomment(example(), '    # score:'), exampleEnv);
-  assert.deepEqual(c.repositories.defaults.approval, { enabled: false, threads: 'strict', auditShare: 5, authors: [] });
+  assert.deepEqual(c.repositories.defaults.approval, { mode: 'off', threads: 'strict', auditShare: 5, authors: [] });
   for (const name of ['acme/shop', 'acme/other']) {
-    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { enabled: false, threads: 'strict', auditShare: 5, authors: [] }, name);
+    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { mode: 'off', threads: 'strict', auditShare: 5, authors: [] }, name);
   }
   assert.equal(approvalUseOf(c), false);
   for (const line of ['autoApprove: false', 'approvalThreads: strict', 'auditShare: 5', 'autoApproveAuthors: \\[\\]']) {
@@ -1037,9 +1073,9 @@ test('the example with its audit key and its score block switched on, and autoAp
   const text = uncomment(approving, '# auditKey: { env: AUDIT_KEY }');
   const c = parseConfig(text, { ...exampleEnv, AUDIT_KEY: 'k'.repeat(64) });
   assert.equal(c.auditKey, 'k'.repeat(64));
-  assert.deepEqual(c.repositories.defaults.approval, { enabled: true, threads: 'strict', auditShare: 5, authors: [] });
+  assert.deepEqual(c.repositories.defaults.approval, { mode: 'on', threads: 'strict', auditShare: 5, authors: [] });
   for (const name of ['acme/shop', 'acme/other']) {
-    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { enabled: true, threads: 'strict', auditShare: 5, authors: [] }, name);
+    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { mode: 'on', threads: 'strict', auditShare: 5, authors: [] }, name);
   }
   const issuesWith = (yaml: string, env: Record<string, string | undefined>): string[] => {
     try {
@@ -1331,4 +1367,45 @@ test('each issue carries its place as keys and its text after the place, in the 
 test("the gate's branches read * as they do today", () => {
   const c = parseConfig(minimal + "repositories:\n  defaults:\n    gate: { enabled: true, branches: [main, '*'] }\n", { MODEL_KEY: 'k' });
   assert.deepEqual(c.repositories.defaults.gate.branches, ['main', '*']);
+});
+
+test('instructionFiles defaults to five files and two directories, an override replaces the list whole, and [] reads none', () => {
+  const unwritten = parseConfig(SERVICE_YAML, ENV);
+  assert.deepEqual(repoConfigFor(unwritten, 'acme/shop').instructionFiles, [...DEFAULT_INSTRUCTION_FILES]);
+  assert.deepEqual([...DEFAULT_INSTRUCTION_FILES], ['AGENTS.md', 'CLAUDE.md', '.cursorrules', '.github/copilot-instructions.md', 'REVIEW.md', '.cursor/rules', '.claude/rules']);
+  const none = parseConfig(repos('  overrides:\n    acme/shop: { instructionFiles: [] }\n'), ENV);
+  assert.deepEqual(repoConfigFor(none, 'acme/shop').instructionFiles, []);
+  assert.deepEqual(repoConfigFor(none, 'acme/web').instructionFiles, [...DEFAULT_INSTRUCTION_FILES]);
+  const one = parseConfig(repos('  overrides:\n    acme/shop: { instructionFiles: [docs/AGENTS.md] }\n'), ENV);
+  assert.deepEqual(repoConfigFor(one, 'acme/shop').instructionFiles, ['docs/AGENTS.md']);
+  assert.deepEqual(repoConfigFor(one, 'acme/web').instructionFiles, [...DEFAULT_INSTRUCTION_FILES]);
+});
+
+test('an instruction file is refused unless it is a plain path from the root', () => {
+  const refused = [
+    '/AGENTS.md', 'docs\\\\a.md', 'a//b.md', './a.md', 'a/../b.md', 'docs/', '*.md', 'a?.md', '[x].md', "''", 'a'.repeat(199) + '.md',
+    '"a\\u0007b"', '"a\\u0085b"', '"a\\u007Fb"', '.env', 'config/.ssh/notes.md',
+    '"a\\u200bb.md"', '"a\\u202eb.md"', '"a\\u034fb.md"', '"a\\u3164b.md"', "' AGENTS.md'", "'AGENTS.md '", 'a<b.md', 'a>b.md', 'a`b.md',
+  ];
+  for (const path of refused) {
+    const entry = path.startsWith("'") || path.startsWith('"') ? path : `'${path}'`;
+    assert.deepEqual(
+      issuesOf(repos(`  defaults: { instructionFiles: [${entry}] }\n`)),
+      ['repositories.defaults.instructionFiles.0: must be a path from the repository root, such as AGENTS.md or .cursor/rules'],
+      path,
+    );
+  }
+  for (const path of ['.github/copilot-instructions.md', '.cursorrules', '.cursor/rules', 'a'.repeat(200)]) {
+    const c = parseConfig(repos(`  defaults: { instructionFiles: ['${path}'] }\n`), ENV);
+    assert.deepEqual(repoConfigFor(c, 'acme/shop').instructionFiles, [path]);
+  }
+});
+
+test('instructionFiles holds at most 10 paths and repeats none, letter case aside', () => {
+  assert.deepEqual(issuesOf(repos('  defaults: { instructionFiles: [AGENTS.md, agents.md] }\n')), ['repositories.defaults.instructionFiles: must not repeat an entry']);
+  const list = (n: number): string => `[${Array.from({ length: n }, (_, i) => `docs/f${i}.md`).join(', ')}]`;
+  const issues = issuesOf(repos(`  defaults: { instructionFiles: ${list(11)} }\n`));
+  assert.equal(issues.length, 1);
+  assert.ok(issues[0]!.startsWith('repositories.defaults.instructionFiles:'), issues[0]!);
+  assert.equal(repoConfigFor(parseConfig(repos(`  defaults: { instructionFiles: ${list(10)} }\n`), ENV), 'acme/shop').instructionFiles?.length, 10);
 });

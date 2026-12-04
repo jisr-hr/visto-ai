@@ -1,6 +1,6 @@
 {
   "name": "visto-ai",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "The self-hosted AI code reviewer that tells you which changes still need a human. This command runs its review on your machine, on pull requests or a branch.",
   "type": "module",
   "license": "Apache-2.0",
@@ -41,6 +41,7 @@
     "dev:send-webhook": "node src/forge/github/send-sample.ts",
     "app:create": "node src/forge/github/create-app.ts",
     "accounts": "node src/ui/accounts-cli.ts",
+    "decisions": "node src/ui/decisions-cli.ts",
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
     "prepack": "npm run build"
   },
