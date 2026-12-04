@@ -85,28 +85,23 @@ The test file and the refactor in the same pull request scored low, so the revie
 
 ## Quick start
 
-You need a server with Docker, a GitHub account that can create a GitHub App, and a model API key. The prebuilt image is on Docker Hub as [`vistoaichecker/visto-ai`](https://hub.docker.com/r/vistoaichecker/visto-ai) for `linux/amd64` and `linux/arm64`, so you do not need to clone the repository:
+You need a server with Docker and HTTPS in front of it, a GitHub account that can create a GitHub App, a model API key, and a laptop with Node 26 or Docker. The setup wizard asks a few questions, creates the GitHub App in your browser, and writes a ready-to-start `visto-ai/` folder. On your laptop, run it in a terminal:
 
 ```bash
-mkdir visto-ai && cd visto-ai
-curl -fsSLO https://raw.githubusercontent.com/visto-ai/visto-ai/main/compose.yaml
-curl -fsSL https://raw.githubusercontent.com/visto-ai/visto-ai/main/config.example.yml -o config.local.yml
-curl -fsSL https://raw.githubusercontent.com/visto-ai/visto-ai/main/env.example -o .env
+npx visto-ai@latest setup
 ```
 
-Then:
+Or with Docker instead of Node (the image is on Docker Hub as [`vistoaichecker/visto-ai`](https://hub.docker.com/r/vistoaichecker/visto-ai) for `linux/amd64` and `linux/arm64`):
 
-1. **Create the GitHub App.** `npm run app:create` registers it from a manifest with every permission set (it runs from a checkout with Node 26 and needs nothing installed), or you can [create it by hand](https://visto-ai.com/docs/create-the-github-app/#create-the-app-by-hand).
-2. **Fill in `.env` and `config.local.yml`**: your database password, model key, the app's id and keys, and the model to use.
-3. **Start it**:
+```bash
+docker run --rm -it --user "$(id -u):$(id -g)" -p 127.0.0.1:47123:47123 -v "$PWD:/work" -w /work vistoaichecker/visto-ai:latest node /app/src/cli/main.ts setup --port 47123 --host 0.0.0.0
+```
 
-   ```bash
-   docker compose up -d --wait
-   ```
+Then follow the steps it prints: copy the folder to the server, start it, install the app on your repositories, and create the first admin.
 
-4. **Watch it in dry run.** The example config starts with `dryRun: true`: every pull request is reviewed and recorded, and **nothing is posted to GitHub** until you set `dryRun: false`.
+The folder starts in **dry run**: every pull request is reviewed and recorded, and **nothing is posted to GitHub** until you set `dryRun: false`.
 
-The [Quick start guide](https://visto-ai.com/docs/quick-start/) walks through every step, including the web UI and putting the service behind HTTPS. If you already run Postgres, you can [use plain `docker run`](https://visto-ai.com/docs/quick-start/#run-it-with-docker-run-instead) without Compose. To build from source, clone the repository and run `docker compose up -d --build --wait`.
+The [Quick start guide](https://visto-ai.com/docs/quick-start/) lists every question the wizard asks and walks through the rest, including the web UI and putting the service behind HTTPS. To download the files and create the app yourself, follow [Set it up by hand](https://visto-ai.com/docs/quick-start/#set-it-up-by-hand). If you already run Postgres, you can [use plain `docker run`](https://visto-ai.com/docs/quick-start/#run-it-with-docker-run-instead) without Compose. To build from source, clone the repository and run `docker compose up -d --build --wait`.
 
 ### Review on your machine
 
