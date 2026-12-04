@@ -208,7 +208,7 @@ export async function handle(request: Request, session: Session): Promise<Answer
     }
     session.out(`Created the app ${shown(app.name)}, owned by ${shown(app.owner)}.`);
     if (session.org !== null && app.owner.toLowerCase() !== session.org.toLowerCase()) {
-      session.out(`The account ${shown(app.owner)} owns the app: it is not the organisation ${session.org} that --org named.`);
+      session.out(`The account ${shown(app.owner)} owns the app: it is not the organisation ${session.org} that was named.`);
     }
     session.out(`Its id, for app.id in the config: ${app.id}`);
     session.out(`Its slug: ${shown(app.slug)}`);

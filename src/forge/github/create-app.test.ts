@@ -751,6 +751,8 @@ test('with --org, an app another account owns is said, and the command still end
   const said = w.lines.filter((l) => l.includes('not the organisation'));
   assert.equal(said.length, 1);
   assert.ok(said[0]!.includes('octo-dev') && said[0]!.includes('acme'));
+  // The wizard names the organisation in a question, not with --org, so the line names neither.
+  assert.ok(said[0]!.endsWith('it is not the organisation acme that was named.'), said[0]!);
   for (const [org, owner] of [['acme', 'acme'], ['Acme', 'aCME']] as const) {
     const same = world({ answers: [answer(201, appBody({ owner: { login: owner } }))] });
     const t = await start([...ARGS, '--org', org], same);

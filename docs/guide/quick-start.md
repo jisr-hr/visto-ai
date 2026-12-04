@@ -40,7 +40,7 @@ The wizard refuses to run, and changes nothing, if the input is not a terminal o
 4. **The model id**, for example `vendor/model-a`.
 5. **The endpoint base URL.** Leave it empty for OpenRouter, or give an OpenAI-compatible `http://` or `https://` address.
 6. **The model key.** It is not shown as you type.
-7. **Whether you already run Postgres** (`y` or `N`). If you do, it asks for the database URL, `postgres://...`, also not shown. An address on `localhost`, `127.0.0.1` or `0.0.0.0` is refused: inside the container that is the container itself, so give an address the container can reach.
+7. **Whether you already run Postgres** (`y` or `N`). If you do, it asks for the database URL, `postgres://...`, also not shown. An address on `localhost`, `127.0.0.1`, `::1` or `0.0.0.0` is refused: inside the container that is the container itself, so give an address the container can reach.
 
 Secrets and database URLs may not contain spaces, quotes, backslashes, backticks or dollar signs, because they go into `.env` unquoted. A wrong answer prints why and asks again.
 

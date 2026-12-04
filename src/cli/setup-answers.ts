@@ -25,11 +25,11 @@ export function checkAppName(text: string): Checked {
   return APP_NAME.test(name) ? { value: name } : { problem: 'Use 1 to 34 letters, digits, spaces, dots, dashes or underscores.' };
 }
 
-/** Empty means the app belongs to the person, not an organization. */
+/** Empty means the app belongs to the person, not an organisation. */
 export function checkOrg(text: string): Checked {
   const org = text.trim();
   if (org === '') return { value: '' };
-  return ORG_LOGIN.test(org) ? { value: org } : { problem: 'Give the organization login (letters, digits and dashes, up to 39), or leave it empty for none.' };
+  return ORG_LOGIN.test(org) ? { value: org } : { problem: 'Give the organisation login (letters, digits and dashes, up to 39), or leave it empty for none.' };
 }
 
 export function checkModel(text: string): Checked {
@@ -41,8 +41,9 @@ export function checkModel(text: string): Checked {
 export function checkBaseUrl(text: string): Checked {
   const raw = text.trim();
   if (raw === '') return { value: OPENROUTER };
-  const url = parse(raw);
-  if (url === undefined || (url.protocol !== 'http:' && url.protocol !== 'https:')) return { problem: 'Give an address that starts with http:// or https://, or leave it empty for OpenRouter.' };
+  // URL alone would take http:foo, with no slashes, and the raw text is what is written.
+  const url = /^https?:\/\//.test(raw) ? parse(raw) : undefined;
+  if (url === undefined || url.hostname === '') return { problem: 'Give an address that starts with http:// or https://, or leave it empty for OpenRouter.' };
   return { value: raw.replace(/\/+$/, '') };
 }
 

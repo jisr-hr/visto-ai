@@ -38,7 +38,7 @@ test('checkBaseUrl defaults to OpenRouter and drops a trailing slash', () => {
   assert.deepEqual(checkBaseUrl(''), { value: 'https://openrouter.ai/api/v1' });
   assert.deepEqual(checkBaseUrl('http://llm.internal:8000/v1/'), { value: 'http://llm.internal:8000/v1' });
   assert.deepEqual(checkBaseUrl('https://api.example.test'), { value: 'https://api.example.test' });
-  for (const bad of ['ftp://x.example.test', 'nonsense']) assert.ok('problem' in checkBaseUrl(bad), bad);
+  for (const bad of ['ftp://x.example.test', 'nonsense', 'http:foo', 'https:/api.example.test', 'http://']) assert.ok('problem' in checkBaseUrl(bad), bad);
 });
 
 test('checkSecretValue refuses characters a compose file would change', () => {
