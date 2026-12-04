@@ -339,7 +339,7 @@ Each placed finding of a posted review shows its thread: `Thread open`, `Resolve
 - **This review**: who asked, the mode, the outcome (`Published`, `Not posted`, `Dry run`, `Nothing new` or `Failed` with its code), duration and when it was posted.
 - **Usage**: the models, calls, tokens and cost, the second scorer's included.
 - **Approval record**: this review's code (for a shadow review, `Shadow: would approve` or `Shadow: would not approve (<code>)`), then the app's approvals on the pull request up to this review, newest first, at most 20, each `Stands`, `Withdrawn`, `Dismissed on GitHub` or `Withdrawal failed`, and whether it stood at a merge. A failed one reads `Dismissing it failed (<code>).`, then `Tried again in <time>.` or `Trying again now.` while a retry is pending.
-- **Dependencies on this review**: the review model, memory with the records shown, lessons, and each MCP server and extension (at most 50 each), as `Working`, `Nothing to add`, `Skipped` or `Failed` with a short code. The second scorer has no row.
+- **Dependencies on this review**: the review model, memory with the records shown, lessons, the repository's rules (`Repository rules, 3 of 5 shown`), each instruction file (`Instruction file AGENTS.md, 6,214 characters`, or `16,000 of 41,300 characters` when it was cut; a listed directory's files each have a row under their own path, at most 40 rows in all, and a directory has a row of its own only when it gave no file, was read only in part or could not be listed), and each MCP server and extension (at most 50 each), as `Working`, `Nothing to add`, `Skipped` or `Failed` with a short code. The second scorer has no row.
 - **Feedback**: helpful and not helpful counts and the newest 20 reasons, with a login only when it has GitHub's shape (see [Who sees what](#who-sees-what)).
 
 ## Repositories
@@ -441,7 +441,7 @@ Read only, because only the file sets them:
 
 The second scorer is on while its model or time limit is written. Its key stays in the file, so switching it on is refused, with the key's issue at the top of the page, unless the file writes `scorer.apiKey`. An effort the file writes as another value reads `As written in config.yml` until you pick one.
 
-In **Repositories**, **Add a repository** takes an `owner/name`, kept once it overrides a setting. Each setting reads `From the defaults` or `Overrides <default>` with **Use the default**. In **Reviewed on every push**, `*` means every branch; in **Gated branches**, `*` is a branch of that name.
+In **Repositories**, **Add a repository** takes an `owner/name`, kept once it overrides a setting. Each setting reads `From the defaults` or `Overrides <default>` with **Use the default**. The **Review** box also holds **Instruction files**, a list of files and folders (see [Instruction files](visto-ai-yml.md#instruction-files)); an empty list reads none. In **Reviewed on every push**, `*` means every branch; in **Gated branches**, `*` is a branch of that name.
 
 Each setting shows where its value came from: `From config.yml at the start of <time>`, `Changed in the UI by <name>, <time>`, `The default`, or `Not written` (taken back on the page, not yet saved).
 

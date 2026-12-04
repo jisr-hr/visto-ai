@@ -71,6 +71,7 @@ visto-ai review --base origin/dev
 - Only committed changes are reviewed. When your work tree has changes that are not committed, the command says so and reviews the commits.
 - The model is told the branch's name, the messages of its commits and their author, in place of a pull request's title, description and author.
 - `.visto-ai.yml` is read from the tip of `--base`, so a change to it on your branch does not change its own review.
+- Rules and instruction files are read from the `--base` tip, so a branch's own edit to them does not shape its own review.
 - The command only reads the repository: it never checks out, fetches or writes, in the work tree or under `.git`.
 
 ## What it prints

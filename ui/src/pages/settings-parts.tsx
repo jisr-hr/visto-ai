@@ -53,6 +53,7 @@ export const LABELS: Readonly<Record<string, string>> = {
   ignoredAuthors: 'Ignored authors',
   baseBranches: 'Reviewed on every push',
   newHead: 'A new commit is reviewed',
+  instructionFiles: 'Instruction files',
   'score.threshold': 'Threshold',
   'score.inlineNotes': 'Inline notes',
   'score.autoApprove': 'Automatic approval',

@@ -14,7 +14,7 @@ export const GLOBAL_PATHS: readonly string[] = [
 ];
 
 export const REPOSITORY_PATHS: readonly string[] = [
-  'primaryBranches', 'ignoredAuthors', 'baseBranches', 'newHead', 'score.threshold', 'score.inlineNotes', 'score.autoApprove', 'score.approvalThreads',
+  'primaryBranches', 'ignoredAuthors', 'baseBranches', 'newHead', 'instructionFiles', 'score.threshold', 'score.inlineNotes', 'score.autoApprove', 'score.approvalThreads',
   'score.auditShare', 'score.autoApproveAuthors', 'gate.enabled', 'gate.branches', 'gate.checkName', 'gate.mode', 'gate.clearByReply', 'gate.skipTeam', 'gate.requiredChecks',
   'gate.commandBots',
 ];
@@ -230,6 +230,7 @@ function repositoryValues(scope: string, s: RepoSettings, out: Map<string, Setti
   const approval = approvalOf(s);
   const values: Array<[string, SettingValue]> = [
     ['primaryBranches', s.primaryBranches], ['ignoredAuthors', s.ignoredAuthors], ['baseBranches', s.baseBranches], ['newHead', s.newHead],
+    ['instructionFiles', s.instructionFiles ?? []],
     ['score.threshold', s.scoreThreshold], ['score.inlineNotes', s.inlineNotes], ['score.autoApprove', autoApproveOf(approval.mode)],
     ['score.approvalThreads', approval.threads], ['score.auditShare', approval.auditShare], ['score.autoApproveAuthors', approval.authors ?? []],
     ['gate.enabled', s.gate.enabled],

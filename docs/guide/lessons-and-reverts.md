@@ -93,6 +93,8 @@ Lessons are data between markers with the review's token, under `LESSON_RULES` i
 - says nothing about the score;
 - is never mentioned in the answer.
 
+When a lesson says a kind of finding was wrong and a repository rule asks for it, the model is told to follow the rule; nothing in code checks it (see [Rules](visto-ai-yml.md#rules)).
+
 A lesson can keep a finding from being raised, which is what it is for, and one major finding fewer can change what the merge gate or an automatic approval decides. No floor, verdict or gate reads a lesson directly, and nothing in code checks what the model makes of it.
 
 **Nothing in code keeps a model that reads a lesson from scoring a block lower.** With a second scorer, block scores do not come from the review model, so a lesson cannot reach them. Where the review model scores, only the rules' words forbid it.

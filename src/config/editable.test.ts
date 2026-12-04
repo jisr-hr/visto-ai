@@ -47,7 +47,7 @@ test('the editable part of a file is every setting it writes, by scope and path,
     'model.effort.default', 'model.effort.elevated', 'model.extraBody', 'model.extraHeaders', 'model.fallbacks', 'model.model', 'model.prices',
     'model.timeoutSeconds', 'model.toolChoice',
   ].map((p) => `global:${p}`).sort());
-  assert.deepEqual(keysOf(e).filter((k) => k.startsWith('defaults:')), ['defaults:baseBranches', 'defaults:ignoredAuthors', 'defaults:primaryBranches']);
+  assert.deepEqual(keysOf(e).filter((k) => k.startsWith('defaults:')), ['defaults:baseBranches', 'defaults:ignoredAuthors', 'defaults:instructionFiles', 'defaults:primaryBranches']);
   assert.deepEqual(e.get('acme/shop:primaryBranches'), ['trunk']);
   assert.deepEqual(e.get('acme/shop:baseBranches'), ['trunk']);
   assert.equal(e.get('acme/shop:score.threshold'), 60);
@@ -67,7 +67,7 @@ test('an override key is lower-cased, and one that names no repository is droppe
 
 test('the lists, the start-time paths and the keys of a scope are as the design has them', () => {
   assert.equal(GLOBAL_PATHS.length, 17);
-  assert.equal(REPOSITORY_PATHS.length, 18);
+  assert.equal(REPOSITORY_PATHS.length, 19);
   assert.ok(isSetting(DEFAULTS, 'score.autoApproveAuthors') && isSetting('acme/web', 'score.autoApproveAuthors'));
   assert.ok([...AT_START].every((p) => GLOBAL_PATHS.includes(p)));
   assert.equal(AT_START.size, 5);
@@ -186,6 +186,22 @@ test('the list of authors approval may approve is edited, shown and put back as 
   assert.deepEqual(shown.get('acme/shop:score.autoApproveAuthors'), []);
   assert.deepEqual(shown.get('acme/web:score.autoApproveAuthors'), ['octo-lead', 'acme/core']);
   assert.deepEqual(settingOfIssue(['repositories', 'overrides', 'acme/shop', 'score', 'autoApproveAuthors', 0]), { scope: 'acme/shop', path: 'score.autoApproveAuthors' });
+});
+
+test('instruction files are edited, shown and put back as written, an override\'s replacing the default\'s', () => {
+  const doc = { ...(readYaml(example()) as object), repositories: {
+    defaults: { instructionFiles: ['AGENTS.md', 'REVIEW.md'] },
+    overrides: { 'acme/shop': { instructionFiles: [] } },
+  } };
+  const e = editableOf(doc);
+  assert.deepEqual(e.get('defaults:instructionFiles'), ['AGENTS.md', 'REVIEW.md']);
+  assert.deepEqual(e.get('acme/shop:instructionFiles'), []);
+  assert.deepEqual(parseDocument(withEditable(doc, e), ENV), parseDocument(doc, ENV));
+  const shown = shownValues(parseDocument(doc, ENV), ['acme/shop', 'acme/web']);
+  assert.deepEqual(shown.get('defaults:instructionFiles'), ['AGENTS.md', 'REVIEW.md']);
+  assert.deepEqual(shown.get('acme/shop:instructionFiles'), []);
+  assert.deepEqual(shown.get('acme/web:instructionFiles'), ['AGENTS.md', 'REVIEW.md']);
+  assert.deepEqual(settingOfIssue(['repositories', 'overrides', 'acme/shop', 'instructionFiles', 0]), { scope: 'acme/shop', path: 'instructionFiles' });
 });
 
 test('autoApprove shows as shadow, true or false as the file writes it, and shadow survives an edit written back and parsed again', () => {

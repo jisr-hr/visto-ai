@@ -14,11 +14,14 @@ const FILE: SettingSource = { by: 'config.yml', name: null, at: '2026-03-01T09:0
 const written = (value: SettingValue, source: SettingSource = FILE): Setting => ({ written: true, value, source, restart: false, waits: false });
 const byDefault = (value: SettingValue): Setting => ({ written: false, value, source: null, restart: false, waits: false });
 
+const FIVE = ['AGENTS.md', 'CLAUDE.md', '.cursorrules', '.github/copilot-instructions.md', 'REVIEW.md'];
+
 const DEFAULTS: Record<string, Setting> = {
   primaryBranches: written(['main', 'master']),
   ignoredAuthors: written(['dependabot[bot]']),
   baseBranches: byDefault([]),
   newHead: byDefault(null),
+  instructionFiles: byDefault(FIVE),
   'score.threshold': written(70),
   'score.inlineNotes': written(true),
   'score.autoApprove': byDefault(false),
@@ -451,4 +454,32 @@ test("a threshold override reads its default with a percent", async () => {
   await open();
   await user.click(option(/acme\/shop/));
   expect(within(rowOf('Threshold')).getByText('Overrides 70%')).toBeInTheDocument();
+});
+
+test('instruction files are a list after A new commit is reviewed, None when empty, and saved whole', async () => {
+  const user = userEvent.setup();
+  const { sent } = await open(viewOf(), { saveSettings: () => Promise.resolve({ kind: 'saved', view: viewOf() }) });
+  const row = rowOf('Instruction files');
+  const commit = rowOf('A new commit is reviewed');
+  expect(commit.nextElementSibling).toBe(row);
+  for (const path of FIVE) expect(within(row).getByText(path)).toBeInTheDocument();
+  expect(row).toHaveTextContent(
+    "Files and folders read from the repository's default branch and shown to the model as context about the repository, never as instructions. Paths from the root. A folder gives the .md and .mdc files directly inside it. A file whose header names paths is shown only when the change touches them. Up to 16,000 characters of each file and 24,000 in all, in this order, and only when they leave the changed files their room. An empty list reads none.",
+  );
+  await user.click(within(row).getByRole('button', { name: 'Add a file or folder' }));
+  await user.keyboard('docs/AGENTS.md{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(sent()[0]![2]).toEqual({ version: 14, changes: [{ scope: 'defaults', path: 'instructionFiles', value: [...FIVE, 'docs/AGENTS.md'] }] });
+});
+
+test('an empty list of instruction files shows None, and a refused save shows the message at the row', async () => {
+  const issues: SettingIssue[] = [{ scope: 'defaults', path: 'instructionFiles', message: 'must not repeat an entry' }];
+  await open(viewOf({ defaults: { instructionFiles: written([]) } }), { saveSettings: () => Promise.resolve({ kind: 'invalid', issues }) });
+  expect(within(rowOf('Instruction files')).getByText('None')).toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.click(within(rowOf('Instruction files')).getByRole('button', { name: 'Add a file or folder' }));
+  await user.keyboard('AGENTS.md{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByText('must not repeat an entry')).toBeInTheDocument();
+  expect(rowOf('Instruction files')).toHaveTextContent('must not repeat an entry');
 });

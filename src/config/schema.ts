@@ -1,5 +1,6 @@
 import { isBuiltin } from 'node:module';
 import { z } from 'zod';
+import { isInstructionPath } from '../engine/context/instruction-path.ts';
 import { SET_BY_SERVICE } from '../mcp/headers.ts';
 
 /** A secret is never written in the file; it names the environment variable that holds it. */
@@ -201,6 +202,16 @@ const threshold = z.number().int().min(1).max(100);
 /** How a head after a review is reviewed. */
 const newHead = z.enum(['full', 'incremental']);
 
+/** The files and directories read from a repository's default branch and shown to the model as context, when a config writes no list. */
+export const DEFAULT_INSTRUCTION_FILES: readonly string[] = [
+  'AGENTS.md', 'CLAUDE.md', '.cursorrules', '.github/copilot-instructions.md', 'REVIEW.md', '.cursor/rules', '.claude/rules',
+];
+
+const instructionFiles = z
+  .array(z.string().refine(isInstructionPath, { message: 'must be a path from the repository root, such as AGENTS.md or .cursor/rules' }))
+  .max(10)
+  .refine((list) => new Set(list.map((s) => s.toLowerCase())).size === list.length, { message: 'must not repeat an entry' });
+
 const gateFields = {
   enabled: z.boolean(),
   branches: z.array(z.string().min(1).max(200)).max(50),
@@ -264,6 +275,7 @@ const repoConfig = z
     ignoredAuthors: z.array(z.string().min(1)).default(['dependabot[bot]']),
     baseBranches: z.array(z.string().min(1)).default([]),
     newHead: newHead.optional(),
+    instructionFiles: instructionFiles.default([...DEFAULT_INSTRUCTION_FILES]),
     gate: gate.prefault({}),
   })
   .strict();
@@ -275,6 +287,7 @@ const repoOverride = z
     ignoredAuthors: z.array(z.string().min(1)).optional(),
     baseBranches: z.array(z.string().min(1)).optional(),
     newHead: newHead.optional(),
+    instructionFiles: instructionFiles.optional(),
     gate: gateOverride.optional(),
   })
   .strict();

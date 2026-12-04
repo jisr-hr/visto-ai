@@ -85,6 +85,11 @@ test('a case becomes a review at its frozen base and head, as of the review time
   assert.throws(() => toBacktestInput(mkCase(1, 'x', { repo: 'shop' }), config), /^Error: bad_case_repo$/);
 });
 
+test('replay and backtest read instruction files as configured', () => {
+  const withFiles: DeploymentConfig = { ...config, repositories: { ...config.repositories, defaults: { ...config.repositories.defaults, instructionFiles: ['AGENTS.md'] } } };
+  assert.deepEqual(toBacktestInput(caseA, withFiles).repoConfig, { primaryBranches: ['main'], scoreThreshold: 70, instructionFiles: ['AGENTS.md'] });
+});
+
 test('two cases produce the four files, and the numbers have one row per threshold then own', async () => {
   const args = baseArgs();
   const s = await runBacktest(args);
