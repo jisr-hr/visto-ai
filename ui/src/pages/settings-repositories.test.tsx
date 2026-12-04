@@ -88,6 +88,7 @@ function fakeApi(view: SettingsView, over: Partial<Api> = {}) {
     health: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     repositories: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     quality: () => Promise.reject(new RequestFailed(500, 'not_expected')),
+    decisions: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     memory: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     reviewAgain: () => Promise.reject(new RequestFailed(500, 'not_expected')),
     switchMemory: () => Promise.reject(new RequestFailed(500, 'not_expected')),
@@ -236,9 +237,8 @@ test('emptying the team that may skip writes null', async () => {
 test("automatic approval shows its rules while on, the thread rule's help, and where the audit key comes from", async () => {
   const user = userEvent.setup();
   const { sent } = await open(viewOf(), { saveSettings: () => Promise.resolve({ kind: 'saved', view: viewOf() }) });
-  const approve = screen.getByRole('switch', { name: 'Automatic approval' });
   expect(screen.queryByText('Thread rule', { selector: 'strong' })).toBeNull();
-  await user.click(approve);
+  await user.click(within(screen.getByRole('group', { name: 'Automatic approval' })).getByRole('button', { name: 'On' }));
   expect(screen.getAllByText('How it works', { selector: 'strong' })).toHaveLength(2);
   expect(screen.getByText(/^Strict \(recommended\): closed when a later review/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Gate rule' }));
@@ -257,11 +257,54 @@ test("automatic approval shows its rules while on, the thread rule's help, and w
   expect(changes.find((one) => one.path === 'score.approvalThreads')?.value).toBe('gate');
 });
 
+test('automatic approval is a choice of Off, Shadow and On', async () => {
+  const user = userEvent.setup();
+  const { sent } = await open(viewOf(), { saveSettings: () => Promise.resolve({ kind: 'saved', view: viewOf() }) });
+  const choice = within(screen.getByRole('group', { name: 'Automatic approval' }));
+  expect(choice.getAllByRole('button').map((button) => button.textContent)).toEqual(['Off', 'Shadow', 'On']);
+  expect(choice.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByText('Approved authors', { selector: 'strong' })).toBeNull();
+  expect(screen.queryByLabelText('Audit share')).toBeNull();
+  await user.click(choice.getByRole('button', { name: 'Shadow' }));
+  expect(choice.getByRole('button', { name: 'Shadow' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByLabelText('Audit share')).toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'Thread rule' })).toBeInTheDocument();
+  expect(screen.getByText(/^In shadow, Visto AI decides at each review whether it would approve, records the decision and posts no approval: the pull request on GitHub reads as it does with approval off\. The base branch's rule and the audit sample are left out of the decision\. The Repositories page shows what it would have approved and what people then did\.$/)).toBeInTheDocument();
+  expect(screen.getByText(/ Nothing is drawn in shadow\.$/)).toBeInTheDocument();
+  expect(screen.queryByText(/^It approves only where the base branch's rules/)).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(sent()[0]![2]).toEqual({ version: 14, changes: [{ scope: 'defaults', path: 'score.autoApprove', value: 'shadow' }] });
+});
+
+test('pressing On from shadow saves true', async () => {
+  const user = userEvent.setup();
+  const view = viewOf({ defaults: { 'score.autoApprove': written('shadow') } });
+  const { sent } = await open(view, { saveSettings: () => Promise.resolve({ kind: 'saved', view }) });
+  const choice = within(screen.getByRole('group', { name: 'Automatic approval' }));
+  expect(choice.getByRole('button', { name: 'Shadow' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(choice.getByRole('button', { name: 'On' }));
+  expect(screen.getByText(/^It approves only where the base branch's rules/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(sent()[0]![2]).toEqual({ version: 14, changes: [{ scope: 'defaults', path: 'score.autoApprove', value: true }] });
+});
+
+test('pressing Off from on saves false and hides the rows', async () => {
+  const user = userEvent.setup();
+  const view = viewOf({ defaults: { 'score.autoApprove': written(true) } });
+  const { sent } = await open(view, { saveSettings: () => Promise.resolve({ kind: 'saved', view }) });
+  const choice = within(screen.getByRole('group', { name: 'Automatic approval' }));
+  expect(choice.getByRole('button', { name: 'On' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(choice.getByRole('button', { name: 'Off' }));
+  expect(screen.queryByLabelText('Audit share')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(sent()[0]![2]).toEqual({ version: 14, changes: [{ scope: 'defaults', path: 'score.autoApprove', value: false }] });
+});
+
 test('the authors automatic approval may approve show while it is on, say an empty list is any author, and are saved as a list', async () => {
   const user = userEvent.setup();
   const { sent } = await open(viewOf(), { saveSettings: () => Promise.resolve({ kind: 'saved', view: viewOf() }) });
   expect(screen.queryByText('Approved authors', { selector: 'label, strong' })).toBeNull();
-  await user.click(screen.getByRole('switch', { name: 'Automatic approval' }));
+  await user.click(within(screen.getByRole('group', { name: 'Automatic approval' })).getByRole('button', { name: 'On' }));
   const authors = within(rowOf('Approved authors'));
   expect(authors.getByText('Any author')).toBeInTheDocument();
   expect(authors.getByText(/^Only pull requests opened by these accounts, or by members of these teams \(org\/team\), are approved\. Leave it empty to approve any author\.$/)).toBeInTheDocument();
@@ -283,7 +326,7 @@ test("in a repository the authors' help says an empty list there is any author, 
 test('an audit key the file does not write is said to be generated, and nothing says a save needs one', async () => {
   const user = userEvent.setup();
   await open(viewOf({ secrets: [{ kind: 'audit_key', of: null, variable: null }] }));
-  await user.click(screen.getByRole('switch', { name: 'Automatic approval' }));
+  await user.click(within(screen.getByRole('group', { name: 'Automatic approval' })).getByRole('button', { name: 'On' }));
   expect(within(rowOf('Audit share')).getByText('Audit key generated')).toHaveClass('bg-ok-bg', 'text-ok');
   expect(screen.queryByText(/Audit key not set/)).toBeNull();
   expect(screen.queryByText(/needs the audit key/)).toBeNull();
@@ -292,11 +335,11 @@ test('an audit key the file does not write is said to be generated, and nothing 
 test('the audit key is said the same with a share of 0, and with the key in the file', async () => {
   const user = userEvent.setup();
   await open(viewOf({ secrets: [{ kind: 'audit_key', of: null, variable: null }], defaults: { 'score.auditShare': written(0) } }));
-  await user.click(screen.getByRole('switch', { name: 'Automatic approval' }));
+  await user.click(within(screen.getByRole('group', { name: 'Automatic approval' })).getByRole('button', { name: 'On' }));
   expect(within(rowOf('Audit share')).getByText('Audit key generated')).toBeInTheDocument();
   cleanup();
   await open(viewOf({ defaults: { 'score.auditShare': written(0) } }));
-  await user.click(screen.getByRole('switch', { name: 'Automatic approval' }));
+  await user.click(within(screen.getByRole('group', { name: 'Automatic approval' })).getByRole('button', { name: 'On' }));
   expect(within(rowOf('Audit share')).getByText('Audit key from config.yml')).toBeInTheDocument();
   expect(screen.queryByText(/needs the audit key/)).toBeNull();
 });

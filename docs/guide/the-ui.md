@@ -282,7 +282,7 @@ An open `model_error`, `memory_error`, `dismissal_failed` or `spend_limit` reads
 
 ### Score quality by repository
 
-The 20 repositories with the most runs in the window (ties by name), then `And <n> more repositories, in Repositories.` Each row shows Safety by block from 10 labelled blocks up (below that, `Not enough labels yet, <n> of <m> blocks`), Benefit, Focus, reverts (with `(<n> approved)` when any), and automatic approval in short (`On, strict, 5% audit`, `On, gate rule, 10% audit`, `On, strict, no audit` or `Off`).
+The 20 repositories with the most runs in the window (ties by name), then `And <n> more repositories, in Repositories.` Each row shows Safety by block from 10 labelled blocks up (below that, `Not enough labels yet, <n> of <m> blocks`), Benefit, Focus, reverts (with `(<n> approved)` when any), and automatic approval in short (`On, strict, 5% audit`, `On, gate rule, 10% audit`, `On, strict, no audit`, `Shadow, strict`, `Shadow, gate rule` or `Off`).
 
 Each Overview read measures at most 2 uncached repositories; the rest read **Not measured yet** and fill in on later reads, so a cold table of 20 takes about ten minutes. Rows can be up to 15 minutes old. A failed measure reads **Could not be measured**.
 
@@ -310,11 +310,13 @@ The header shows the pull request's title, author, branches, the review's short 
 
 ### Why it approved or not
 
-The banner shows the first decision that holds: `Review failed`; `Not decided in dry run`; `Nothing new` (not posted, nothing new found); `Not posted`; `Approved automatically`; `Not approved automatically` (the review carries an approval code); `No approval decided` (posted with neither, because approval was off or the review was adopted from GitHub).
+The banner shows the first decision that holds: `Review failed`; `Not decided in dry run`; `Nothing new` (not posted, nothing new found); `Not posted`; `Approved automatically`; `Not approved automatically` (the review carries an approval code); `Would have approved` and `Would not have approved` (a review decided in [shadow](automatic-approval.md#shadow)); `No approval decided` (posted with neither, because approval was off or the review was adopted from GitHub).
 
 A `Review failed` banner has **Review again**, for viewers and admins. It queues a full review of the pull request's live head, as a `/review` comment would, and replaces a review already waiting for that pull request. Nothing is written on GitHub until that review ends. The page then says **Queued. Follow it on Activity.**; a refusal is shown with its code and the button stays. The new review names who asked with their GitHub login, or nobody when a password account asked, since the posted review writes the name with an `@`. Activity shows it as **Asked again in the UI**.
 
 For the two automatic decisions, the banner quotes the closing paragraph of the posted review, or says `Posted as an approval.` or `Decided as <code>.` when the review has none.
+
+The two shadow decisions come before `No approval decided`. `Would have approved` says that approval is in shadow mode on the repository, so the review was posted as a comment, and that every condition for an approval held. `Would not have approved` names the code and its reason, in the words the approval paragraph uses for that code, and says that approval is in shadow mode. A shadow review has no posted paragraph to quote, so the sentence is built from what was stored with the decision: the code, the threshold and the thread rule in force, and the code of a read that failed. Where the stored facts do not say it, the banner gives the code alone.
 
 Then comes **the merge gate**: the newest gate evaluation at the review's head, with its mode, state and number of blocking findings. A later review at the same head shares it.
 
@@ -336,7 +338,7 @@ Each placed finding of a posted review shows its thread: `Thread open`, `Resolve
 
 - **This review**: who asked, the mode, the outcome (`Published`, `Not posted`, `Dry run`, `Nothing new` or `Failed` with its code), duration and when it was posted.
 - **Usage**: the models, calls, tokens and cost, the second scorer's included.
-- **Approval record**: this review's code, then the app's approvals on the pull request up to this review, newest first, at most 20, each `Stands`, `Withdrawn`, `Dismissed on GitHub` or `Withdrawal failed`, and whether it stood at a merge. A failed one reads `Dismissing it failed (<code>).`, then `Tried again in <time>.` or `Trying again now.` while a retry is pending.
+- **Approval record**: this review's code (for a shadow review, `Shadow: would approve` or `Shadow: would not approve (<code>)`), then the app's approvals on the pull request up to this review, newest first, at most 20, each `Stands`, `Withdrawn`, `Dismissed on GitHub` or `Withdrawal failed`, and whether it stood at a merge. A failed one reads `Dismissing it failed (<code>).`, then `Tried again in <time>.` or `Trying again now.` while a retry is pending.
 - **Dependencies on this review**: the review model, memory with the records shown, lessons, and each MCP server and extension (at most 50 each), as `Working`, `Nothing to add`, `Skipped` or `Failed` with a short code. The second scorer has no row.
 - **Feedback**: helpful and not helpful counts and the newest 20 reasons, with a login only when it has GitHub's shape (see [Who sees what](#who-sees-what)).
 
@@ -358,7 +360,35 @@ All at the repository's threshold in force:
 - **Reviewer feedback**: helpful and not helpful answers, the share helpful, and the 5 most given not-helpful reasons, grouped by trimmed text, letter case aside (`Repeats a settled thread (3)`).
 - **Blocks a person stepped in on, under the threshold**: the strict blocks the threshold left to the bot, newest first, at most 20, with path, pull request and score.
 
+- **Automatic approval**, for a repository in shadow or with approval on, and for one with approval off that has shadow decisions in the window (see [The approval card](#the-approval-card)).
+
 Notes say when only the newest 300 pull requests were measured, when comments or runs were cut, when pull requests were left out for unreadable scores, and `No pull request closed in this window.`
+
+### The approval card
+
+A card titled **Automatic approval** sits under the four headline numbers and above **At each threshold**. It is shown for a repository in shadow or with approval on. With approval off, it is shown only when the window holds shadow decisions, and then says `Off now. These are the shadow decisions of this window.` With approval off and none, there is no card. A repository that never uses shadow or approval has the page it has always had.
+
+It shows the repository's mode as a badge (`Shadow`, `Off` for approval off with shadow decisions in the window, or `On, strict, 5% audit` as in the Overview) and three numbers.
+
+| Mode | Numbers |
+|---|---|
+| **Shadow** | **Would have approved**: the pull requests of the window with a review whose shadow decision is `approved`, of those with a shadow decision, and their share. **A person stepped in**: of those, the pull requests where a person other than the author left an inline comment whose lines changed afterwards, or submitted a review asking for changes, from that review on; with the count of those where a person commented and nothing changed. **Reverted**: of the would-be approvals that were merged, those a merged revert names. Under them, `n of the m went through with neither.` |
+| **On** | **Approved**: the pull requests of the window with a published approval, an adopted one included. **Audit sample**: how many were drawn for a person out of those it would approve, and how many needed one. **Reverted**: of the merged approved pull requests, those a merged revert names whose approval was never withdrawn |
+
+Each pull request counts by its **first** would-be approval (in shadow) or its first approval, and what people did counts from that review on. Only the pull requests decided in the mode in force now are counted. One line says how many pull requests of the window were decided in the other mode, and that they are not counted.
+
+Below them:
+
+- **A notice**, in shadow, when the newest stored state of the base branch's rule is not `on`: `Setup still to do before real approval.`, saying that the branch does not dismiss stale approvals nor require the merge gate's check, or that its rule could not be read (with the read's code), and that shadow decisions leave this condition out. With no base branch stored, it reads `The base branch does not dismiss ...` when the rule is off, and `The rule of the base branch could not be read (<code>).` when it could not be read.
+- **The too-few line**, `Fewer than 20 would-be approvals in this window: too few for these numbers to mean much.` (`approvals` with approval on). The numbers stay shown.
+- **Why the others would not be approved**: the pull requests with a decision and no approval, grouped by the code of their newest decision, most frequent first.
+- **Would-be approvals that needed a person** (`Approved pull requests that needed a person` with approval on): the pull requests a person stepped in on or a revert undid, newest first, at most 20, each with its number, title as stored, what happened (`Stepped in`, or `Reverted by #<n>`) and the highest score of the counted review.
+- **A closing line** saying that pull requests closed in the window were counted, each by its first approval, that a comment outside the diff that asks for no changes is not counted, and that changes after the last review are not seen.
+- **Export decisions (CSV)**, for admins only (see [Export the decisions](automatic-approval.md#export-the-decisions)). It passes the window shown, and **Since install** passes none. The card and the file select differently: the card takes the pull requests closed in the window, the file takes the reviews published in the range, those of open pull requests included.
+
+The card's **Reverted** can differ from **Outside signals**. The card's number is a share of the card's own approved pull requests: the merged ones among them that a merged revert names. **Outside signals** counts the reverts merged in the window, wherever the pull request they undo closed.
+
+The limits of these numbers are in [What the numbers can and cannot say](automatic-approval.md#what-the-numbers-can-and-cannot-say).
 
 ### How labels are built
 
@@ -373,7 +403,8 @@ The UI shares the database's 5 connections with the reviews, so a measure is bou
 
 - It reads the newest 300 closed pull requests, at most 10,000 runs, 20,000 comments and the scores of 1,000 runs, about 4 MB per statement and per pull request. A run whose stored result is over 2 MB is skipped.
 - **One measure runs at a time in the whole service.** A request waits up to 10 seconds, then is answered `computing` while the measure goes on. A measure past 60 seconds stops as `too_slow`, and a service stop ends it before its next statement.
-- Results are cached 15 minutes and failures 1 minute, at most 100, by repository, window and threshold. A repository with no stored pull request is answered at once and not cached.
+- Results are cached 15 minutes and failures 1 minute, at most 100, by repository, window, threshold and approval mode: the mode is part of what is cached, so a change of mode is measured again. A repository with no stored pull request is answered at once and not cached.
+- **An export takes the measure's place** a group of up to 300 pull requests at a time, so an export and a measure never run together, and an export waits its turn between groups (see [Export the decisions](automatic-approval.md#bounds)).
 - At worst a measure holds one connection for about 75 seconds and peaks at about 45 MB of heap (about 100 MB for highly compressed scores).
 
 ## Memory
@@ -400,7 +431,7 @@ Settings (`/ui/settings`) is for admins. Its sections are **General**, **Model**
 |---|---|
 | **General** | Dry run, learning, the daily spend limit, the reviews at once, the input tokens per call, the batches per review |
 | **Model** | The model, fallbacks, the two efforts (`Provider default`, `Low`, `Medium`, `High`), how the answer is asked for, the time limit, the three prices, the extra body and extra headers (JSON text), and the second scorer's model and time limit |
-| **Repositories** | `Defaults for all`, and per-repository overrides in **Review**, **Score**, **Merge gate** and **Automatic approval** |
+| **Repositories** | `Defaults for all`, and per-repository overrides in **Review**, **Score**, **Merge gate** and **Automatic approval**, which is **Off**, **Shadow** or **On** (see [Shadow](automatic-approval.md#shadow)) |
 
 Read only, because only the file sets them:
 
@@ -452,6 +483,8 @@ Until then, such a setting says `Takes effect when the service restarts`. A save
 ## Who sees what
 
 Everyone signed in, admin or viewer, sees the same data for every repository the service holds records of. **Nothing narrows this to a person's access on GitHub**: someone with no read access to a repository still sees its pull request titles, authors and branches; the login of whoever asked for a review with `/review` or `/done`; the model's own words on each review page, including reasons below the threshold and dry-run findings that **never appeared on GitHub**; who resolved each thread; feedback reasons; and in Memory, the start of what people wrote (one line of at most 200 characters) with their logins.
+
+Only admins export decisions. The file holds no login, title, branch, path or message, and no other free text.
 
 A login beside a feedback reason is what an extension module reported, unverified, and is shown only when it has GitHub's shape. No answer holds the loaded config, a secret, a review's posted body or comments, the model's summary, a quote of code, thread replies or GitHub's ids, and no answer but the one that made it holds a one-time password.
 
@@ -519,6 +552,7 @@ The service still stores titles, stages, retry codes, alerts and dependency stat
 | `0015_accounts` | `ui_accounts`, `ui_account_changes`, and each session's account. It deletes every session, so everyone signs in again once. |
 | `0016_settings` | `settings`, `settings_file` (the file's editable part at the last start) and `setting_changes`. The first start after it copies the file in. |
 | `0017_overview` | `alerts`, `dependency_health`, and `switched_at` and `switched_by` on `memory_records` |
+| `0019_approval_shadow` | On `review_runs`, six columns, `shadow_code`, `shadow_rule`, `service_version`, `decided_threshold`, `decided_threads` and `decided_read`, and the index `review_runs_decided` (see [What is recorded](automatic-approval.md#what-is-recorded)) |
 
 They apply whether or not the UI is on. A previous release refuses to start on a database with a migration it does not know (`unknown_migration_applied`), so you cannot roll back past one.
 
@@ -531,12 +565,13 @@ No log line holds a login, name, password, one-time password, hash, code, state,
 | `ui` | At start, with `files` |
 | `ui_signin` | Each GitHub callback, each password request and each guest's way in the route answers, with `way`, `outcome` and `reason` |
 | `ui_account` | Each account change through the service, with `change` and the new `role`. The command logs nothing. |
-| `ui_failed` | A failed request, with the route's name (such as `settings_save` or `quality`) and a short code |
+| `ui_failed` | A failed request, with the route's name (such as `settings_save`, `quality` or `decisions`) and a short code |
 | `settings` | Each start, with `from_file` (settings the file changed) and `from_ui` (settings whose value came from the UI) |
 | `settings_save` | Each save, with `outcome` (`saved`, `changed` or `invalid`) and `changes` |
 | `restarting` | A save that restarts the service |
 | `memory_switch` | Each switch that changed a record, with `record` and `on` |
 | `status_store_failed`, `status_store_full` | A failed or dropped write of an alert or dependency state, with `what` (`alert`, `health`, `clear` or `prune`) |
+| `decisions_export` | Each export downloaded in the UI that ended with a file, with `way` (`ui`), `repo` and `rows`. The command writes no line |
 | `quality_failed` | A failed score-quality measure, with a short code such as `too_slow` |
 
 `ui_signin` outcomes with `way` `github`: `ok`, `denied` (refused on GitHub's page), `state`, `github` (GitHub unreachable, refused the code, or gave an unexpected answer), `not_allowed`, `unverified`, `full` and `failed` (a database step). The `reason` is a short code such as `oauth_refused`, `github_502` or `not_installed`, or null. With `way` `password`: `ok`, `choose` (a right one-time password), `refused`, `expired`, `already_chosen`, `bad_request` with its code as the reason (`origin`, `not_json`, `bad_request`, `password_length` or `same_password`), and `failed` with a short code. Other password outcomes have no reason, so a password typed into the name field is never logged. With `way` `guest`: `ok`, or `bad_request` with the reason `origin`. Requests refused as busy or too large write no line.
@@ -613,6 +648,7 @@ The UI is a React app over a JSON API under `/api/`. Every route but `/api/auth/
 | `GET /api/overview?days=` | The Overview; `days` 7, 30 or 90 (default 30) |
 | `GET /api/health` | Dependencies, open alerts (at most 50) and recent ones (at most 5) |
 | `GET /api/repositories` | Repositories with a stored pull request, at most 200 |
+| `GET /api/repositories/<owner>/<name>/decisions.csv?from=&to=` | Admin. The repository's approval decisions as `text/csv`, one row for each published review with a decision from `from` to `to` (UTC dates, both included, both or neither); 422 `range_too_large`; 503 `busy` while another export runs or while the service stops |
 | `GET /api/repositories/<owner>/<name>/quality?days=` | `days` 7, 30, 90 or `all` (default 30). 200 with `state` `ready`, `computing` or `failed`, never 500 |
 | `GET /api/memory?kind=&repo=&q=&before=` | A page of records; `kind` is `human_signal`, `revert` or `lesson` |
 | `PUT /api/memory/<id>` | Admin, token. `{ "on": true }` or `{ "on": false }`: 200 with the record; 404 if missing or expired |
@@ -632,7 +668,7 @@ Checks run in this order, and nothing is read after a refusal: the session (401 
 | 409 | `already_chosen`, `name_taken`, `full` (1,000 accounts), `last_admin`, `github_account` (a password action on a GitHub account), `own_account` (resetting your own account), `changed` (someone saved the settings first), `not_failed` (asking again for a review that did not fail) |
 | 413 | `payload_too_large` (a body over 64 KiB) |
 | 415 | `not_json` |
-| 422 | `invalid` (a settings save with issues) |
+| 422 | `invalid` (a settings save with issues), `range_too_large` (a decisions export of more than 2,000 pull requests or 50,000 rows) |
 | 500 | `internal_error` (a failure, logged as `ui_failed`) |
 | 503 | `busy` (no free request slot, or 1,000 live GitHub states) |
 

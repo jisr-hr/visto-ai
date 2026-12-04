@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ApprovalThreads } from '../config/load.ts';
 import type { ApprovalCode } from './rule.ts';
-import { approvalParagraph, dismissMessage } from './text.ts';
+import { approvalParagraph, approvalReason, dismissMessage, isReasonCode } from './text.ts';
 
 const META = { head: 'abcdef1234567890', threshold: 70, rule: 'strict', code: 'github_403' } as const;
 const CODES: ApprovalCode[] = [
@@ -108,4 +108,17 @@ test('the audit sentence is ASCII and holds no mention, link, tag or heading', (
     assert.equal(text.includes('#'), false, text);
     assert.equal(/^\s*(?:[-=]{3,}|>)/.test(text), false, text);
   }
+});
+
+test('the reason of a decision that is not an approval is the one its paragraph gives after the lead', () => {
+  assert.equal(approvalReason('needs_human', { threshold: 70, rule: 'strict' }), 'a part of this change is at or above 70%, so a person should review it.');
+  for (const code of CODES.filter((c) => c !== 'approved')) {
+    const reason = code as Exclude<ApprovalCode, 'approved'>;
+    const meta = { threshold: 70, rule: 'strict', code: 'github_403' } as const;
+    assert.equal(approvalParagraph(code, { head: 'h1', ...meta }), `${NOT}${approvalReason(reason, meta)}`, code);
+  }
+  assert.equal(isReasonCode('approved'), false);
+  assert.equal(isReasonCode('nope'), false);
+  assert.equal(isReasonCode('toString'), false);
+  assert.equal(isReasonCode('needs_human'), true);
 });

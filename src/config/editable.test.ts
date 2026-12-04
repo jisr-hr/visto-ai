@@ -188,6 +188,19 @@ test('the list of authors approval may approve is edited, shown and put back as 
   assert.deepEqual(settingOfIssue(['repositories', 'overrides', 'acme/shop', 'score', 'autoApproveAuthors', 0]), { scope: 'acme/shop', path: 'score.autoApproveAuthors' });
 });
 
+test('autoApprove shows as shadow, true or false as the file writes it, and shadow survives an edit written back and parsed again', () => {
+  const base = readYaml(example()) as { repositories: Record<string, unknown> };
+  const shadowDoc = { ...base, repositories: { ...base.repositories, defaults: { score: { autoApprove: 'shadow' } } } };
+  const key = settingKey(DEFAULTS, 'score.autoApprove');
+  assert.equal(shownValues(parseDocument(shadowDoc, ENV), []).get(key), 'shadow');
+  const onDoc = { ...base, repositories: { ...base.repositories, defaults: { score: { autoApprove: true, auditShare: 0 } } } };
+  assert.equal(shownValues(parseDocument(onDoc, ENV), []).get(key), true);
+  assert.equal(shownValues(parseDocument(base, ENV), []).get(key), false);
+  const edited = parseDocument(withEditable(onDoc, withKeys(editableOf(onDoc), [key, 'shadow'])), ENV);
+  assert.equal(shownValues(edited, []).get(key), 'shadow');
+  assert.deepEqual(parseDocument(withEditable(shadowDoc, editableOf(shadowDoc)), ENV), parseDocument(shadowDoc, ENV));
+});
+
 test('the values shown are the settings loaded, in the shape the file writes them', () => {
   const config: DeploymentConfig = parseDocument(readYaml(example()), ENV);
   const shown = shownValues(config, ['acme/shop', 'Acme/Web']);

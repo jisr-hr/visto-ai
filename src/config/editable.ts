@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import { approvalOf, repoSettingsFor } from './load.ts';
+import { approvalOf, autoApproveOf, repoSettingsFor } from './load.ts';
 import type { DeploymentConfig, RepoSettings } from './load.ts';
 
 export type SettingValue = null | boolean | number | string | SettingValue[] | { [key: string]: SettingValue };
@@ -230,7 +230,7 @@ function repositoryValues(scope: string, s: RepoSettings, out: Map<string, Setti
   const approval = approvalOf(s);
   const values: Array<[string, SettingValue]> = [
     ['primaryBranches', s.primaryBranches], ['ignoredAuthors', s.ignoredAuthors], ['baseBranches', s.baseBranches], ['newHead', s.newHead],
-    ['score.threshold', s.scoreThreshold], ['score.inlineNotes', s.inlineNotes], ['score.autoApprove', approval.enabled],
+    ['score.threshold', s.scoreThreshold], ['score.inlineNotes', s.inlineNotes], ['score.autoApprove', autoApproveOf(approval.mode)],
     ['score.approvalThreads', approval.threads], ['score.auditShare', approval.auditShare], ['score.autoApproveAuthors', approval.authors ?? []],
     ['gate.enabled', s.gate.enabled],
     ['gate.branches', s.gate.branches], ['gate.checkName', s.gate.checkName], ['gate.mode', s.gate.mode], ['gate.clearByReply', s.gate.clearByReply],

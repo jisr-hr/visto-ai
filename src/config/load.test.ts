@@ -815,7 +815,7 @@ test('learning is not a key of a repository', () => {
 const repos = (body: string): string => `${SERVICE_YAML}repositories:\n${body}`;
 
 test('approval is off unless the config writes it, and a config that writes none gives the settings it gave', () => {
-  assert.deepEqual(APPROVAL_OFF, { enabled: false, threads: 'strict', auditShare: 5 });
+  assert.deepEqual(APPROVAL_OFF, { mode: 'off', threads: 'strict', auditShare: 5 });
   const others = repos('  overrides:\n    acme/shop: { score: { threshold: 40, inlineNotes: true }, gate: { mode: shadow } }\n');
   const configs = [parseConfig(minimal, KEY), parseConfig(SERVICE_YAML, ENV), parseConfig(example(), exampleEnv), parseConfig(others, ENV)];
   for (const c of configs) {
@@ -839,23 +839,57 @@ test('the three keys are read for all repositories and for one, and an override 
     repos('  defaults: { score: { autoApprove: true, auditShare: 0 } }\n  overrides:\n    acme/shop: { score: { approvalThreads: gate } }\n    acme/off: { score: { autoApprove: false } }\n'),
     ENV,
   );
-  assert.deepEqual(c.repositories.defaults.approval, { enabled: true, threads: 'strict', auditShare: 0 });
+  assert.deepEqual(c.repositories.defaults.approval, { mode: 'on', threads: 'strict', auditShare: 0 });
   assert.deepEqual(c.repositories.overrides['acme/shop']!.approval, { threads: 'gate' });
-  assert.deepEqual(c.repositories.overrides['acme/off']!.approval, { enabled: false });
-  assert.deepEqual(repoSettingsFor(c, 'Acme/Shop').approval, { enabled: true, threads: 'gate', auditShare: 0 });
-  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/shop')), { enabled: true, threads: 'gate', auditShare: 0 });
-  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/other')), { enabled: true, threads: 'strict', auditShare: 0 });
-  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/off')), { enabled: false, threads: 'strict', auditShare: 0 });
+  assert.deepEqual(c.repositories.overrides['acme/off']!.approval, { mode: 'off' });
+  assert.deepEqual(repoSettingsFor(c, 'Acme/Shop').approval, { mode: 'on', threads: 'gate', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/shop')), { mode: 'on', threads: 'gate', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/other')), { mode: 'on', threads: 'strict', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(c, 'acme/off')), { mode: 'off', threads: 'strict', auditShare: 0 });
   assert.deepEqual([repoSettingsFor(c, 'acme/shop').scoreThreshold, repoSettingsFor(c, 'acme/shop').inlineNotes], [70, false]);
   assert.equal(approvalUseOf(c), true);
   const one = parseConfig(repos('  overrides:\n    acme/shop: { score: { autoApprove: true, auditShare: 0 } }\n'), ENV);
-  assert.deepEqual(approvalOf(repoSettingsFor(one, 'acme/shop')), { enabled: true, threads: 'strict', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(one, 'acme/shop')), { mode: 'on', threads: 'strict', auditShare: 0 });
   assert.equal('approval' in one.repositories.defaults, false);
   assert.equal('approval' in repoSettingsFor(one, 'acme/other'), false);
   assert.equal(approvalUseOf(one), true);
   const idle = parseConfig(repos('  defaults: { score: { approvalThreads: gate, auditShare: 0 } }\n  overrides:\n    acme/shop: { score: { autoApprove: false } }\n'), ENV);
-  assert.deepEqual(approvalOf(repoSettingsFor(idle, 'acme/other')), { enabled: false, threads: 'gate', auditShare: 0 });
+  assert.deepEqual(approvalOf(repoSettingsFor(idle, 'acme/other')), { mode: 'off', threads: 'gate', auditShare: 0 });
   assert.equal(approvalUseOf(idle), false);
+});
+
+test('autoApprove takes true, false and shadow, and loads as a mode', () => {
+  const modeOf = (yaml: string, name = 'acme/shop'): string => approvalOf(repoSettingsFor(parseConfig(repos(yaml), ENV), name)).mode;
+  assert.equal(modeOf('  defaults: { score: { autoApprove: shadow } }\n'), 'shadow');
+  assert.equal(modeOf('  defaults: { score: { autoApprove: true } }\n'), 'on');
+  assert.equal(modeOf('  defaults: { score: { autoApprove: false } }\n'), 'off');
+  const over = '  defaults: { score: { autoApprove: shadow } }\n  overrides:\n    acme/shop: { score: { autoApprove: true } }\n';
+  assert.equal(modeOf(over, 'acme/shop'), 'on');
+  assert.equal(modeOf(over, 'acme/web'), 'shadow');
+  const audit = '  defaults: { score: { autoApprove: shadow } }\n  overrides:\n    acme/shop: { score: { auditShare: 0 } }\n';
+  assert.equal(modeOf(audit, 'acme/shop'), 'shadow');
+});
+
+test('any other value of autoApprove is refused, naming the three it takes and quoting none', () => {
+  for (const value of ['Shadow', 'yes', 'on', '1', '"true"']) {
+    assert.deepEqual(
+      issuesOf(repos(`  defaults: { score: { autoApprove: ${value} } }\n`)),
+      ['repositories.defaults.score.autoApprove: must be true, false or shadow'],
+      value,
+    );
+  }
+});
+
+test('shadow asks the app for nothing at start', () => {
+  const shadow = parseConfig(repos('  defaults: { score: { autoApprove: shadow, autoApproveAuthors: [acme/core] } }\n'), ENV);
+  assert.equal(approvalUseOf(shadow), false);
+  assert.equal(approvalTeamsOf(shadow), false);
+  const on = parseConfig(
+    repos('  defaults: { score: { autoApprove: shadow, autoApproveAuthors: [acme/core] } }\n  overrides:\n    acme/shop: { score: { autoApprove: true } }\n'),
+    ENV,
+  );
+  assert.equal(approvalUseOf(on), true);
+  assert.equal(approvalTeamsOf(on), true);
 });
 
 const AUDIT_KEY_YAML = 'auditKey: { env: AUDIT }\n';
@@ -1021,9 +1055,9 @@ test('an approval key of the wrong kind is refused by name, and the issue quotes
 
 test('the example with its score block switched on reads approval as written: off, strict, share 5, any author', () => {
   const c = parseConfig(uncomment(example(), '    # score:'), exampleEnv);
-  assert.deepEqual(c.repositories.defaults.approval, { enabled: false, threads: 'strict', auditShare: 5, authors: [] });
+  assert.deepEqual(c.repositories.defaults.approval, { mode: 'off', threads: 'strict', auditShare: 5, authors: [] });
   for (const name of ['acme/shop', 'acme/other']) {
-    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { enabled: false, threads: 'strict', auditShare: 5, authors: [] }, name);
+    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { mode: 'off', threads: 'strict', auditShare: 5, authors: [] }, name);
   }
   assert.equal(approvalUseOf(c), false);
   for (const line of ['autoApprove: false', 'approvalThreads: strict', 'auditShare: 5', 'autoApproveAuthors: \\[\\]']) {
@@ -1037,9 +1071,9 @@ test('the example with its audit key and its score block switched on, and autoAp
   const text = uncomment(approving, '# auditKey: { env: AUDIT_KEY }');
   const c = parseConfig(text, { ...exampleEnv, AUDIT_KEY: 'k'.repeat(64) });
   assert.equal(c.auditKey, 'k'.repeat(64));
-  assert.deepEqual(c.repositories.defaults.approval, { enabled: true, threads: 'strict', auditShare: 5, authors: [] });
+  assert.deepEqual(c.repositories.defaults.approval, { mode: 'on', threads: 'strict', auditShare: 5, authors: [] });
   for (const name of ['acme/shop', 'acme/other']) {
-    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { enabled: true, threads: 'strict', auditShare: 5, authors: [] }, name);
+    assert.deepEqual(approvalOf(repoSettingsFor(c, name)), { mode: 'on', threads: 'strict', auditShare: 5, authors: [] }, name);
   }
   const issuesWith = (yaml: string, env: Record<string, string | undefined>): string[] => {
     try {

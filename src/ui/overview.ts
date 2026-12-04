@@ -1,6 +1,6 @@
 // The Overview's and dependency health's answers (UI design 1 item 1, 3.3 items 3 to 5, 3.4; calls 8, 12, 14 to 18, 22). Each is built
 // field by field into the shapes of api-types.ts: no config, no secret, no stored result and no text a person wrote leaves.
-import { repoSettingsFor } from '../config/load.ts';
+import { approvalOf, repoSettingsFor } from '../config/load.ts';
 import { approvalCounts, judgeCostPerDay, reviewedRepositories, reviewsPerDay, reviewTotals } from '../db/overview.ts';
 import { spentSince } from '../db/review-runs.ts';
 import { openAlerts, readHealth, recentAlerts } from '../db/status.ts';
@@ -30,8 +30,9 @@ const dayStart = (now: Date): string => new Date(Date.UTC(now.getUTCFullYear(), 
 
 /** One repository's row: what the cache keeps, else (while the request's cold budget lasts) its measuring, else `computing`. */
 async function qualityRow(deps: InsightDeps, name: string, days: WindowDays, cold: { left: number }): Promise<OverviewQuality> {
-  const threshold = repoSettingsFor(deps.inForce(), name).scoreThreshold;
-  let measured: Measured | null = deps.quality.kept(qualityKey(name, days, threshold));
+  const settings = repoSettingsFor(deps.inForce(), name);
+  const threshold = settings.scoreThreshold;
+  let measured: Measured | null = deps.quality.kept(qualityKey(name, days, threshold, approvalOf(settings).mode));
   if (measured === null && cold.left > 0) {
     cold.left -= 1;
     try {

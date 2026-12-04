@@ -226,6 +226,29 @@ test('the paragraph is read only for a run that was decided, and only with the l
   await db.close();
 });
 
+test('a shadow decision reads as would approve or would not, its sentence built from what was stored', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts());
+  const read = async (more: Parameters<typeof markPublished>[2] extends infer P ? Partial<P> : never): Promise<OneReview> => {
+    const id = await recordRun(db, run());
+    await markPublished(db, id, { reviewId: `r-${id}`, publishedAt: at(100 + id), body: 'text', inlineDropped: false, ...more });
+    return ok(review(deps(db), id));
+  };
+  const yes = await read({ shadowCode: 'approved', shadowRule: 'on', decided: { threshold: 70, threads: 'strict', read: null } });
+  assert.deepEqual(yes.approval, { decision: 'would_approve', code: 'approved', text: null });
+  assert.deepEqual(yes.approvals, []);
+  const no = await read({ shadowCode: 'needs_human', shadowRule: 'on', decided: { threshold: 70, threads: 'strict', read: null } });
+  assert.deepEqual(no.approval, { decision: 'would_not_approve', code: 'needs_human', text: PARAGRAPH });
+  const unread = await read({ shadowCode: 'threads_unreadable', shadowRule: 'on', decided: { threshold: 70, threads: 'gate', read: 'github_502' } });
+  assert.equal(unread.approval.decision, 'would_not_approve');
+  assert.ok(unread.approval.text!.endsWith('(`github_502`).'));
+  const noThreshold = await recordRun(db, run());
+  await markPublished(db, noThreshold, { reviewId: 'r-x', publishedAt: at(300), body: 'text', inlineDropped: false, shadowCode: 'needs_human', shadowRule: 'on', decided: { threshold: 70, threads: 'strict', read: null } });
+  await db.query('update visto_ai.review_runs set decided_threshold = null where id = $1', [noThreshold]);
+  assert.deepEqual((await ok(review(deps(db), noThreshold))).approval, { decision: 'would_not_approve', code: 'needs_human', text: null });
+  await db.close();
+});
+
 test("the thread state of each finding is derived from its stored comment, people's thread events and later verdicts", async () => {
   const db = await testDb();
   await savePullRequest(db, facts());

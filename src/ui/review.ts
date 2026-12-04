@@ -12,6 +12,7 @@ import type { ApprovalRow, RunRow } from '../db/review-page.ts';
 import { enqueueJob } from '../db/jobs.ts';
 import type { PullRequestRef } from '../forge/types.ts';
 import { isShortCode } from '../shell/codes.ts';
+import { approvalReason, isReasonCode } from '../approval/text.ts';
 import { REQUESTER_SHOWN } from './api.ts';
 import type { ApiDeps } from './api.ts';
 import type {
@@ -40,11 +41,13 @@ function postingOf(row: RunRow): Posting {
   return nothingNew(row.result) ? 'nothing_new' : 'not_posted';
 }
 
-/** Call 7: a published run is approved, or not approved when it carries an approval code, else not decided. */
+/** Call 7: a published run is approved, or not approved when it carries an approval code, or would have been (shadow), else not decided. */
 function decisionOf(row: RunRow, posting: Posting): ApprovalDecision {
   if (posting !== 'published') return posting;
   if (row.approved) return 'approved';
-  return row.approval_code !== null ? 'not_approved' : 'not_decided';
+  if (row.approval_code !== null) return 'not_approved';
+  if (row.shadow_code !== null) return row.shadow_code === 'approved' ? 'would_approve' : 'would_not_approve';
+  return 'not_decided';
 }
 
 function approvalEntry(row: ApprovalRow, retry: Date | null): ApprovalEntry {
@@ -56,6 +59,14 @@ function approvalEntry(row: ApprovalRow, retry: Date | null): ApprovalEntry {
     return { ...base, state: 'withdrawal_failed', code: codeOrUnknown(row.dismiss_failure), retryAt: retry === null ? null : retry.toISOString() };
   }
   return { ...base, state: 'stands', code: null, retryAt: null };
+}
+
+/** The sentence of a shadow decision that would not approve, built from what was stored; null when the stored facts do not say it. */
+function shadowText(row: RunRow): string | null {
+  const code = row.shadow_code;
+  if (code === null || !isReasonCode(code) || row.decided_threshold === null || !Number.isFinite(row.decided_threshold)) return null;
+  if (row.decided_threads !== 'strict' && row.decided_threads !== 'gate') return null;
+  return approvalReason(code, { threshold: row.decided_threshold, rule: row.decided_threads, code: row.decided_read ?? undefined });
 }
 
 /** The thread of each placed finding of a published run (the key is the finding itself); a run not published has none to read. */
@@ -88,6 +99,7 @@ export async function review(deps: ApiDeps, run: number): Promise<OneReview | nu
   const posting = postingOf(row);
   const decision = decisionOf(row, posting);
   const decided = decision === 'approved' || decision === 'not_approved';
+  const shadow = decision === 'would_approve' || decision === 'would_not_approve';
   const gate: GateShown | null = gateRow === null ? null : {
     mode: codeOrUnknown(gateRow.mode), state: codeOrUnknown(gateRow.state), code: codeOrNull(gateRow.code), blocking: gateRow.blocking + gateRow.refused_inline,
   };
@@ -109,8 +121,8 @@ export async function review(deps: ApiDeps, run: number): Promise<OneReview | nu
     publishedAt: row.published_at === null ? null : row.published_at.toISOString(),
     approval: {
       decision,
-      code: decided && row.approval_code !== null ? codeOrUnknown(row.approval_code) : null,
-      text: decided && row.approval_code !== null ? paragraphOf(row.body_tail, row.approved) : null,
+      code: shadow ? codeOrUnknown(row.shadow_code!) : decided && row.approval_code !== null ? codeOrUnknown(row.approval_code) : null,
+      text: decision === 'would_not_approve' ? shadowText(row) : decided && row.approval_code !== null ? paragraphOf(row.body_tail, row.approved) : null,
     },
     gate, threshold: thresholdOf(row.result),
     files: files.files, filesCut: files.cut, read: readOf(row.result),

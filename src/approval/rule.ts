@@ -5,6 +5,8 @@ import type { PullRequestInfo } from '../forge/types.ts';
 export type ApprovalCode =
   | 'approved' | 'record_unreadable' | 'not_covered' | 'needs_human' | 'blocking_finding' | 'finding_without_thread'
   | 'draft' | 'from_fork' | 'origin_unknown' | 'author_not_listed' | 'author_unreadable' | 'threads_unreadable' | 'open_thread' | 'rule_unreadable' | 'rule_off' | 'refused' | 'audit_sample';
+/** What a shadow decision can be: `approved`, or the first of conditions 1 to 9 that failed. */
+export type ShadowCode = Exclude<ApprovalCode, 'rule_off' | 'rule_unreadable' | 'audit_sample' | 'refused'>;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 // The engine's severities. A word that is none of them cannot be told a minor, so it cannot be read.
@@ -21,7 +23,7 @@ function optionalList(result: Record<string, unknown>, key: string): unknown[] |
 }
 
 /** Conditions 2, 3 and 4 as the stored runs tell them; the first that fails, or null. `runs`: every run of the pull request. Pure. */
-export function storedRefusal(run: StoredRun, runs: StoredRun[], threshold: number): ApprovalCode | null {
+export function storedRefusal(run: StoredRun, runs: StoredRun[], threshold: number): ShadowCode | null {
   // (a) The shape this rule reads.
   if (!isObject(run)) return 'record_unreadable';
   const result = run.result;
@@ -88,7 +90,7 @@ export function withoutThread(runs: StoredRun[]): number | null {
 }
 
 /** Conditions 5 (draft) and 7 (fork), in that order; null when both hold. */
-export function liveRefusal(info: PullRequestInfo): ApprovalCode | null {
+export function liveRefusal(info: PullRequestInfo): ShadowCode | null {
   const live: Partial<PullRequestInfo> = typeof info === 'object' && info !== null ? info : {};
   // What is not false cannot be told: never "not a draft" or "not a fork".
   if (live.draft !== false) return 'draft';

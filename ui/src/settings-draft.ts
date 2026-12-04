@@ -136,7 +136,7 @@ export function effortValue(choice: Exclude<EffortChoice, 'custom'>): SettingVal
 
 /**
  * A value as a row says it: lists joined with ', ' (an empty baseBranches '*', an empty list of approved authors 'any author', another
- * empty list 'none'), true 'On', false 'Off', null 'none', a map as JSON.
+ * empty list 'none'), true 'On', false 'Off', the approval's 'shadow' 'Shadow', null 'none', a map as JSON.
  */
 export function valueText(path: string, value: SettingValue): string {
   if (Array.isArray(value)) {
@@ -145,6 +145,7 @@ export function valueText(path: string, value: SettingValue): string {
   }
   if (value === true) return 'On';
   if (value === false) return 'Off';
+  if (path === 'score.autoApprove' && value === 'shadow') return 'Shadow';
   if (value === null) return 'none';
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);

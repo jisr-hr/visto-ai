@@ -84,6 +84,10 @@ function fakeApi(over: Over = {}) {
       calls.push(['quality', repository, window]);
       return nope();
     },
+    decisions: (repository, range) => {
+      calls.push(['decisions', repository, range]);
+      return nope();
+    },
     memory: (query) => {
       calls.push(['memory', query]);
       return nope();
@@ -657,6 +661,72 @@ test('usage shows the models, the calls, the tokens with their thousands and the
   one.unmount();
   await shown({ usage: { models: [], calls: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, cost: 0 } });
   expect(fact('Usage', 'Model')).toHaveTextContent('None');
+});
+
+test('a review decided in shadow says what it would have done, in the banner and in the Approval record', async () => {
+  const record = (): HTMLElement => screen.getByText('Approval record').closest('section') ?? document.body;
+  let cleanup = (): void => {};
+  const check = async (approval: OneReview['approval'], title: string): Promise<HTMLElement> => {
+    cleanup();
+    const view = open(fakeApi(withApproval(approval)).api);
+    const element = await screen.findByRole('region', { name: 'Approval' });
+    within(element).getByText(title);
+    cleanup = view.unmount;
+    expect(document.body).not.toHaveTextContent('Approved automatically');
+    expect(document.body).not.toHaveTextContent('No approval decided');
+    return element;
+  };
+
+  let element = await check({ decision: 'would_approve', code: 'approved', text: null }, 'Would have approved');
+  expect(element).toHaveClass('border-info', 'bg-info-bg');
+  expect(element).toHaveTextContent(
+    'Would have approved' + 'Automatic approval is in shadow mode on acme/shop, so this review was posted as a comment. Every condition for an approval held.',
+  );
+  expect(within(record()).getByText('Shadow: would approve')).toHaveClass('bg-info-bg', 'text-info');
+
+  element = await check({ decision: 'would_not_approve', code: 'needs_human', text: null }, 'Would not have approved');
+  expect(element).toHaveClass('border-border', 'bg-card');
+  expect(element).toHaveTextContent(
+    'Would not have approved' + 'Decided as needs_human. Automatic approval is in shadow mode on acme/shop, so the review was posted as a comment either way.',
+  );
+  expect(within(element).getByText('needs_human')).toHaveClass('font-mono');
+  expect(within(record()).getByText('Shadow: would not approve (needs_human)')).toHaveClass('bg-subtle', 'text-muted');
+
+  element = await check(
+    { decision: 'would_not_approve', code: 'threads_unreadable', text: 'the review threads of this pull request could not be read (`github_502`).' },
+    'Would not have approved',
+  );
+  expect(element).toHaveTextContent(
+    'Decided as threads_unreadable: the review threads of this pull request could not be read (github_502). Automatic approval is in shadow mode on acme/shop',
+  );
+  expect(within(element).getByText('github_502')).toHaveClass('font-mono');
+  expect(element.textContent).not.toContain('`');
+  cleanup();
+});
+
+test('the "This review" line of the Approval record wraps a long shadow chip instead of overflowing the card', async () => {
+  const record = (): HTMLElement => screen.getByText('Approval record').closest('section') ?? document.body;
+  const unmounts: Array<() => void> = [];
+  for (const approval of [
+    { decision: 'would_not_approve', code: 'finding_without_thread', text: null },
+    { decision: 'would_approve', code: 'approved', text: null },
+  ] as const) {
+    const view = open(fakeApi(withApproval(approval)).api);
+    await screen.findByRole('region', { name: 'Approval' });
+    const chip = within(record()).getByText(/^Shadow: would/);
+    const row = chip.parentElement!;
+    expect(row).toHaveClass('flex', 'flex-wrap', 'gap-y-1');
+    expect(within(row).getByText('This review')).toHaveClass('whitespace-nowrap');
+    expect(chip).toHaveClass('max-w-full', 'whitespace-normal');
+    unmounts.push(view.unmount);
+    view.unmount();
+  }
+  expect(unmounts).toHaveLength(2);
+  const view = open(fakeApi(withApproval({ decision: 'approved', code: 'approved', text: null })).api);
+  await screen.findByRole('region', { name: 'Approval' });
+  const real = within(record()).getAllByText('approved').find((e) => e.getAttribute('data-slot') === 'badge')!;
+  expect(real).not.toHaveClass('whitespace-normal');
+  view.unmount();
 });
 
 const HEAD2 = '9a1e5c07b3d2';

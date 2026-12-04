@@ -116,6 +116,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['quality', repository, window]);
       return over.quality ? over.quality(repository, window) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
+    decisions: (repository, range) => {
+      calls.push(['decisions', repository, range]);
+      return over.decisions ? over.decisions(repository, range) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    },
     memory: (query) => {
       calls.push(['memory', query]);
       return over.memory ? over.memory(query) : Promise.reject(new RequestFailed(500, 'not_expected'));
@@ -147,7 +151,7 @@ function perDay(over: (i: number) => Partial<Overview['perDay'][number]> = () =>
   }));
 }
 
-const APPROVAL = { enabled: true, threads: 'strict', auditShare: 5 } as const;
+const APPROVAL = { mode: 'on', threads: 'strict', auditShare: 5 } as const;
 function quality(repository: string, over: Partial<OverviewQuality> = {}): OverviewQuality {
   return {
     repository, threshold: 70, state: 'ready', safety: { share: 0.041, part: 3, of: 74 }, benefit: { share: 0.41, part: 52, of: 127 },
@@ -416,7 +420,7 @@ test('score quality by repository shows each number with its count, and too few 
   const rows = [
     quality('acme/shop'),
     quality('acme/quiet', { reverts: { merged: 0, approved: 0 } }),
-    quality('acme/infra', { safety: { share: null, part: 0, of: 4 }, benefit: { share: null, part: 0, of: 0 }, focus: { share: null, part: 0, of: 0 }, reverts: { merged: 3, approved: 1 }, approval: { enabled: false, threads: 'strict', auditShare: 5 } }),
+    quality('acme/infra', { safety: { share: null, part: 0, of: 4 }, benefit: { share: null, part: 0, of: 0 }, focus: { share: null, part: 0, of: 0 }, reverts: { merged: 3, approved: 1 }, approval: { mode: 'off', threads: 'strict', auditShare: 5 } }),
   ];
   const { api } = fakeApi({ overview: () => Promise.resolve({ ...OVERVIEW, quality: rows, qualityCut: 1 }), health: () => Promise.resolve(HEALTH) });
   open(api);
@@ -468,7 +472,7 @@ test('no repository reviewed, and several cut, are said', async () => {
 test('a repository not measured yet, or whose measuring failed, says so in its row', async () => {
   const rows = [
     quality('acme/shop', { state: 'computing', safety: null, benefit: null, focus: null, reverts: null }),
-    quality('acme/web', { state: 'failed', threshold: 60, safety: null, benefit: null, focus: null, reverts: null, approval: { enabled: true, threads: 'gate', auditShare: 10 } }),
+    quality('acme/web', { state: 'failed', threshold: 60, safety: null, benefit: null, focus: null, reverts: null, approval: { mode: 'on', threads: 'gate', auditShare: 10 } }),
   ];
   const { api } = fakeApi({ overview: () => Promise.resolve({ ...OVERVIEW, quality: rows }), health: () => Promise.resolve(HEALTH) });
   open(api);
@@ -480,6 +484,16 @@ test('a repository not measured yet, or whose measuring failed, says so in its r
   expect(shop[2]).toHaveClass('text-muted');
   const web = cellsOf('acme/web');
   expect(web.map((cell) => cell.textContent)).toEqual(['acme/web', '60%', 'Could not be measured', 'On, gate rule, 10% audit']);
+});
+
+test('a repository in shadow shows the badge Shadow with its thread rule', async () => {
+  const rows = [quality('acme/shop', { approval: { mode: 'shadow', threads: 'strict', auditShare: 5 } })];
+  const { api } = fakeApi({ overview: () => Promise.resolve({ ...OVERVIEW, quality: rows, qualityCut: 0 }), health: () => Promise.resolve(HEALTH) });
+  open(api);
+
+  await screen.findByRole('link', { name: 'acme/shop' });
+  const badge = within(rowOf('acme/shop')).getByText('Shadow, strict');
+  expect(badge).toHaveClass('bg-info-bg', 'text-info');
 });
 
 test('the dependencies show each with its state', async () => {

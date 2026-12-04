@@ -127,6 +127,10 @@ function fakeApi(over: Partial<Api> = {}) {
       calls.push(['quality', repository, window]);
       return over.quality ? over.quality(repository, window) : Promise.reject(new RequestFailed(500, 'not_expected'));
     },
+    decisions: (repository, range) => {
+      calls.push(['decisions', repository, range]);
+      return over.decisions ? over.decisions(repository, range) : Promise.reject(new RequestFailed(500, 'not_expected'));
+    },
     memory: (query) => {
       calls.push(['memory', query]);
       return over.memory ? over.memory(query) : Promise.reject(new RequestFailed(500, 'not_expected'));
@@ -326,6 +330,7 @@ test('a 401 from any method of the API the pages are given shows the sign-in pag
     ['health', (api) => api.health(), ['health']],
     ['repositories', (api) => api.repositories(), ['repositories']],
     ['quality', (api) => api.quality('acme/shop', 30), ['quality', 'acme/shop', 30]],
+    ['decisions', (api) => api.decisions('acme/shop', null), ['decisions', 'acme/shop', null]],
     ['memory', (api) => api.memory({}), ['memory', {}]],
     ['switchMemory', (api) => api.switchMemory('t', 7, false), ['switchMemory', 't', 7, false]],
   ];

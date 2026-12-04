@@ -251,7 +251,7 @@ const approvedAuthors = z
 
 /** Automatic approval (section 6.4): no default, so the loaded settings carry approval only when one of these is written. */
 const approvalFields = {
-  autoApprove: z.boolean().optional(),
+  autoApprove: z.union([z.boolean(), z.literal('shadow')], { error: 'must be true, false or shadow' }).optional(),
   approvalThreads: z.enum(['strict', 'gate']).optional(),
   auditShare: z.number().min(0).max(100).optional(),
   autoApproveAuthors: approvedAuthors.optional(),

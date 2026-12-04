@@ -140,6 +140,7 @@ export function App({ api }: { api: Api }) {
       health: () => watch(api.health()),
       repositories: () => watch(api.repositories()),
       quality: (repository, window) => watch(api.quality(repository, window)),
+      decisions: (repository, range) => watch(api.decisions(repository, range)),
       memory: (query) => watch(api.memory(query)),
       switchMemory: (csrf, id, on) => watch(api.switchMemory(csrf, id, on)),
     };
