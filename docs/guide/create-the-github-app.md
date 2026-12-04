@@ -7,6 +7,8 @@ Visto AI reads pull requests and posts reviews through a GitHub App that you own
 
 ## Create it with one command
 
+If you are setting up a new deployment, you do not need to run this yourself: `visto-ai setup` creates the app for you as part of its [wizard](quick-start.md#set-it-up-with-the-wizard), then writes the folder that holds its keys. The command below is for creating the app on its own, from a clone of the repository.
+
 `npm run app:create` registers the app from the manifest shipped in the repository ([app-manifest.json](../../src/forge/github/app-manifest.json)). Run it from a checkout of the repository, on the machine whose browser you will use. It needs Node 26 and nothing else: it uses only Node's own modules, so you do not need `npm ci`.
 
 ```bash

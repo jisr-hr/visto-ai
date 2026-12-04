@@ -9,6 +9,7 @@ import { openLocalBranch } from '../forge/git/local-source.ts';
 import { readInstructions } from '../engine/context/instructions.ts';
 import { cleanText, configPathOf, main, parseCliConfig, parseCommand, parsePullRequestRef, USAGE, UsageError } from './main.ts';
 import type { CliIo } from './main.ts';
+import type { SetupIo } from './setup.ts';
 
 const ESC = String.fromCharCode(0x1b);
 const BEL = String.fromCharCode(0x07);
@@ -36,6 +37,7 @@ function harness(over: Partial<CliIo> = {}): Harness {
     every: () => () => {},
     out: (text) => { out.push(text); },
     err: (text) => { err.push(text); },
+    setupIo: () => { throw new Error('setup is not run in this test'); },
     ...over,
   };
   return { io, out: () => out.join(''), err: () => err.join(''), requests, home, done: () => { rmSync(home, { recursive: true, force: true }); } };
@@ -70,6 +72,90 @@ test('usage errors', () => {
   usageError(['review', '--color'], /^unknown option: --color$/);
   usageError(['lint'], /^unknown command: lint$/);
   usageError(['review', 'nope'], /^not a pull request: nope$/);
+});
+
+test('setup is parsed, with the port and the host the local page listens at', () => {
+  assert.deepEqual(parseCommand(['setup']), { kind: 'setup', port: 0, host: '127.0.0.1' });
+  assert.deepEqual(parseCommand(['setup', '--port', '47123', '--host', '0.0.0.0']), { kind: 'setup', port: 47123, host: '0.0.0.0' });
+  assert.deepEqual(parseCommand(['setup', '--port', '65535', '--host', '127.0.0.1']), { kind: 'setup', port: 65535, host: '127.0.0.1' });
+  assert.deepEqual(parseCommand(['setup', '--help']), { kind: 'help' });
+});
+
+test('setup usage errors', () => {
+  usageError(['setup', '--port', '0'], /^--port takes a whole number from 1 to 65535$/);
+  usageError(['setup', '--port', 'x'], /^--port takes a whole number from 1 to 65535$/);
+  usageError(['setup', '--port', '65536'], /^--port takes a whole number from 1 to 65535$/);
+  usageError(['setup', '--port', '1.5'], /^--port takes a whole number from 1 to 65535$/);
+  usageError(['setup', '--port'], /^--port needs a value$/);
+  usageError(['setup', '--host', 'example.test'], /^--host takes 127\.0\.0\.1 or 0\.0\.0\.0$/);
+  usageError(['setup', '--config', 'a'], /^unknown option: --config$/);
+  usageError(['setup', '--base', 'dev'], /^unknown option: --base$/);
+  usageError(['setup', '--head', 'x'], /^unknown option: --head$/);
+  usageError(['setup', 'now'], /^setup takes no words: now$/);
+  usageError(['review', '--port', '47123'], /^unknown option: --port$/);
+});
+
+test('the usage tells of setup', () => {
+  assert.match(USAGE, /visto-ai setup/);
+  assert.match(USAGE, /Create the GitHub App and write a folder that runs the service\./);
+});
+
+/** A wizard's machine whose input is not a terminal, or whose folder cannot be made; its printed lines and questions are kept. */
+function setupMachine(over: Partial<SetupIo> = {}): { io: SetupIo; lines: string[]; made: string[] } {
+  const lines: string[] = [];
+  const made: string[] = [];
+  const io: SetupIo = {
+    cwd: '/work',
+    interactive: false,
+    out: (line) => { lines.push(line); },
+    fetch: (async () => { throw new Error('no network'); }) as typeof fetch,
+    sleep: async () => {},
+    random: () => '0123456789abcdef0123456789abcdef',
+    listen: async () => { throw new Error('not listening in this test'); },
+    onStop: () => {},
+    ask: async () => null,
+    makeFolder: (p) => { made.push(p); return false; },
+    writeFile: () => { throw new Error('no file is written in this test'); },
+    removeFolder: () => {},
+    ...over,
+  };
+  return { io, lines, made };
+}
+
+test('setup is handed to the wizard before any config is read', async () => {
+  const h = harness();
+  const m = setupMachine();
+  try {
+    assert.equal(await main(['setup'], { ...h.io, setupIo: () => m.io }), 2);
+    assert.deepEqual(m.lines, ['visto-ai setup asks questions: run it in a terminal. Nothing was done.']);
+    assert.deepEqual(m.made, []);
+    assert.equal(h.err(), '');
+  } finally {
+    h.done();
+  }
+});
+
+test('what the wizard prints is cleaned of control characters', async () => {
+  const h = harness();
+  const m = setupMachine({ interactive: true, cwd: `/work/a${ESC}[31mb` });
+  try {
+    assert.equal(await main(['setup'], { ...h.io, setupIo: () => m.io }), 2);
+    assert.deepEqual(m.lines, [`The folder ${join('/work/a[31mb', 'visto-ai')} exists or cannot be created: nothing was done.`]);
+  } finally {
+    h.done();
+  }
+});
+
+test('an unexpected throw out of the wizard is a short line and exit 1', async () => {
+  const h = harness();
+  const m = setupMachine({ interactive: true, makeFolder: () => { throw new Error(`boom at /secret/path${ESC}`); } });
+  try {
+    assert.equal(await main(['setup'], { ...h.io, setupIo: () => m.io }), 1);
+    assert.deepEqual(m.lines, ['failed: internal_error']);
+    assert.equal(h.err(), '');
+  } finally {
+    h.done();
+  }
 });
 
 test('a pull request is owner/repo#n or its address on github.com', () => {
