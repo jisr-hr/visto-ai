@@ -107,10 +107,13 @@ export const GATE_OFF: GateSettings = {
 /** D18: which threads count as closed for an approval. */
 export type ApprovalThreads = 'strict' | 'gate';
 
+/** What `score.autoApprove` writes: false, shadow or true. */
+export type ApprovalMode = 'off' | 'shadow' | 'on';
+
 /** Automatic approval of one repository (section 6.4). */
 export interface ApprovalSettings {
-  /** 6.4, condition 1. */
-  enabled: boolean;
+  /** 6.4, condition 1: off, shadow (decides and records, posts no approval) or on. */
+  mode: ApprovalMode;
   /** D18. */
   threads: ApprovalThreads;
   /** 6.5: of the pull requests approval would approve, the percentage (0 to 100) sent to a person anyway; 0 switches the sample off. */
@@ -122,7 +125,12 @@ export interface ApprovalSettings {
   authors?: string[];
 }
 
-export const APPROVAL_OFF: ApprovalSettings = { enabled: false, threads: 'strict', auditShare: 5 };
+/** The key's value for a mode: false, 'shadow' or true. */
+export function autoApproveOf(mode: ApprovalMode): boolean | 'shadow' {
+  return mode === 'shadow' ? 'shadow' : mode === 'on';
+}
+
+export const APPROVAL_OFF: ApprovalSettings = { mode: 'off', threads: 'strict', auditShare: 5 };
 
 export interface RepoSettings extends RepoConfig {
   ignoredAuthors: string[]; baseBranches: string[];
@@ -210,13 +218,15 @@ function gateBranchIssues(repositories: { defaults: { gate: GateSettings }; over
 
 /** The approval keys of a `score` block, as the schema gives them. */
 interface ApprovalKeys {
-  autoApprove?: boolean | undefined; approvalThreads?: ApprovalThreads | undefined; auditShare?: number | undefined; autoApproveAuthors?: string[] | undefined;
+  autoApprove?: boolean | 'shadow' | undefined; approvalThreads?: ApprovalThreads | undefined; auditShare?: number | undefined; autoApproveAuthors?: string[] | undefined;
 }
 
 /** `{ approval }` with the keys a `score` block writes, under the settings' names; nothing when it writes none. */
 function approvalWritten(score: ApprovalKeys | undefined): { approval?: Partial<ApprovalSettings> } {
+  const written = score?.autoApprove;
+  const mode: ApprovalMode | undefined = written === undefined ? undefined : written === 'shadow' ? 'shadow' : written ? 'on' : 'off';
   const approval = definedOnly({
-    enabled: score?.autoApprove, threads: score?.approvalThreads, auditShare: score?.auditShare, authors: score?.autoApproveAuthors,
+    mode, threads: score?.approvalThreads, auditShare: score?.auditShare, authors: score?.autoApproveAuthors,
   });
   return Object.keys(approval).length === 0 ? {} : { approval };
 }
@@ -463,7 +473,7 @@ export function parseDocument(doc: unknown, env: Record<string, string | undefin
       defaults: {
         primaryBranches: defaults.primaryBranches, scoreThreshold: defaults.score.threshold,
         ignoredAuthors: defaults.ignoredAuthors, baseBranches: defaults.baseBranches, newHead: defaults.newHead ?? null,
-        inlineNotes: defaults.score.inlineNotes, gate: defaults.gate,
+        inlineNotes: defaults.score.inlineNotes, instructionFiles: defaults.instructionFiles, gate: defaults.gate,
         ...(defaultsApproval === undefined ? {} : { approval: { ...APPROVAL_OFF, ...defaultsApproval } }),
       },
       overrides: Object.fromEntries(
@@ -476,6 +486,7 @@ export function parseDocument(doc: unknown, env: Record<string, string | undefin
             ...(o.ignoredAuthors === undefined ? {} : { ignoredAuthors: o.ignoredAuthors }),
             ...(o.baseBranches === undefined ? {} : { baseBranches: o.baseBranches }),
             ...(o.newHead === undefined ? {} : { newHead: o.newHead }),
+            ...(o.instructionFiles === undefined ? {} : { instructionFiles: o.instructionFiles }),
             ...(o.gate === undefined ? {} : { gate: definedOnly(o.gate) }),
             ...approvalWritten(o.score),
           },
@@ -541,7 +552,7 @@ export function approvalOf(settings: RepoSettings): ApprovalSettings {
 export function approvalUseOf(config: DeploymentConfig): boolean {
   const { defaults, overrides } = config.repositories;
   const merged = [defaults, ...Object.keys(overrides).map((name) => repoSettingsFor(config, name))];
-  return merged.some((s) => approvalOf(s).enabled);
+  return merged.some((s) => approvalOf(s).mode === 'on');
 }
 
 /** Whether the defaults or some override, once merged, has automatic approval on and lists a team among its authors. */
@@ -550,12 +561,12 @@ export function approvalTeamsOf(config: DeploymentConfig): boolean {
   const merged = [defaults, ...Object.keys(overrides).map((name) => repoSettingsFor(config, name))];
   return merged.some((s) => {
     const approval = approvalOf(s);
-    return approval.enabled && (approval.authors ?? []).some((entry) => entry.includes('/'));
+    return approval.mode === 'on' && (approval.authors ?? []).some((entry) => entry.includes('/'));
   });
 }
 
-/** The two keys the engine reads. */
+/** The keys the engine reads; `instructionFiles` only when the settings carry it. */
 export function repoConfigFor(config: DeploymentConfig, fullName: string): RepoConfig {
-  const { primaryBranches, scoreThreshold } = repoSettingsFor(config, fullName);
-  return { primaryBranches, scoreThreshold };
+  const { primaryBranches, scoreThreshold, instructionFiles } = repoSettingsFor(config, fullName);
+  return { primaryBranches, scoreThreshold, ...(instructionFiles === undefined ? {} : { instructionFiles }) };
 }

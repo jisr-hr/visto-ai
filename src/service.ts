@@ -53,6 +53,7 @@ import { createPasswordAuth } from './ui/password-auth.ts';
 import { createQualityCache } from './ui/quality.ts';
 import type { PasswordCost } from './ui/passwords.ts';
 import { createUiRoute } from './ui/route.ts';
+import { serviceVersion } from './version.ts';
 
 export interface Listening { close(): Promise<void> }
 export interface ServiceDeps {
@@ -195,6 +196,7 @@ export async function startService(config: ServiceConfig, deps: ServiceDeps): Pr
   const approvals = approvalsFor(config.dryRun, deps.approvals);
   // The author check reads a team as the gate does: with checks whose every call rejects in dry run.
   const teamChecks = gateForge(config.dryRun, deps.checks, deps.writer).checks;
+  const release = serviceVersion();
   const reviewBase: Omit<ReviewJobDeps, 'settingsFor' | 'limits' | 'engineDeps'> = {
     db, forge: deps.forge, clock, log: say, sleep: deps.sleep,
     dryRun: config.dryRun, writer: config.dryRun ? dryWriter() : deps.writer, review: deps.review, lineUrl: deps.lineUrl, health, spend,
@@ -203,6 +205,8 @@ export async function startService(config: ServiceConfig, deps: ServiceDeps): Pr
     isTeamMember: (installation, team, login) => teamChecks.isTeamMember(installation, team, login),
     // Each review writes its stage on its job, with the UI off too (call 31).
     stages: true,
+    // The release, stored with every run.
+    ...(release === null ? {} : { version: release }),
     ...(config.dryRun || notifiers.length === 0 ? {} : { notice: { notifiers, reviewUrl: deps.reviewUrl, pullRequestUrl: deps.pullRequestUrl } }),
     ...(extensionHealth === null ? {} : { extensionHealth }),
     ...(mcpHealth === null ? {} : { mcpHealth }),

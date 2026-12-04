@@ -103,3 +103,34 @@ test('a guest comes in with a POST of its own, with no token and no body, answer
   await expect(createApi(fetchFn).guest()).resolves.toBeUndefined();
   expect(seen).toEqual([['/api/auth/guest', { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json' } }]]);
 });
+
+test('decisions asks for the CSV of a repository with no token, with its range, and answers the file under the name the header gives', async () => {
+  const seen: [string, RequestInit | undefined][] = [];
+  const answers: Array<() => Response> = [
+    () => new Response('a,b\r\n', { status: 200, headers: { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="decisions-acme-shop.csv"' } }),
+    () => new Response('a,b\r\n', { status: 200, headers: { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="../x y.csv"' } }),
+    () => new Response(JSON.stringify({ error: 'range_too_large' }), { status: 422, headers: { 'content-type': 'application/json' } }),
+    () => new Response(JSON.stringify({ error: 'busy' }), { status: 503, headers: { 'content-type': 'application/json' } }),
+  ];
+  const api = createApi(((input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push([String(input), init]);
+    return Promise.resolve(answers.shift()!());
+  }) as typeof fetch);
+
+  const first = await api.decisions('acme/shop', null);
+  expect(first.name).toBe('decisions-acme-shop.csv');
+  expect(first.file.size).toBe(5);
+  expect(first.file.type).toBe('text/csv');
+  const second = await api.decisions('acme/we b', { from: '2026-01-31', to: '2026-03-01' });
+  expect(second.name).toBe('decisions.csv');
+  expect(seen.map(([path]) => path)).toEqual([
+    '/api/repositories/acme/shop/decisions.csv', '/api/repositories/acme/we%20b/decisions.csv?from=2026-01-31&to=2026-03-01',
+  ]);
+  for (const [, init] of seen) {
+    expect(init?.method).toBe('GET');
+    expect(init?.credentials).toBe('same-origin');
+    expect(Object.keys(init?.headers ?? {})).not.toContain('x-visto-csrf');
+  }
+  await expect(api.decisions('acme/shop', null)).rejects.toEqual(new RequestFailed(422, 'range_too_large'));
+  await expect(api.decisions('acme/shop', null)).rejects.toEqual(new RequestFailed(503, 'busy'));
+});

@@ -65,6 +65,11 @@ test('a case becomes a full review at its frozen base and head, with no earlier 
   assert.deepEqual(i.repoConfig, { primaryBranches: ['main'], scoreThreshold: 70 });
 });
 
+test('replay and backtest read instruction files as configured', () => {
+  const withFiles: DeploymentConfig = { ...config, repositories: { ...config.repositories, defaults: { ...config.repositories.defaults, instructionFiles: ['AGENTS.md'] } } };
+  assert.deepEqual(toReviewInput(caseA, withFiles, new Date(0)).repoConfig, { primaryBranches: ['main'], scoreThreshold: 70, instructionFiles: ['AGENTS.md'] });
+});
+
 test('a repo that is not owner/name throws bad_case_repo', () => {
   assert.throws(() => toReviewInput(mkCase(1, { repo: 'shop' }), config, new Date(0)), /^Error: bad_case_repo$/);
   assert.throws(() => toReviewInput(mkCase(1, { repo: 'a/b/c' }), config, new Date(0)), /bad_case_repo/);

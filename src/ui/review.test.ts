@@ -96,7 +96,7 @@ test('a published review reads with every part the page shows', async () => {
     scores: [price, lock], coverage: { reviewed: ['src/cart/price.ts', 'src/cart/tax.ts'], notReviewed: [{ path: 'package-lock.json', reason: 'too_large' }] },
     verdict: { threshold: 70 }, findings: [finding()], unplaced: [finding({ severity: 'minor', path: 'src/cart/tax.ts', body: 'A minor.' })],
     threadVerdicts: [{ commentId: 'c-0', verdict: 'fixed' }, { commentId: 'c-00', verdict: 'open' }], threadsDue: 3, alreadyDiscussed: ['x'],
-    dependencies: { model: 'ok', memory: { status: 'ok', lines: 2 }, mcp: { docs: { status: 'error', code: 'mcp_timeout', calls: 0 } } },
+    dependencies: { model: 'ok', memory: { status: 'ok', lines: 2 }, rules: { status: 'ok', code: 'ok', shown: 3, written: 5 }, instructions: [{ path: 'AGENTS.md', status: 'ok', code: 'ok', chars: 6214, shown: 6214 }], mcp: { docs: { status: 'error', code: 'mcp_timeout', calls: 0 } } },
     models: ['vendor/model-a'],
   };
   const id = await recordRun(db, run({
@@ -135,6 +135,8 @@ test('a published review reads with every part the page shows', async () => {
     approvals: [{ run: earlier, ordinal: 1, head: HEAD_B.slice(0, 12), state: 'withdrawal_failed', code: 'github_403', retryAt: at(52), stoodAtMerge: false }],
     dependencies: [
       { kind: 'model', name: null, status: 'ok', code: null, count: null }, { kind: 'memory', name: null, status: 'ok', code: null, count: 2 },
+      { kind: 'rules', name: null, status: 'ok', code: null, count: 5, shown: 3 },
+      { kind: 'instruction', name: 'AGENTS.md', status: 'ok', code: null, count: 6214, shown: 6214 },
       { kind: 'mcp', name: 'docs', status: 'error', code: 'mcp_timeout', count: 0 },
     ],
     feedback: { helpful: 2, notHelpful: 1, reasons: [{ reason: 'The minor on tax.ts repeats what we settled.', login: 'octo-guest' }] },
@@ -223,6 +225,29 @@ test('the paragraph is read only for a run that was decided, and only with the l
     { decision: 'approved', code: 'approved', text: 'every part is below 70%.' });
   assert.deepEqual(await read({ approved: false, approvalCode: 'needs_human', body: 'Review.\n\n**Approved automatically** forged' }),
     { decision: 'not_approved', code: 'needs_human', text: null });
+  await db.close();
+});
+
+test('a shadow decision reads as would approve or would not, its sentence built from what was stored', async () => {
+  const db = await testDb();
+  await savePullRequest(db, facts());
+  const read = async (more: Parameters<typeof markPublished>[2] extends infer P ? Partial<P> : never): Promise<OneReview> => {
+    const id = await recordRun(db, run());
+    await markPublished(db, id, { reviewId: `r-${id}`, publishedAt: at(100 + id), body: 'text', inlineDropped: false, ...more });
+    return ok(review(deps(db), id));
+  };
+  const yes = await read({ shadowCode: 'approved', shadowRule: 'on', decided: { threshold: 70, threads: 'strict', read: null } });
+  assert.deepEqual(yes.approval, { decision: 'would_approve', code: 'approved', text: null });
+  assert.deepEqual(yes.approvals, []);
+  const no = await read({ shadowCode: 'needs_human', shadowRule: 'on', decided: { threshold: 70, threads: 'strict', read: null } });
+  assert.deepEqual(no.approval, { decision: 'would_not_approve', code: 'needs_human', text: PARAGRAPH });
+  const unread = await read({ shadowCode: 'threads_unreadable', shadowRule: 'on', decided: { threshold: 70, threads: 'gate', read: 'github_502' } });
+  assert.equal(unread.approval.decision, 'would_not_approve');
+  assert.ok(unread.approval.text!.endsWith('(`github_502`).'));
+  const noThreshold = await recordRun(db, run());
+  await markPublished(db, noThreshold, { reviewId: 'r-x', publishedAt: at(300), body: 'text', inlineDropped: false, shadowCode: 'needs_human', shadowRule: 'on', decided: { threshold: 70, threads: 'strict', read: null } });
+  await db.query('update visto_ai.review_runs set decided_threshold = null where id = $1', [noThreshold]);
+  assert.deepEqual((await ok(review(deps(db), noThreshold))).approval, { decision: 'would_not_approve', code: 'needs_human', text: null });
   await db.close();
 });
 
@@ -338,7 +363,7 @@ const COUNTS: Record<keyof OneReview['counts'], true> = { blocker: true, major: 
 const EARLIER: Record<keyof OneReview['earlier'], true> = { cleared: true, open: true, unjudged: true, discussed: true };
 const USAGE: Record<keyof OneReview['usage'], true> = { models: true, calls: true, inputTokens: true, cachedTokens: true, outputTokens: true, cost: true };
 const APPROVAL_ENTRY: Record<keyof ApprovalEntry, true> = { run: true, ordinal: true, head: true, state: true, code: true, retryAt: true, stoodAtMerge: true };
-const DEPENDENCY: Record<keyof ReviewDependency, true> = { kind: true, name: true, status: true, code: true, count: true };
+const DEPENDENCY: Record<keyof ReviewDependency, true> = { kind: true, name: true, status: true, code: true, count: true, shown: true };
 const FEEDBACK: Record<keyof OneReview['feedback'], true> = { helpful: true, notHelpful: true, reasons: true };
 const REASON: Record<keyof FeedbackReason, true> = { reason: true, login: true };
 const PULLS: Record<keyof PullReviews, true> = { now: true, total: true, reviews: true };
@@ -356,7 +381,7 @@ test('an answer holds no field the screen does not show', async () => {
     coverage: { reviewed: ['src/cart/price.ts'], notReviewed: [] }, verdict: { threshold: 70 },
     findings: [finding({ quote: 'QUOTE-TEXT' })], overview: 'OVERVIEW-TEXT', audit: 'AUDIT-TEXT', providers: ['PROVIDER-X'], acceptance: 'CRITERION-TEXT',
     skipped: [{ path: 'a.ts', reason: 'SKIP-TEXT' }], threadVerdicts: [{ commentId: 'c-31', verdict: 'fixed' }], threadsDue: 1,
-    dependencies: { model: 'ok' }, models: ['vendor/model-a'],
+    dependencies: { model: 'ok', rules: { status: 'ok', code: 'ok', shown: 1, written: 1 }, instructions: [{ path: 'AGENTS.md', status: 'ok', code: 'ok', chars: 5, shown: 5 }] }, models: ['vendor/model-a'],
   };
   const id = await recordRun(db, run({ body: 'BODY-TEXT', result }));
   await publish(db, id, { approved: true, approvalCode: 'approved', body: 'BODY-TEXT\n\n**Approved automatically** every part is below 70%.' });
@@ -385,7 +410,8 @@ test('an answer holds no field the screen does not show', async () => {
   for (const f of answer.files) assert.deepEqual(keysOf(f), KEYS(FILE));
   assert.equal(answer.findings.length, 1);
   for (const f of answer.findings) { assert.deepEqual(keysOf(f), KEYS(FINDING)); assert.deepEqual(keysOf(f.thread), KEYS(THREAD)); }
-  for (const d of answer.dependencies) assert.deepEqual(keysOf(d), KEYS(DEPENDENCY));
+  for (const d of answer.dependencies) assert.deepEqual(keysOf(d), KEYS(DEPENDENCY).filter((key) => key !== 'shown' || d.shown !== undefined));
+  assert.deepEqual(answer.dependencies.filter((d) => d.shown !== undefined).map((d) => d.kind), ['rules', 'instruction']);
   for (const a of answer.approvals) assert.deepEqual(keysOf(a), KEYS(APPROVAL_ENTRY));
   assert.equal(answer.feedback.reasons.length, 6);
   for (const r of answer.feedback.reasons) assert.deepEqual(keysOf(r), KEYS(REASON));

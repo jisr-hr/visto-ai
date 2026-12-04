@@ -1,4 +1,6 @@
 import { parse } from 'yaml';
+import { hasHidden } from '../context/untrusted.ts';
+import type { Severity } from '../types.ts';
 
 export const REPO_FILE = '.visto-ai.yml';
 
@@ -6,8 +8,16 @@ const MAX_FILE_CHARS = 20_000;
 const MAX_PATTERNS = 200;
 const MAX_PATTERN_CHARS = 200;
 
-/** `invalid` is a short code when the file cannot be used. */
-export interface TeamFloors { patterns: string[]; invalid: string | null }
+export const RULES_MAX = 30;
+export const RULE_MIN_CHARS = 10;
+export const RULE_CHARS = 500;
+export const RULE_PATTERNS = 20;
+
+/** One plain-language rule of the file. `paths` are normalised patterns; null means every file. */
+export interface RepoRule { id: string; text: string; paths: string[] | null; severity: Severity }
+
+/** `invalid` is a short code when the file cannot be used. `rules`: present only when the file is usable and holds a rule. */
+export interface TeamFloors { patterns: string[]; invalid: string | null; rules?: RepoRule[] }
 
 const unusable = (invalid: string): TeamFloors => ({ patterns: [], invalid });
 
@@ -18,28 +28,89 @@ export function parseRepoFile(text: string | null): TeamFloors {
   if (text.includes('\u0000')) return unusable('not_text');
   let doc: unknown;
   try {
-    doc = parse(text);
+    doc = parse(text, { logLevel: 'error' });
   } catch {
     return unusable('not_yaml');
   }
   if (doc === null || doc === undefined) return { patterns: [], invalid: null };
   if (typeof doc !== 'object' || Array.isArray(doc)) return unusable('not_a_mapping');
   const entries = Object.entries(doc);
-  if (entries.some(([key]) => key !== 'human_review')) return unusable('unknown_key');
-  const list: unknown = (doc as Record<string, unknown>).human_review;
-  if (list === undefined || list === null) return { patterns: [], invalid: null };
-  if (!Array.isArray(list) || list.length > MAX_PATTERNS) return unusable('bad_patterns');
+  if (entries.some(([key]) => key !== 'human_review' && key !== 'rules')) return unusable('unknown_key');
+  const record = doc as Record<string, unknown>;
+  const list = record.human_review;
   const patterns: string[] = [];
-  for (const item of list) {
-    const pattern = typeof item === 'string' ? normalisePattern(item) : null;
-    if (pattern === null) return unusable('bad_patterns');
-    patterns.push(pattern);
+  if (list !== undefined && list !== null) {
+    if (!Array.isArray(list) || list.length > MAX_PATTERNS) return unusable('bad_patterns');
+    for (const item of list) {
+      const pattern = typeof item === 'string' ? normalisePattern(item) : null;
+      if (pattern === null) return unusable('bad_patterns');
+      patterns.push(pattern);
+    }
   }
-  return { patterns, invalid: null };
+  const rules = parseRules(record.rules);
+  if (rules === 'bad') return unusable('bad_rules');
+  return rules.length === 0 ? { patterns, invalid: null } : { patterns, invalid: null, rules };
+}
+
+const hiddenOrIgnorable = (text: string): boolean => hasHidden(text) || /\p{Default_Ignorable_Code_Point}/u.test(text);
+
+const badSentence = (text: string): boolean =>
+  text.length < RULE_MIN_CHARS || text.length > RULE_CHARS || text.includes('\n') || hiddenOrIgnorable(text);
+
+function parseRulePaths(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > RULE_PATTERNS) return null;
+  const paths: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || item.includes('`') || item.includes('\n') || hiddenOrIgnorable(item)) return null;
+    const pattern = normalisePattern(item);
+    if (pattern === null) return null;
+    paths.push(pattern);
+  }
+  return paths;
+}
+
+// 'bad' when the value of `rules` cannot be used; an absent, null or empty value holds no rule.
+// The file's limit also holds for the rules as parsed: YAML aliases expand after the raw text's
+// check, so the sentences and patterns are summed again here.
+function parseRules(value: unknown): RepoRule[] | 'bad' {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > RULES_MAX) return 'bad';
+  const rules: RepoRule[] = [];
+  let chars = 0;
+  for (const [index, entry] of value.entries()) {
+    let sentence: unknown;
+    let paths: string[] | null = null;
+    let severity: Severity = 'minor';
+    if (typeof entry === 'string') {
+      sentence = entry;
+    } else if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
+      const mapping = entry as Record<string, unknown>;
+      if (Object.keys(mapping).some((key) => key !== 'rule' && key !== 'paths' && key !== 'severity')) return 'bad';
+      sentence = mapping.rule;
+      if ('paths' in mapping) {
+        paths = parseRulePaths(mapping.paths);
+        if (paths === null) return 'bad';
+        for (const item of mapping.paths as string[]) chars += item.length;
+      }
+      if ('severity' in mapping) {
+        if (mapping.severity !== 'minor' && mapping.severity !== 'major' && mapping.severity !== 'blocker') return 'bad';
+        severity = mapping.severity;
+      }
+    } else {
+      return 'bad';
+    }
+    if (typeof sentence !== 'string') return 'bad';
+    const text = sentence.trim();
+    if (badSentence(text)) return 'bad';
+    chars += text.length;
+    if (chars > MAX_FILE_CHARS) return 'bad';
+    rules.push({ id: `R${index + 1}`, text, paths, severity });
+  }
+  return rules;
 }
 
 // null when the entry cannot be used.
-function normalisePattern(entry: string): string | null {
+export function normalisePattern(entry: string): string | null {
   const trimmed = entry.trim();
   if (trimmed.length < 1 || trimmed.length > MAX_PATTERN_CHARS || trimmed.startsWith('!')) return null;
   // The matcher knows no escapes, no alternatives and no relative segments: such a pattern would

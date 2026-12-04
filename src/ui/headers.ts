@@ -29,6 +29,15 @@ export function json(status: number, value: unknown, extra: Record<string, strin
   };
 }
 
+/** A file of CSV the browser saves as `name` (a name of letters, digits, dots and hyphens, built by the caller). */
+export function csv(name: string, body: string): UiAnswer {
+  return {
+    status: 200,
+    headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', ...SECURITY_HEADERS },
+    body,
+  };
+}
+
 export function redirect(location: string, extra: Record<string, string | string[]> = {}): UiAnswer {
   return { status: 302, headers: { ...lowerNames(extra), location, 'cache-control': 'no-store', ...SECURITY_HEADERS }, body: '' };
 }

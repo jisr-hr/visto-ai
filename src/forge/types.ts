@@ -21,9 +21,16 @@ export interface Source {
   listFiles(pr: PullRequestInfo): Promise<ChangedFile[]>;
   /** null when the file is absent at that commit or is not text */
   getFileContent(pr: PullRequestInfo, path: string, sha: string): Promise<string | null>;
-  /** The file's text on the repository's default branch, whatever its bytes; null only when it is absent. */
-  getDefaultBranchFile(pr: PullRequestInfo, path: string): Promise<string | null>;
+  /**
+   * The file's text on the repository's default branch, whatever its bytes; null only when it is absent.
+   * With `onlyFile`, a path that is a directory or a submodule rejects `Error('not_a_file')`; a reader that cannot tell ignores it.
+   */
+  getDefaultBranchFile(pr: PullRequestInfo, path: string, options?: { onlyFile?: boolean }): Promise<string | null>;
+  /** The file's text, or the names of the files directly inside a directory, on the default branch; null when absent. Rejects as getDefaultBranchFile does. */
+  getDefaultBranchEntry?(pr: PullRequestInfo, path: string): Promise<DefaultBranchEntry | null>;
 }
+/** A path on the default branch: a file's text, or the names of the files directly inside a directory. */
+export type DefaultBranchEntry = { kind: 'file'; text: string } | { kind: 'directory'; files: string[] };
 
 export interface LivePullRequest {
   info: PullRequestInfo;                 // for an open pull request, baseSha is the merge base of its base and its head

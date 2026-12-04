@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The visto-ai command: a review run on the person's own machine, printed and never posted.
+// The visto-ai command: a review run on the person's own machine, printed and never posted, and the wizard that sets up the service.
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -15,19 +15,26 @@ import type { ReviewDeps, ReviewProgress } from '../engine/types.ts';
 import { LocalGitError, openLocalBranch } from '../forge/git/local-source.ts';
 import type { LocalBranch } from '../forge/git/local-source.ts';
 import { createGithubPullRequestReader } from '../forge/github/access.ts';
+import { realFlowIo } from '../forge/github/create-app.ts';
 import { githubLineUrl } from '../forge/github/links.ts';
 import { createGithubReadSource } from '../forge/github/read-source.ts';
 import type { ChangedFile, PullRequestInfo, PullRequestRef, Source } from '../forge/types.ts';
+import { runSetup } from './setup.ts';
+import type { SetupIo } from './setup.ts';
 import { startStatus } from './status.ts';
 import type { Status } from './status.ts';
+import { askLine, makeFolder, removeFolder, writeSetupFile } from './terminal.ts';
 
 export const USAGE = `Usage:
   visto-ai review <pull request>...            Review open pull requests: owner/repo#123, or a pull request's URL.
   visto-ai review --base <ref> [--head <ref>]  Review a branch's commits against another branch, in this repository.
+  visto-ai setup [--port <n>] [--host <addr>]  Create the GitHub App and write a folder that runs the service.
 
 Options:
   --config <file>  The config file (default: ~/.config/visto-ai/config.yml).
   --head <ref>     The commit to review (default: HEAD).
+  --port <n>       setup: the port of the page that sends the app to GitHub (default: one the system picks).
+  --host <addr>    setup: the address that page listens at, 127.0.0.1 or 0.0.0.0 in a container (default: 127.0.0.1).
 
 The pull request form reads GitHub with GITHUB_TOKEN. Nothing is posted.
 `;
@@ -66,9 +73,12 @@ export class UsageError extends Error {}
 export type Command =
   | { kind: 'help' }
   | { kind: 'pulls'; refs: PullRequestRef[]; config: string | null }
-  | { kind: 'branch'; base: string; head: string; config: string | null };
+  | { kind: 'branch'; base: string; head: string; config: string | null }
+  | { kind: 'setup'; port: number; host: string };
 
 const OPTIONS = ['config', 'base', 'head'];
+const SETUP_OPTIONS = ['port', 'host'];
+const SETUP_HOSTS = ['127.0.0.1', '0.0.0.0'];
 
 /** owner/repo#n, or https://github.com/owner/repo/pull/n with anything after a /, ? or #. null for anything else. */
 export function parsePullRequestRef(text: string): PullRequestRef | null {
@@ -77,10 +87,33 @@ export function parsePullRequestRef(text: string): PullRequestRef | null {
   return m === null ? null : { service: 'github', owner: m[1]!, repo: m[2]!, number: Number(m[3]) };
 }
 
+/** The setup command's words. Throws a UsageError with a one-line message. */
+function parseSetup(rest: string[]): Command {
+  const options = new Map<string, string>();
+  for (let i = 0; i < rest.length; i += 1) {
+    const word = rest[i]!;
+    if (word === '--help' || word === '-h') return { kind: 'help' };
+    if (!word.startsWith('--')) throw new UsageError(`setup takes no words: ${word}`);
+    const name = word.slice(2);
+    if (!SETUP_OPTIONS.includes(name)) throw new UsageError(`unknown option: ${word}`);
+    const value = rest[i + 1];
+    if (value === undefined || value.startsWith('--')) throw new UsageError(`--${name} needs a value`);
+    options.set(name, value);
+    i += 1;
+  }
+  const portText = options.get('port');
+  const port = portText === undefined ? 0 : Number(portText);
+  if (portText !== undefined && (!/^[0-9]{1,5}$/.test(portText) || port < 1 || port > 65535)) throw new UsageError('--port takes a whole number from 1 to 65535');
+  const host = options.get('host') ?? '127.0.0.1';
+  if (!SETUP_HOSTS.includes(host)) throw new UsageError('--host takes 127.0.0.1 or 0.0.0.0');
+  return { kind: 'setup', port, host };
+}
+
 /** The command the words ask for. Throws a UsageError with a one-line message. */
 export function parseCommand(argv: string[]): Command {
   const [first, ...rest] = argv;
   if (first === undefined || first === '--help' || first === '-h') return { kind: 'help' };
+  if (first === 'setup') return parseSetup(rest);
   if (first !== 'review') throw new UsageError(`unknown command: ${first}`);
   const options = new Map<string, string>();
   const refs: PullRequestRef[] = [];
@@ -136,6 +169,8 @@ export interface CliIo {
   every: (ms: number, tick: () => void) => () => void;    // calls tick every ms until the function it returns is called
   out: (text: string) => void;
   err: (text: string) => void;
+  /** The setup wizard's machine, built only when setup is run. */
+  setupIo: () => SetupIo;
 }
 
 // A refusal before any review: the line for each code the branch form's reader may give at once.
@@ -233,6 +268,21 @@ async function reviewOne(target: Target, config: DeploymentConfig, io: CliIo, ou
   return { ok: true, cost: result.usage.cost };
 }
 
+/** Runs the setup wizard, every line and question it prints cleaned of control characters. An unexpected throw is one short line and exit 1. */
+async function setup(at: { port: number; host: string }, machine: SetupIo): Promise<number> {
+  const io: SetupIo = {
+    ...machine,
+    out: (line) => { machine.out(cleanText(line)); },
+    ask: (question, opts) => machine.ask(cleanText(question), opts),
+  };
+  try {
+    return await runSetup(at, io);
+  } catch {
+    io.out('failed: internal_error');
+    return 1;
+  }
+}
+
 /** Runs the command; the exit code: 0 when every review completed, 1 when any failed, 2 for a usage or config error. */
 export async function main(argv: string[], io: CliIo): Promise<number> {
   const out = (text: string): void => { io.out(cleanText(text)); };
@@ -250,6 +300,7 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     out(USAGE);
     return 0;
   }
+  if (command.kind === 'setup') return setup({ port: command.port, host: command.host }, io.setupIo());
 
   const path = resolve(io.cwd, configPathOf(command.config, io.home));
   if (!existsSync(path)) {
@@ -361,5 +412,19 @@ if (import.meta.main) {
     },
     out: (text) => { process.stdout.write(text); },
     err: (text) => { process.stderr.write(text); },
+    setupIo: () => ({
+      ...realFlowIo(),
+      cwd: process.cwd(),
+      interactive: process.stdin.isTTY === true,   // undefined, not false, away from a terminal
+      // Questions go to the standard error and the wizard's lines to the standard output; Ctrl-C at a question takes the signal's stop path.
+      ask: (question, opts) => askLine(question, opts, {
+        input: process.stdin,
+        output: process.stderr,
+        interrupt: () => { if (!process.emit('SIGINT', 'SIGINT')) process.exit(130); },
+      }),
+      makeFolder,
+      writeFile: writeSetupFile,
+      removeFolder,
+    }),
   });
 }

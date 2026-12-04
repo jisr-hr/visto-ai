@@ -106,9 +106,9 @@ test('the score quality of each reviewed repository, at most 20, at its threshol
   const second = asOverview(await overview(h.deps, query('30')));
   assert.equal(second.quality.filter((q) => q.state === 'ready').length, 2 * COLD_PER_OVERVIEW);
   const web = second.quality.find((q) => q.repository === 'acme/web')!;
-  assert.deepEqual(web.approval, { enabled: true, threads: 'gate', auditShare: 10 });
-  assert.deepEqual(second.quality.find((q) => q.repository === 'acme/r00')!.approval, { enabled: false, threads: 'strict', auditShare: 5 });
-  assert.ok(h.deps.quality.kept(qualityKey('acme/shop', 30, 60)) !== null);
+  assert.deepEqual(web.approval, { mode: 'on', threads: 'gate', auditShare: 10 });
+  assert.deepEqual(second.quality.find((q) => q.repository === 'acme/r00')!.approval, { mode: 'off', threads: 'strict', auditShare: 5 });
+  assert.ok(h.deps.quality.kept(qualityKey('acme/shop', 30, 60, 'off')) !== null);
 });
 
 test('a repository whose computation fails is a row failed, and the rest of the overview is answered', async () => {
@@ -200,7 +200,7 @@ test('an answer holds no field the screens do not show', async () => {
   const overviewKeys: Record<keyof Overview, true> = { now: true, days: true, repositories: true, reviews: true, spend: true, approvals: true, perDay: true, quality: true, qualityCut: true };
   const qualityKeys: Record<keyof OverviewQuality, true> = { repository: true, threshold: true, state: true, safety: true, benefit: true, focus: true, reverts: true, approval: true };
   const measureKeys: Record<keyof Measure, true> = { share: true, part: true, of: true };
-  const approvalKeys: Record<keyof ApprovalShort, true> = { enabled: true, threads: true, auditShare: true };
+  const approvalKeys: Record<keyof ApprovalShort, true> = { mode: true, threads: true, auditShare: true };
   const healthKeys: Record<keyof Health, true> = { now: true, dependencies: true, open: true, recent: true };
   const depKeys: Record<keyof DependencyShown, true> = { kind: true, name: true, model: true, status: true, code: true, since: true, seenAt: true, parts: true, missing: true };
   const partKeys: Record<keyof DependencyPart, true> = { part: true, status: true, code: true, since: true };

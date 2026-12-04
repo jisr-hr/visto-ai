@@ -75,6 +75,7 @@ test('numbers, effort and values read as pinned', () => {
   expect(valueText('score.autoApproveAuthors', ['acme/core'])).toBe('acme/core');
   expect(valueText('learning', true)).toBe('On');
   expect(valueText('learning', false)).toBe('Off');
+  expect(valueText('score.autoApprove', 'shadow')).toBe('Shadow');
   expect(valueText('x', null)).toBe('none');
   expect(valueText('x', 65)).toBe('65');
   expect(valueText('x', { a: 1 })).toBe('{"a":1}');

@@ -1,6 +1,7 @@
 // Reading the stored result of a review field by field (the One review design; calls 6, 9, 10, 13, 14, 17 and 18). Pure: every function
 // takes the result as `unknown`, skips a value of another shape than the one read, and never throws.
 import { createHash } from 'node:crypto';
+import { inlineText } from '../engine/context/untrusted.ts';
 import { isShortCode } from '../shell/codes.ts';
 import type { OneReview, ReviewDependency, ReviewFile, ReviewFinding } from './api-types.ts';
 
@@ -163,6 +164,11 @@ const count = (value: unknown): number | null => (isWhole(value) && value >= 0 ?
 const statusOf = (value: unknown, allowed: readonly Status[]): Status | null => (allowed.includes(value as Status) ? value as Status : null);
 const codeOf = (status: Status, value: unknown): string | null => (status !== 'ok' && typeof value === 'string' && isShortCode(value) ? value : null);
 
+const shownOf = (dependency: ReviewDependency, value: unknown): ReviewDependency => {
+  const shown = count(value);
+  return shown === null ? dependency : { ...dependency, shown };
+};
+
 export function dependenciesOf(result: unknown): ReviewDependency[] {
   const dependencies = field(result, 'dependencies');
   const out: ReviewDependency[] = [];
@@ -177,6 +183,18 @@ export function dependenciesOf(result: unknown): ReviewDependency[] {
   const lessonsStatus = statusOf(field(lessons, 'status'), ['ok', 'empty', 'skipped', 'error']);
   if (lessonsStatus !== null) {
     out.push({ kind: 'lessons', name: null, status: lessonsStatus, code: codeOf(lessonsStatus, field(lessons, 'code')), count: count(field(lessons, 'shown')) });
+  }
+  const rules = field(dependencies, 'rules');
+  const rulesStatus = statusOf(field(rules, 'status'), ['ok', 'empty', 'skipped']);
+  if (rulesStatus !== null) {
+    out.push(shownOf({ kind: 'rules', name: null, status: rulesStatus, code: codeOf(rulesStatus, field(rules, 'code')), count: count(field(rules, 'written')) }, field(rules, 'shown')));
+  }
+  const files = field(dependencies, 'instructions');
+  for (const file of (Array.isArray(files) ? files : []).slice(0, 40)) {
+    const path = field(file, 'path');
+    const status = statusOf(field(file, 'status'), ['ok', 'empty', 'skipped', 'error']);
+    if (typeof path !== 'string' || path.length < 1 || path.length > 200 || inlineText(path) !== path || status === null) continue;
+    out.push(shownOf({ kind: 'instruction', name: path, status, code: codeOf(status, field(file, 'code')), count: count(field(file, 'chars')) }, field(file, 'shown')));
   }
   const named = (source: unknown, kind: 'mcp' | 'extension', allowed: readonly Status[], counted: string | null): void => {
     if (!isBag(source)) return;

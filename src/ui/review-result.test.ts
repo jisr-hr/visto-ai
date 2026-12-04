@@ -116,6 +116,31 @@ test("dependencies read as the run stored them, in the page's order, with a code
   assert.equal(bad[0]?.code, null);
 });
 
+test("rules and instruction files are read with the card's guards", () => {
+  const file = (path: string, status: string, code: string, chars: number, shown: number) => ({ path, status, code, chars, shown });
+  const result = { dependencies: {
+    memory: { status: 'ok', lines: 1, lessons: { status: 'ok', shown: 2 } },
+    rules: { status: 'ok', code: 'ok', shown: 3, written: 5 },
+    instructions: [file('AGENTS.md', 'ok', 'ok', 6214, 6214), file('CLAUDE.md', 'skipped', 'no_room', 100, 0), file('REVIEW.md', 'error', 'github_502', 0, 0)],
+    mcp: { docs: { status: 'ok', calls: 1 } },
+  } };
+  assert.deepEqual(dependenciesOf(result), [
+    { kind: 'memory', name: null, status: 'ok', code: null, count: 1 },
+    { kind: 'lessons', name: null, status: 'ok', code: null, count: 2 },
+    { kind: 'rules', name: null, status: 'ok', code: null, count: 5, shown: 3 },
+    { kind: 'instruction', name: 'AGENTS.md', status: 'ok', code: null, count: 6214, shown: 6214 },
+    { kind: 'instruction', name: 'CLAUDE.md', status: 'skipped', code: 'no_room', count: 100, shown: 0 },
+    { kind: 'instruction', name: 'REVIEW.md', status: 'error', code: 'github_502', count: 0, shown: 0 },
+    { kind: 'mcp', name: 'docs', status: 'ok', code: null, count: 1 },
+  ]);
+  const many = Array.from({ length: 41 }, (_, i) => file(`f${i}.md`, 'ok', 'ok', 1, 1));
+  assert.equal(dependenciesOf({ dependencies: { instructions: many } }).length, 40);
+  const bad = [file('a'.repeat(201), 'ok', 'ok', 1, 1), file('a\u000Ab', 'ok', 'ok', 1, 1), file('a\u200Bb.md', 'ok', 'ok', 1, 1), file('', 'ok', 'ok', 1, 1), file('x.md', 'weird', 'ok', 1, 1)];
+  assert.deepEqual(dependenciesOf({ dependencies: { instructions: bad, rules: { status: 'error', shown: 1, written: 1 } } }), []);
+  assert.equal(dependenciesOf({ dependencies: { rules: { status: 'skipped', code: 'Not A Code', shown: -1, written: 1.5 } } })[0]?.code, null);
+  assert.deepEqual(dependenciesOf({ dependencies: { rules: { status: 'skipped', code: 'Not A Code', shown: -1, written: 1.5 } } })[0], { kind: 'rules', name: null, status: 'skipped', code: null, count: null });
+});
+
 test('the approval paragraph is the last paragraph of the body when it starts with one of the two leads', () => {
   const no = '**Not approved automatically:** ';
   const yes = '**Approved automatically** ';

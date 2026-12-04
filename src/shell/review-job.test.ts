@@ -389,6 +389,19 @@ test('a review is run on the live pull request, recorded with what would be post
     [entry.repo, entry.number, entry.head, entry.outcome, entry.dry_run, entry.findings, entry.cost, entry.requeued],
     ['acme/shop', 7, 'h1', 'ok', true, 1, 0.5, false]);
 });
+test('the review is given the repository\'s instruction files, a fork\'s too', async () => {
+  const settings: RepoSettings = { ...SETTINGS, instructionFiles: ['AGENTS.md'] };
+  const expected = { primaryBranches: ['main'], scoreThreshold: 70, instructionFiles: ['AGENTS.md'] };
+  const own = await harness({ pullRequest: 41, settings });
+  await runReviewJob(own.job, own.deps);
+  assert.deepEqual([own.inputs.length, own.inputs[0]!.pullRequest.fromFork, own.inputs[0]!.repoConfig], [1, undefined, expected]);
+  const fork = await harness({ pullRequest: 42, settings, live: { ...LIVE, info: { ...LIVE.info, fromFork: true } } });
+  await runReviewJob(fork.job, fork.deps);
+  assert.deepEqual([fork.inputs.length, fork.inputs[0]!.pullRequest.fromFork, fork.inputs[0]!.repoConfig], [1, true, expected]);
+  const plain = await harness({ pullRequest: 43 });
+  await runReviewJob(plain.job, plain.deps);
+  assert.equal('instructionFiles' in plain.inputs[0]!.repoConfig, false);
+});
 test('a job is dropped, with no model call and no run, when the pull request is gone, closed, a draft or by an ignored author', async () => {
   const cases: Array<[LivePullRequest | null, string]> = [
     [null, 'not_found'], [{ ...LIVE, state: 'closed' }, 'closed'], [{ ...LIVE, state: 'merged' }, 'closed'],
@@ -1859,7 +1872,7 @@ test('with approval on the earlier state is judged under the thread rule in forc
     await runReviewJob(h.job, h.deps);
     return h.inputs[0]!.earlier?.threads.map((t) => [t.id, t.settled, 'closedForApproval' in t ? t.closedForApproval : 'absent']);
   };
-  const approving = (threads: 'strict' | 'gate', enabled = true): RepoSettings => ({ ...SETTINGS, approval: { enabled, threads, auditShare: 0 } });
+  const approving = (threads: 'strict' | 'gate', enabled = true): RepoSettings => ({ ...SETTINGS, approval: { mode: enabled ? 'on' : 'off', threads, auditShare: 0 } });
   // The reply is the live author's own: it closes nothing under the strict rule.
   assert.deepEqual(await under(approving('strict'), 7), [['PRRT_1', false, false]]);
   assert.deepEqual(await under(approving('gate'), 8), [['PRRT_1', true, true]]);
@@ -1867,6 +1880,8 @@ test('with approval on the earlier state is judged under the thread rule in forc
   // Approval written but off, and not written: what it was.
   assert.deepEqual(await under(approving('strict', false), 10), [['PRRT_1', true, 'absent']]);
   assert.deepEqual(await under(SETTINGS, 11), [['PRRT_1', true, 'absent']]);
+  // In shadow the earlier threads are settled as with approval off: the rule decides only the decision at the post.
+  assert.deepEqual(await under({ ...SETTINGS, approval: { mode: 'shadow', threads: 'strict', auditShare: 0 } }, 12), [['PRRT_1', true, 'absent']]);
 });
 test('a /done review and a re-run start over once when the head moved, with the fields of who asked', async () => {
   const done = await manualJob({ reason: 'done', settings: GATED, liveAfter: MOVED });
@@ -2669,7 +2684,7 @@ test('with a second scorer, the review job notes how it did from the audit, and 
 });
 
 // Automatic approval.
-const APPROVING: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0 } };
+const APPROVING: RepoSettings = { ...SETTINGS, approval: { mode: 'on', threads: 'strict', auditShare: 0 } };
 /** The pull request, from the repository itself: with an approvable result, every live condition of approval holds. */
 const LIVE_OK: LivePullRequest = { ...LIVE, info: { ...LIVE.info, fromFork: false } };
 const liveAt = (head: string): LivePullRequest => ({ ...LIVE_OK, info: { ...LIVE_OK.info, headSha: head } });
@@ -2751,7 +2766,58 @@ test('with approval off the job records, posts and logs what it did', async () =
   assert.equal(rendered.body.includes('automatically'), false);
   // With the approvals at hand, and with approval written but off: the same drafts, rows and lines.
   assert.deepEqual(await runOf(9, SETTINGS, true), bare);
-  assert.deepEqual(await runOf(10, { ...SETTINGS, approval: { enabled: false, threads: 'strict', auditShare: 0 } }, true), bare);
+  assert.deepEqual(await runOf(10, { ...SETTINGS, approval: { mode: 'off', threads: 'strict', auditShare: 0 } }, true), bare);
+});
+
+test('the review line counts the rules and the instruction files', async () => {
+  const dependencies = {
+    model: 'ok', rules: { status: 'ok', code: 'ok', shown: 2, written: 5 },
+    instructions: [
+      { path: 'AGENTS.md', status: 'ok', code: 'ok', chars: 120, shown: 120 },
+      { path: 'docs/team-notes.md', status: 'error', code: 'github_502', chars: 0, shown: 0 },
+      { path: 'REVIEW.md', status: 'skipped', code: 'no_room', chars: 40, shown: 0 },
+    ],
+  } as unknown as ReviewResult['dependencies'];
+  const h = await live({ pullRequest: 61, live: LIVE_OK, result: approvable({ dependencies }) });
+  await runReviewJob(h.job, h.deps);
+  const line = reviewLine(h);
+  assert.deepEqual([line.rules, line.instructions], [{ shown: 2, written: 5 }, { read: 3, shown: 1, failed: 1 }]);
+  const keys = Object.keys(line);
+  assert.deepEqual(keys.slice(keys.indexOf('extensions')), ['extensions', 'rules', 'instructions']);
+  assert.equal(JSON.stringify(line).includes('AGENTS.md'), false);
+  assert.equal(JSON.stringify(line).includes('team-notes'), false);
+  // a review an earlier start recorded: its line carries what it stored
+  await recorded({ ref: { ...REF, number: 62 }, result: approvable({ dependencies }) });
+  const resumed = await live({ pullRequest: 62 });
+  await runReviewJob(resumed.job, resumed.deps);
+  assert.deepEqual([reviewLine(resumed).rules, reviewLine(resumed).instructions], [line.rules, line.instructions]);
+});
+
+test('a result with neither key gives the review line it gave before', async () => {
+  const plain = await live({ pullRequest: 63, live: LIVE_OK, result: approvable() });
+  await runReviewJob(plain.job, plain.deps);
+  const before = Object.keys(reviewLine(plain));
+  assert.equal(before.includes('rules') || before.includes('instructions'), false);
+  const damaged: unknown[] = [
+    { rules: 'x' }, { rules: { status: 'ok', shown: -1 } }, { rules: { status: 'ok', code: 'ok', shown: 1.5, written: 2 } }, { rules: { status: 'fine', code: 'ok', shown: 1, written: 1 } },
+    { instructions: {} }, { instructions: 'x' }, { instructions: null },
+  ];
+  // a key that is an array is counted, whatever it holds: an empty list and entries with no known status read as none
+  const none = { read: 0, shown: 0, failed: 0 };
+  for (const [number, instructions] of [[90, []], [91, [{ path: 'AGENTS.md', status: 'fine' }, null, 'x', {}]]] as const) {
+    const dependencies = { model: 'ok', instructions } as unknown as ReviewResult['dependencies'];
+    const h = await live({ pullRequest: number, live: LIVE_OK, result: approvable({ dependencies }) });
+    await runReviewJob(h.job, h.deps);
+    assert.deepEqual(reviewLine(h).instructions, none, String(number));
+  }
+  let number = 64;
+  for (const extra of damaged) {
+    const dependencies = { model: 'ok', ...(extra as object) } as unknown as ReviewResult['dependencies'];
+    const h = await live({ pullRequest: number, live: LIVE_OK, result: approvable({ dependencies }) });
+    await runReviewJob(h.job, h.deps);
+    assert.deepEqual(Object.keys(reviewLine(h)), before, JSON.stringify(extra));
+    number += 1;
+  }
 });
 
 test("the rule is read with the gate's check where the gate enforces on the base branch, and without it where it does not", async () => {
@@ -2767,7 +2833,7 @@ test("the rule is read with the gate's check where the gate enforces on the base
 
 test('the list of authors reaches the decision, and a team is read with the job\'s installation', async () => {
   const asked: unknown[][] = [];
-  const settings: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
+  const settings: RepoSettings = { ...SETTINGS, approval: { mode: 'on', threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
   const h = await live({ settings, live: LIVE_OK, result: approvable() });
   approving(h);
   h.deps.isTeamMember = async (installation, team, login) => { asked.push([installation, team, login]); return true; };
@@ -2777,7 +2843,7 @@ test('the list of authors reaches the decision, and a team is read with the job\
 });
 
 test('a team that cannot be read, with no team lookup at hand, is never an approval', async () => {
-  const settings: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
+  const settings: RepoSettings = { ...SETTINGS, approval: { mode: 'on', threads: 'strict', auditShare: 0, authors: ['acme/core'] } };
   const h = await live({ settings, live: LIVE_OK, result: approvable() });
   const seen = approving(h);
   delete h.deps.isTeamMember;
@@ -3023,7 +3089,7 @@ test('the decision at the post is made under the thread rule in force and the re
   // The major 8001 of h0, whose thread octo-dev, the author, replied to and resolved: open under the strict rule; closed under the gate's
   // rule with clearing by reply on; open again with it off.
   const RESOLVED: ReviewThread = { ...THREAD, resolved: true };
-  const GATE_RULE: RepoSettings = { ...SETTINGS, approval: { enabled: true, threads: 'gate', auditShare: 0 } };
+  const GATE_RULE: RepoSettings = { ...SETTINGS, approval: { mode: 'on', threads: 'gate', auditShare: 0 } };
   const cases: Array<[number, RepoSettings, 'strict' | 'gate', ApprovalCode]> = [
     [7, APPROVING, 'strict', 'open_thread'],
     [8, GATE_RULE, 'gate', 'approved'],
@@ -3061,11 +3127,135 @@ test('in dry run nothing of approval runs: no read for it, no withdraw job, noth
   }
 });
 
+// Shadow mode. The name SHADOW is the gate's shadow above.
+const APPROVAL_SHADOW: RepoSettings = { ...SETTINGS, approval: { mode: 'shadow', threads: 'strict', auditShare: 5 } };
+/** The decision columns of a pull request's runs, lowest id first. */
+const shadowRows = (number = 7) => db.query<{
+  head_sha: string; approved: boolean; approval_code: string | null; shadow_code: string | null; shadow_rule: string | null;
+  decided_threshold: number | null; decided_threads: string | null; decided_read: string | null; service_version: string | null;
+}>('select head_sha, approved, approval_code, shadow_code, shadow_rule, decided_threshold, decided_threads, decided_read, service_version '
+  + 'from visto_ai.review_runs where number = $1 order by id', [number]);
+/** A result like approvable(), its one file and its one block scored `score`. */
+const scoredAt = (score: number): ReviewResult => {
+  const file = flaggedResult().scores[0]!;
+  return okResult({ scores: [{ ...file, finalScore: score, blocks: file.blocks.map((b) => ({ ...b, entry: { score, category: 'calculation', reason: '' } })) }] });
+};
+
+test('in shadow the job posts and writes what it does with approval off, and records the would-be decision', async () => {
+  const bare = await live({ pullRequest: 8, live: LIVE_OK, result: approvable() });
+  await runReviewJob(bare.job, bare.deps);
+  const h = await live({ settings: APPROVAL_SHADOW, live: LIVE_OK, result: approvable() });
+  const seen = approving(h);
+  await runReviewJob(h.job, h.deps);
+  // GitHub sees what it sees with approval off: the same drafts, and the same writes but for the decision's read of the threads.
+  assert.deepEqual(h.drafts, bare.drafts);
+  assert.equal(bare.writes.some((w) => w[0] === 'listThreads'), false);
+  assert.deepEqual(h.writes.filter((w) => w[0] === 'listThreads'), [['listThreads']]);
+  const names = h.writes.map((w) => w[0]);
+  assert.ok(names.indexOf('listThreads') < names.indexOf('publishReview'));
+  assert.deepEqual(h.writes.filter((w) => w[0] !== 'listThreads'), bare.writes);
+  assert.deepEqual([(await getJob(db, h.job.id))?.outcome, await withdrawJobs(), seen.woken(), seen.calls], ['published', [], 0, [['staleApprovals', 'main']]]);
+  const [row] = await shadowRows();
+  assert.deepEqual(
+    [row!.approved, row!.approval_code, row!.shadow_code, row!.shadow_rule, row!.decided_threshold, row!.decided_threads, row!.decided_read],
+    [false, null, 'approved', 'on', 70, 'strict', null]);
+  const line = reviewLine(h);
+  assert.deepEqual(['approved' in line, 'approval' in line, line.shadow], [false, false, 'approved']);
+  const rest: Record<string, unknown> = { ...line };
+  delete rest.shadow;
+  const same = (l: Record<string, unknown>): Record<string, unknown> => ({ ...l, job: 0, run: 0, number: 0, duration_ms: 0 });
+  assert.deepEqual(same(rest), same(reviewLine(bare)));
+});
+
+test('in shadow a review that would not approve records its code and the read that failed', async () => {
+  const high = await live({ settings: APPROVAL_SHADOW, live: LIVE_OK, result: scoredAt(80) });
+  approving(high);
+  await runReviewJob(high.job, high.deps);
+  assert.deepEqual((await shadowRows()).map((r) => [r.approved, r.approval_code, r.shadow_code, r.shadow_rule, r.decided_read]), [[false, null, 'needs_human', null, null]]);
+  assert.equal(reviewLine(high).shadow, 'needs_human');
+  assert.equal('event' in high.drafts[0]!, false);
+  // A team named with no team lookup at hand: the author cannot be told, and the read that failed is stored.
+  const team = await live({ pullRequest: 8, settings: { ...SETTINGS, approval: { mode: 'shadow', threads: 'strict', auditShare: 5, authors: ['acme/core'] } }, live: LIVE_OK, result: approvable() });
+  approving(team);
+  delete team.deps.isTeamMember;
+  await runReviewJob(team.job, team.deps);
+  assert.deepEqual((await shadowRows(8)).map((r) => [r.approved, r.approval_code, r.shadow_code, r.decided_read]), [[false, null, 'author_unreadable', 'internal_error']]);
+  assert.equal(reviewLine(team).shadow, 'author_unreadable');
+});
+
+test('in shadow a push that tells nothing new ends nothing_new, also after an approval', async () => {
+  await standing('h1', '401', 7);
+  const h = await live({ head: 'h2', live: liveAt('h2'), settings: APPROVAL_SHADOW, own: [[{ id: '401', commit: 'h1' }]], result: approvable({ nothingToDo: true, mode: 'incremental' }) });
+  approving(h);
+  const statements = statementsOf(h);
+  await runReviewJob(h.job, h.deps);
+  assert.deepEqual([(await getJob(db, h.job.id))?.outcome, h.drafts.length, 'shadow' in reviewLine(h)], ['nothing_new', 0, false]);
+  assert.deepEqual(statements.filter((s) => s.includes('select approved from')), []);
+});
+
+test('a switch from on to shadow leaves a standing approval to the withdrawal rules', async () => {
+  await standing('h0');
+  const h = await live({ settings: APPROVAL_SHADOW, live: LIVE_OK, result: approvable(), own: ownReviews({ id: '401', commit: 'h0', state: 'approved' }) });
+  const seen = approving(h);
+  await runReviewJob(h.job, h.deps);
+  // Posted as a comment, as with approval off after an approval; the approval that stands is looked at again.
+  assert.deepEqual([h.drafts.length, 'event' in h.drafts[0]!, 'approved' in reviewLine(h)], [1, false, false]);
+  assert.deepEqual((await approvalRows()).map((r) => [r.head_sha, r.approved, r.approval_code]), [['h0', true, 'approved'], ['h1', false, null]]);
+  assert.deepEqual([(await withdrawJobs()).map((j) => [j.status, j.installation]), seen.woken()], [[['pending', '99']], 1]);
+});
+
+test('in dry run nothing is decided in shadow', async () => {
+  for (const [number, result] of [[7, approvable()], [8, approvable({ nothingToDo: true, mode: 'incremental' })]] as const) {
+    await standing('h0', '401', number);
+    const h = await harness({ pullRequest: number, settings: APPROVAL_SHADOW, live: LIVE_OK, result, own: OWN_401 });
+    const seen = approving(h);
+    const statements = statementsOf(h);
+    await runReviewJob(h.job, h.deps);
+    assert.deepEqual([(await getJob(db, h.job.id))?.outcome, h.writes, seen.calls, seen.woken(), await withdrawJobs(number)], ['reviewed', [], [], 0, []], String(number));
+    assert.deepEqual(approvalStatements(statements), [], String(number));
+    const line = reviewLine(h);
+    assert.deepEqual([line.dry_run, line.published, 'approved' in line, 'approval' in line, 'shadow' in line], [true, false, false, false, false], String(number));
+    assert.deepEqual((await shadowRows(number)).map((r) => [r.head_sha, r.approved, r.approval_code, r.shadow_code]), [['h0', true, 'approved', null], ['h1', false, null, null]], String(number));
+  }
+});
+
+test('a recorded review a later start posts is decided in shadow at its post', async () => {
+  const before = await live({ settings: APPROVAL_SHADOW, live: LIVE_OK, result: approvable(), posts: [new Error('github_502')] });
+  approving(before);
+  await runReviewJob(before.job, before.deps);
+  assert.deepEqual((await shadowRows()).map((r) => [r.approved, r.shadow_code]), [[false, null]]);
+  const again = await live({ reuseJob: before.job.id, now: at(900), settings: APPROVAL_SHADOW, live: LIVE_OK });
+  approving(again);
+  await runReviewJob(again.job, again.deps);
+  assert.deepEqual([again.inputs.length, again.drafts, reviewLine(again).resumed, reviewLine(again).shadow], [0, before.drafts, true, 'approved']);
+  assert.deepEqual((await shadowRows()).map((r) => [r.approved, r.approval_code, r.shadow_code, r.shadow_rule]), [[false, null, 'approved', 'on']]);
+});
+
+test('each run stores the release that made it', async () => {
+  /** The release stored with a published run, a failed one and a nothing-new one, of pull requests `first` to `first` + 2, the job given `version` or none. */
+  const releases = async (version: string | undefined, first: number): Promise<unknown[]> => {
+    const ran = async (h: Harness): Promise<void> => {
+      if (version !== undefined) h.deps.version = version;
+      await runReviewJob(h.job, h.deps);
+    };
+    await ran(await live({ pullRequest: first, result: approvable() }));
+    await ran(await live({ pullRequest: first + 1, live: new Error('github_502') }));
+    await published({ pullRequest: first + 2, head: 'h0' });
+    const quiet = await live({ pullRequest: first + 2, own: OWN_401, threads: [[THREAD]], result: okResult({ nothingToDo: true, mode: 'incremental' }) });
+    await ran(quiet);
+    assert.equal((await getJob(db, quiet.job.id))?.outcome, 'nothing_new');
+    assert.equal((await listRuns(db, { ...REF, number: first + 1 }))[0]!.outcome, 'failed');
+    return [...await shadowRows(first), ...await shadowRows(first + 1), ...(await shadowRows(first + 2)).slice(1)].map((r) => r.service_version);
+  };
+  assert.deepEqual(await releases('0.10.0', 7), ['0.10.0', '0.10.0', '0.10.0']);
+  assert.deepEqual(await releases(undefined, 10), [null, null, null]);
+});
+
 // The audit sample. Under AUDIT_TEST_KEY acme/shop 7 is drawn above 18.8899, acme/shop 8 above 4.5701; under AUDIT_TEST_KEY_CHANGED acme/shop 8 above 6.8261.
 const AUDIT_TEST_KEY = 'audit-key-for-tests-only-0123456789';
 const AUDIT_TEST_KEY_CHANGED = 'audit-key-for-tests-only-0123456788';
 /** Approval on under the strict rule, with the audit share `share`. */
-const auditing = (share: number): RepoSettings => ({ ...SETTINGS, approval: { enabled: true, threads: 'strict', auditShare: share } });
+const auditing = (share: number): RepoSettings => ({ ...SETTINGS, approval: { mode: 'on', threads: 'strict', auditShare: share } });
 /** The decision of each run of a pull request, lowest id first, as [head, approved, code]. */
 const decisions = async (number: number): Promise<unknown[][]> => (await approvalRows(number)).map((r) => [r.head_sha, r.approved, r.approval_code]);
 /** One review of an approvable result of pull request `number` at `head`, approval on with the share `share`, the deployment's key `key`. */

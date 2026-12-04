@@ -71,9 +71,9 @@ The test file and the refactor in the same pull request scored low, so the revie
 ## Features
 
 - **Findings you can act on.** `[blocker]` and `[major]` findings must describe how the code fails. Everything else is `[minor]`. Tests, docs, generated, vendored and lock files are scored but never get findings.
-- **A human-review score for every block.** A file with ten changes, one of them a real decision, sends the reviewer to that one change. Teams can mark paths that always need a person in a [`.visto-ai.yml`](https://visto-ai.com/docs/visto-ai-yml/) file. See [The score](https://visto-ai.com/docs/the-score/).
+- **A human-review score for every block.** A file with ten changes, one of them a real decision, sends the reviewer to that one change. Teams can mark paths that always need a person in a [`.visto-ai.yml`](https://visto-ai.com/docs/visto-ai-yml/) file. The same file holds the team's review rules in plain language, and files such as AGENTS.md are read as context. See [The score](https://visto-ai.com/docs/the-score/).
 - **Reviews that follow the pull request.** A review on every push (after 180 quiet seconds, so a burst of pushes gives one review), incremental reviews of later commits, `/review` on demand, and follow-ups in its own earlier threads. Scores stay stable across reviews.
-- **Automatic approval** *(opt-in, per repository)*. Approves when every file is reviewed, nothing reaches the threshold, no serious finding is open and the base branch dismisses stale approvals. A new commit withdraws it, and an audit sample (5% by default) still goes to a person.
+- **Automatic approval** *(opt-in, per repository)*. Approves when every file is reviewed, nothing reaches the threshold, no serious finding is open and the base branch dismisses stale approvals. It can run in shadow first: it decides and records what it would do, and posts no approval. A new commit withdraws it, and an audit sample (5% by default) still goes to a person.
 - **A merge gate** *(opt-in)*. A required check that blocks the merge while a major or blocker finding is unanswered, with `/done`, a skip for one team, and `shadow` and `bypass` modes for a safe rollout.
 - **Inline notes** *(opt-in)*. A short comment in the diff on each block that needs a person.
 - **Memory and lessons** *(opt-in)*. Learns where people stepped in on earlier pull requests, from replies that show a finding was wrong, and from reverts, and feeds that back into later reviews. Learning works by retrieval: no model is fine-tuned, and nothing is shared between repositories.
@@ -85,28 +85,23 @@ The test file and the refactor in the same pull request scored low, so the revie
 
 ## Quick start
 
-You need a server with Docker, a GitHub account that can create a GitHub App, and a model API key. The prebuilt image is on Docker Hub as [`vistoaichecker/visto-ai`](https://hub.docker.com/r/vistoaichecker/visto-ai) for `linux/amd64` and `linux/arm64`, so you do not need to clone the repository:
+You need a server with Docker and HTTPS in front of it, a GitHub account that can create a GitHub App, a model API key, and a laptop with Node 26 or Docker. The setup wizard asks a few questions, creates the GitHub App in your browser, and writes a ready-to-start `visto-ai/` folder. On your laptop, run it in a terminal:
 
 ```bash
-mkdir visto-ai && cd visto-ai
-curl -fsSLO https://raw.githubusercontent.com/visto-ai/visto-ai/main/compose.yaml
-curl -fsSL https://raw.githubusercontent.com/visto-ai/visto-ai/main/config.example.yml -o config.local.yml
-curl -fsSL https://raw.githubusercontent.com/visto-ai/visto-ai/main/env.example -o .env
+npx visto-ai@latest setup
 ```
 
-Then:
+Or with Docker instead of Node (the image is on Docker Hub as [`vistoaichecker/visto-ai`](https://hub.docker.com/r/vistoaichecker/visto-ai) for `linux/amd64` and `linux/arm64`):
 
-1. **Create the GitHub App.** `npm run app:create` registers it from a manifest with every permission set (it runs from a checkout with Node 26 and needs nothing installed), or you can [create it by hand](https://visto-ai.com/docs/create-the-github-app/#create-the-app-by-hand).
-2. **Fill in `.env` and `config.local.yml`**: your database password, model key, the app's id and keys, and the model to use.
-3. **Start it**:
+```bash
+docker run --rm -it --user "$(id -u):$(id -g)" -p 127.0.0.1:47123:47123 -v "$PWD:/work" -w /work vistoaichecker/visto-ai:latest node /app/src/cli/main.ts setup --port 47123 --host 0.0.0.0
+```
 
-   ```bash
-   docker compose up -d --wait
-   ```
+Then follow the steps it prints: copy the folder to the server, start it, install the app on your repositories, and create the first admin.
 
-4. **Watch it in dry run.** The example config starts with `dryRun: true`: every pull request is reviewed and recorded, and **nothing is posted to GitHub** until you set `dryRun: false`.
+The folder starts in **dry run**: every pull request is reviewed and recorded, and **nothing is posted to GitHub** until you set `dryRun: false`.
 
-The [Quick start guide](https://visto-ai.com/docs/quick-start/) walks through every step, including the web UI and putting the service behind HTTPS. If you already run Postgres, you can [use plain `docker run`](https://visto-ai.com/docs/quick-start/#run-it-with-docker-run-instead) without Compose. To build from source, clone the repository and run `docker compose up -d --build --wait`.
+The [Quick start guide](https://visto-ai.com/docs/quick-start/) lists every question the wizard asks and walks through the rest, including the web UI and putting the service behind HTTPS. To download the files and create the app yourself, follow [Set it up by hand](https://visto-ai.com/docs/quick-start/#set-it-up-by-hand). If you already run Postgres, you can [use plain `docker run`](https://visto-ai.com/docs/quick-start/#run-it-with-docker-run-instead) without Compose. To build from source, clone the repository and run `docker compose up -d --build --wait`.
 
 ### Review on your machine
 

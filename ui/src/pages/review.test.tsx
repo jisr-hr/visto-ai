@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { RequestFailed } from '../api.ts';
 import type { Api } from '../api.ts';
-import type { Me, OneReview, PullReviews } from '../api-types.ts';
+import type { Me, OneReview, PullReviews, ReviewDependency } from '../api-types.ts';
 import { App } from '../app.tsx';
 import { runOfPath } from './review.tsx';
 
@@ -82,6 +82,10 @@ function fakeApi(over: Over = {}) {
     },
     quality: (repository, window) => {
       calls.push(['quality', repository, window]);
+      return nope();
+    },
+    decisions: (repository, range) => {
+      calls.push(['decisions', repository, range]);
       return nope();
     },
     memory: (query) => {
@@ -659,6 +663,72 @@ test('usage shows the models, the calls, the tokens with their thousands and the
   expect(fact('Usage', 'Model')).toHaveTextContent('None');
 });
 
+test('a review decided in shadow says what it would have done, in the banner and in the Approval record', async () => {
+  const record = (): HTMLElement => screen.getByText('Approval record').closest('section') ?? document.body;
+  let cleanup = (): void => {};
+  const check = async (approval: OneReview['approval'], title: string): Promise<HTMLElement> => {
+    cleanup();
+    const view = open(fakeApi(withApproval(approval)).api);
+    const element = await screen.findByRole('region', { name: 'Approval' });
+    within(element).getByText(title);
+    cleanup = view.unmount;
+    expect(document.body).not.toHaveTextContent('Approved automatically');
+    expect(document.body).not.toHaveTextContent('No approval decided');
+    return element;
+  };
+
+  let element = await check({ decision: 'would_approve', code: 'approved', text: null }, 'Would have approved');
+  expect(element).toHaveClass('border-info', 'bg-info-bg');
+  expect(element).toHaveTextContent(
+    'Would have approved' + 'Automatic approval is in shadow mode on acme/shop, so this review was posted as a comment. Every condition for an approval held.',
+  );
+  expect(within(record()).getByText('Shadow: would approve')).toHaveClass('bg-info-bg', 'text-info');
+
+  element = await check({ decision: 'would_not_approve', code: 'needs_human', text: null }, 'Would not have approved');
+  expect(element).toHaveClass('border-border', 'bg-card');
+  expect(element).toHaveTextContent(
+    'Would not have approved' + 'Decided as needs_human. Automatic approval is in shadow mode on acme/shop, so the review was posted as a comment either way.',
+  );
+  expect(within(element).getByText('needs_human')).toHaveClass('font-mono');
+  expect(within(record()).getByText('Shadow: would not approve (needs_human)')).toHaveClass('bg-subtle', 'text-muted');
+
+  element = await check(
+    { decision: 'would_not_approve', code: 'threads_unreadable', text: 'the review threads of this pull request could not be read (`github_502`).' },
+    'Would not have approved',
+  );
+  expect(element).toHaveTextContent(
+    'Decided as threads_unreadable: the review threads of this pull request could not be read (github_502). Automatic approval is in shadow mode on acme/shop',
+  );
+  expect(within(element).getByText('github_502')).toHaveClass('font-mono');
+  expect(element.textContent).not.toContain('`');
+  cleanup();
+});
+
+test('the "This review" line of the Approval record wraps a long shadow chip instead of overflowing the card', async () => {
+  const record = (): HTMLElement => screen.getByText('Approval record').closest('section') ?? document.body;
+  const unmounts: Array<() => void> = [];
+  for (const approval of [
+    { decision: 'would_not_approve', code: 'finding_without_thread', text: null },
+    { decision: 'would_approve', code: 'approved', text: null },
+  ] as const) {
+    const view = open(fakeApi(withApproval(approval)).api);
+    await screen.findByRole('region', { name: 'Approval' });
+    const chip = within(record()).getByText(/^Shadow: would/);
+    const row = chip.parentElement!;
+    expect(row).toHaveClass('flex', 'flex-wrap', 'gap-y-1');
+    expect(within(row).getByText('This review')).toHaveClass('whitespace-nowrap');
+    expect(chip).toHaveClass('max-w-full', 'whitespace-normal');
+    unmounts.push(view.unmount);
+    view.unmount();
+  }
+  expect(unmounts).toHaveLength(2);
+  const view = open(fakeApi(withApproval({ decision: 'approved', code: 'approved', text: null })).api);
+  await screen.findByRole('region', { name: 'Approval' });
+  const real = within(record()).getAllByText('approved').find((e) => e.getAttribute('data-slot') === 'badge')!;
+  expect(real).not.toHaveClass('whitespace-normal');
+  view.unmount();
+});
+
 const HEAD2 = '9a1e5c07b3d2';
 test("the approval record shows this review's code and each approval up to it with its withdrawal", async () => {
   const failedEntry = { run: 8990, ordinal: 2, head: HEAD2, state: 'withdrawal_failed' as const, code: 'github_403', retryAt: at(52), stoodAtMerge: false };
@@ -723,6 +793,40 @@ test("the approval record shows this review's code and each approval up to it wi
   expect(within(rec).getByText('It stood when the pull request was merged.')).toHaveClass('text-[13px]', 'text-muted');
   expect(within(rec).queryAllByText(/stood when/)).toHaveLength(1);
   mine.unmount();
+});
+
+test('the rules and each instruction file are shown with what they did', async () => {
+  const rule = (status: ReviewDependency['status'], code: string | null, count: number | null, shownCount: number | null): ReviewDependency =>
+    ({ kind: 'rules', name: null, status, code, count, ...(shownCount === null ? {} : { shown: shownCount }) });
+  const file = (name: string, status: ReviewDependency['status'], code: string | null, count: number | null, shownCount: number | null): ReviewDependency =>
+    ({ kind: 'instruction', name, status, code, count, ...(shownCount === null ? {} : { shown: shownCount }) });
+  const rows: Array<[ReviewDependency, string, string]> = [
+    [rule('ok', null, 5, 3), 'Repository rules, 3 of 5 shown', 'Working'],
+    [rule('empty', 'no_match', 5, 0), 'Repository rules, 0 of 5 shown (no_match)', 'Nothing to add'],
+    [rule('skipped', 'no_model_call', null, null), 'Repository rules (no_model_call)', 'Skipped'],
+    [file('AGENTS.md', 'ok', null, 6214, 6214), 'Instruction file AGENTS.md, 6,214 characters', 'Working'],
+    [file('AGENTS.md', 'ok', null, 41300, 16000), 'Instruction file AGENTS.md, 16,000 of 41,300 characters', 'Working'],
+    [file('CLAUDE.md', 'skipped', 'no_room', 100, 0), 'Instruction file CLAUDE.md (no_room)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'over_total', 100, 0), 'Instruction file CLAUDE.md (over_total)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'same_text', 6214, 0), 'Instruction file CLAUDE.md (same_text)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'not_a_file', null, null), 'Instruction file CLAUDE.md (not_a_file)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'not_text', null, null), 'Instruction file CLAUDE.md (not_text)', 'Skipped'],
+    [file('CLAUDE.md', 'skipped', 'import_only', 40, 0), 'Instruction file CLAUDE.md (import_only)', 'Skipped'],
+    [file('.cursor/rules/api.mdc', 'skipped', 'bad_patterns', 300, 0), 'Instruction file .cursor/rules/api.mdc (bad_patterns)', 'Skipped'],
+    [file('.cursor/rules/api.mdc', 'skipped', 'no_match', 300, 0), 'Instruction file .cursor/rules/api.mdc (no_match)', 'Skipped'],
+    [file('.claude/rules', 'skipped', 'over_count', 0, 0), 'Instruction file .claude/rules (over_count)', 'Skipped'],
+    [file('.claude/rules', 'empty', 'no_files', 0, 0), 'Instruction file .claude/rules (no_files)', 'Nothing to add'],
+    [file('.cursor/rules/api.mdc', 'ok', null, 5200, 5200), 'Instruction file .cursor/rules/api.mdc, 5,200 characters', 'Working'],
+    [file('CLAUDE.md', 'skipped', 'no_model_call', null, null), 'Instruction file CLAUDE.md (no_model_call)', 'Skipped'],
+    [file('CLAUDE.md', 'empty', 'empty', 0, 0), 'Instruction file CLAUDE.md (empty)', 'Nothing to add'],
+    [file('CLAUDE.md', 'error', 'github_502', null, null), 'Instruction file CLAUDE.md (github_502)', 'Failed'],
+  ];
+  for (const [dep, name, label] of rows) {
+    const one = await shown({ dependencies: [dep] });
+    const deps = card('Dependencies on this review');
+    expect(deps.textContent).toBe(`Dependencies on this review${name}${label}`);
+    one.unmount();
+  }
 });
 
 test('each dependency of the review is shown with its status and code', async () => {
