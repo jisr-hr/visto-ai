@@ -384,15 +384,13 @@ function writeLine(line: string): void {
   }
 }
 
-if (import.meta.main) {
-  const io: Io = {
+/** The manifest flow's machine: the standard output, the network, a local HTTP server, and the signals that stop the command. */
+export function realFlowIo(): FlowIo {
+  return {
     out: writeLine,
     fetch,
     sleep: (ms) => new Promise((done) => { setTimeout(done, ms); }),
     random: () => randomBytes(16).toString('hex'),
-    reserve: reserveFile,
-    fill: fillFile,
-    release: releaseFile,
     onStop: (handler) => {
       // The exit stays: a server left to close would let an exchange in flight fill the file after the stop was printed.
       const stop = (): void => { handler(); process.exit(130); };
@@ -426,6 +424,10 @@ if (import.meta.main) {
       });
     }),
   };
+}
+
+if (import.meta.main) {
+  const io: Io = { ...realFlowIo(), reserve: reserveFile, fill: fillFile, release: releaseFile };
   try {
     process.exitCode = await run(process.argv.slice(2), io);
   } catch {
