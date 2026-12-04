@@ -1,8 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import manifest from './app-manifest.json' with { type: 'json' };
 import { convert as exchange, envLines, fillFile, formPage, manifestFor, releaseFile, reserveFile, run, runFlow } from './create-app.ts';
 import type { CreatedApp, Io } from './create-app.ts';
@@ -969,4 +971,28 @@ test('a stop before the way back runs cleanUp once and prints no no-key lines', 
   assert.equal(f.cleaned.count, 1);
   assert.deepEqual(w.lines, before);
   assert.equal(f.ended(), undefined);
+});
+
+// npm exec forwards the Ctrl-C it gets to the command, which the terminal has already signalled: a second signal reaches the stop handler while it runs.
+test('the real stop handler runs once and exits 130 when more signals come while it runs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'visto-stop-'));
+  const marks = path.join(dir, 'marks');
+  const script = [
+    "import fs from 'node:fs';",
+    `import { realFlowIo } from ${JSON.stringify(fileURLToPath(new URL('./create-app.ts', import.meta.url)))};`,
+    `const marks = ${JSON.stringify(marks)};`,
+    'realFlowIo().onStop(() => {',
+    "  fs.appendFileSync(marks, 'start\\n');",
+    "  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.kill(process.pid, signal);",
+    "  fs.appendFileSync(marks, 'end\\n');",
+    '});',
+    "process.kill(process.pid, 'SIGINT');",
+    'setTimeout(() => {}, 5000);',
+  ].join('\n');
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 10_000 });
+  const ran = fs.existsSync(marks) ? fs.readFileSync(marks, 'utf8') : '';
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(child.signal, null);
+  assert.equal(child.status, 130);
+  assert.equal(ran, 'start\nend\n');
 });

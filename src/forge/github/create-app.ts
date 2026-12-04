@@ -393,10 +393,18 @@ export function realFlowIo(): FlowIo {
     random: () => randomBytes(16).toString('hex'),
     onStop: (handler) => {
       // The exit stays: a server left to close would let an exchange in flight fill the file after the stop was printed.
-      const stop = (): void => { handler(); process.exit(130); };
-      process.once('SIGINT', stop);
-      process.once('SIGTERM', stop);
-      process.once('SIGHUP', stop);
+      // The listeners stay while the handler runs: one removed would let a second signal (npm exec forwards the terminal's
+      // Ctrl-C to a command that already got it) kill the command before the handler is done. Only the first runs it.
+      let stopping = false;
+      const stop = (): void => {
+        if (stopping) return;
+        stopping = true;
+        handler();
+        process.exit(130);
+      };
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+      process.on('SIGHUP', stop);
     },
     listen: (handler, at) => new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => {
