@@ -44,6 +44,8 @@ export function checkBaseUrl(text: string): Checked {
   // URL alone would take http:foo, with no slashes, and the raw text is what is written.
   const url = /^https?:\/\//.test(raw) ? parse(raw) : undefined;
   if (url === undefined || url.hostname === '') return { problem: 'Give an address that starts with http:// or https://, or leave it empty for OpenRouter.' };
+  // fetch refuses a URL with credentials, so every model call would fail; the key goes in .env instead.
+  if (url.username !== '' || url.password !== '') return { problem: 'Leave out the username and password; the model key is asked for next.' };
   return { value: raw.replace(/\/+$/, '') };
 }
 

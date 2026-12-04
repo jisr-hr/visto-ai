@@ -41,6 +41,12 @@ test('checkBaseUrl defaults to OpenRouter and drops a trailing slash', () => {
   for (const bad of ['ftp://x.example.test', 'nonsense', 'http:foo', 'https:/api.example.test', 'http://']) assert.ok('problem' in checkBaseUrl(bad), bad);
 });
 
+test('checkBaseUrl refuses a username or password, which fetch would refuse on every call', () => {
+  for (const bad of ['https://user:pass@api.example.test/v1', 'https://user@api.example.test/v1', 'http://:pass@llm.internal:8000']) {
+    assert.match(problemOf(checkBaseUrl(bad)), /username and password/, bad);
+  }
+});
+
 test('checkSecretValue refuses characters a compose file would change', () => {
   assert.deepEqual(checkSecretValue('sk-or-v1-abc\n'), { value: 'sk-or-v1-abc' });
   for (const bad of ['', 'ab$c', 'a b', "a'b", 'a"b', 'a`b', 'a\\b']) assert.ok('problem' in checkSecretValue(bad), bad);
